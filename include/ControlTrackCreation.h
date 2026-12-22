@@ -65,6 +65,10 @@ LMMS_EXPORT CreatedTrack captureCreatedTrack(Track* track, TrackContainer* conta
  *  it. A Pattern Editor copy into an empty Song is one such group: the Song's pattern track, then the copy. */
 LMMS_EXPORT void recordCreatedTracks(const QVector<CreatedTrack>& created);
 
+/*! Removes @a track from @a container the way that container's editor does: its view first, then the track. The
+ *  Song Editor for the song, the Pattern Editor for the PatternStore; with no interface the track is deleted. */
+LMMS_EXPORT void removeTrackFrom(TrackContainer* container, Track* track);
+
 /*! The live track whose stable id (Track::id) is @a id, or nullptr when none has it any more. Undo steps hold a
  *  track's id and look it up here when they run - never a Track* another step may already have freed (AGENTS.md). */
 LMMS_EXPORT Track* trackWithId(int id);

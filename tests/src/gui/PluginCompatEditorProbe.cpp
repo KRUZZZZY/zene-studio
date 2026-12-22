@@ -12,6 +12,17 @@
  * (a JSON object: format, name, kind, vst3_dirs, clap_dirs); without it the case skips. It is NOT part of the fixture
  * suite and proves nothing about a plug-in until the matrix driver runs it against a pinned third-party binary.
  *
+ * ZENE_COMPAT_PROBE_HOME (Q050-098) is the home a bridged (yabridge/Wine) subject was synced into: the wrapper
+ * libraries resolve their host binaries and Wine prefix under HOME / XDG_DATA_HOME, so pointing those at the
+ * throwaway home would hide a working bridge ("Could not find 'libyabridge-vst3.so'"). When it is set the probe
+ * keeps its throwaway CONFIG and working directory but presents that home to the plug-in loaders instead.
+ *
+ * ZENE_COMPAT_PROBE_REQUIRE (Q050-098 round 2) turns the printed outcome into an assertion: when set, the probe
+ * FAILS (nonzero exit) unless the subject is listed and its editor outcome is pass. The matrix drivers leave it
+ * unset - they record fail/not_run cells and keep going - while tests/yabridge_editor_probe_regression.py sets
+ * it, which is what makes the bridged-home behaviour above a regression test instead of a printed result that
+ * passes either way (the round-1 probe printed listed:false with "3 passed, 0 failed").
+ *
  * This file is part of Zene Studio, derived from LMMS - https://lmms.io
  *
  * This program is free software; you can redistribute it and/or
@@ -25,6 +36,7 @@
 #include <QApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QDir>
 #include <QJsonObject>
 #include <QTemporaryDir>
 
@@ -105,7 +117,20 @@ private:
 	//! on a real display the main window asks it as a modal dialog, which nobody is there to close.
 	void startGui()
 	{
-		for (const char* name : {"HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"}) { qputenv(name, m_home.path().toLocal8Bit()); }
+		// ZENE_COMPAT_PROBE_HOME: the home a bridged subject resolves its host binaries under (see the header);
+		// empty keeps the throwaway home for every variable, as before.
+		const QString probeHome = QString::fromLocal8Bit(qgetenv("ZENE_COMPAT_PROBE_HOME"));
+		if (probeHome.isEmpty())
+		{
+			for (const char* name : {"HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"}) { qputenv(name, m_home.path().toLocal8Bit()); }
+		}
+		else
+		{
+			qputenv("HOME", probeHome.toLocal8Bit());
+			qputenv("XDG_CONFIG_HOME", QDir(probeHome).filePath(QStringLiteral(".config")).toLocal8Bit());
+			qputenv("XDG_DATA_HOME", QDir(probeHome).filePath(QStringLiteral(".local/share")).toLocal8Bit());
+			qputenv("XDG_CACHE_HOME", QDir(probeHome).filePath(QStringLiteral(".cache")).toLocal8Bit());
+		}
 		ConfigManager* config = ConfigManager::inst();
 		config->loadConfigFile(m_home.filePath(QStringLiteral("zene.xml")));
 		config->setValue(QStringLiteral("app"), QStringLiteral("configured"), QStringLiteral("1"));
@@ -155,19 +180,28 @@ private slots:
 		result.insert(QStringLiteral("listed"), !device.isEmpty());
 		result.insert(QStringLiteral("paths_set"), pathsSet);
 		result.insert(QStringLiteral("rescan"), rescanned.ok ? QJsonValue(rescanned.result) : QJsonValue(rescanned.errorMessage));
+		QJsonObject editor;
 		if (device.isEmpty())
 		{
-			result.insert(QStringLiteral("editor"), outcome(QStringLiteral("not_run"), QStringLiteral("the host does not list this plug-in")));
+			editor = outcome(QStringLiteral("not_run"), QStringLiteral("the host does not list this plug-in"));
 		}
 		else
 		{
 			const QString track = run(QStringLiteral("track.add"), {{QStringLiteral("type"), QStringLiteral("instrument")}}).result.value(QStringLiteral("track")).toString();
 			const ControlResult loaded = run(QStringLiteral("plugin.load"), {{QStringLiteral("target"), track}, {QStringLiteral("device"), device}});
-			result.insert(QStringLiteral("editor"), loaded.ok ? openEditor(track, loaded.result.value(QStringLiteral("id")).toString())
-				: outcome(QStringLiteral("not_run"), QStringLiteral("plugin.load refused: ") + loaded.errorMessage));
+			editor = loaded.ok ? openEditor(track, loaded.result.value(QStringLiteral("id")).toString())
+				: outcome(QStringLiteral("not_run"), QStringLiteral("plugin.load refused: ") + loaded.errorMessage);
 		}
+		result.insert(QStringLiteral("editor"), editor);
 		std::printf("COMPAT_PROBE_RESULT %s\n", QJsonDocument(result).toJson(QJsonDocument::Compact).constData());
 		std::fflush(stdout);
+		// ZENE_COMPAT_PROBE_REQUIRE: the printed cell becomes the assertion (see the header). Without it this
+		// slot passes whatever the outcome was - by design for the matrix drivers, which record the cell.
+		if (!qgetenv("ZENE_COMPAT_PROBE_REQUIRE").isEmpty())
+		{
+			QVERIFY2(!device.isEmpty(), "ZENE_COMPAT_PROBE_REQUIRE: the subject is not listed - a bridged home that the loaders cannot resolve looks exactly like this");
+			QCOMPARE(editor.value(QStringLiteral("outcome")).toString(), QStringLiteral("pass"));
+		}
 	}
 };
 

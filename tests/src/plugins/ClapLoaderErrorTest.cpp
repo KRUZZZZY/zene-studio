@@ -48,6 +48,18 @@
  *      a load attempt cannot disagree about why a module was rejected.
  *   10. The sentences stay the ones the product already shows: this task added a
  *      type to the failures, it did not reword them under the user.
+ *   11. A module whose factory is present but missing one of its three required
+ *       callbacks is FactoryInvalid -- on the ladder, the instance path and the
+ *       scan path alike -- and the factory is not kept, so nothing from it is
+ *       ever called.
+ *   12. clap_entry.init() receives the module path as UTF-8, whatever the host's
+ *       local 8-bit encoding happens to be (cluster 5542: the loader used to pass
+ *       QFile::encodeName(), which is the ANSI code page on Windows and mangled
+ *       the path in the plug-in's hands while the module itself opened fine). The
+ *       bytes are proven against real copied modules, and the encoder CHOICE is
+ *       asserted on the loader's own source -- on a UTF-8 host the two encodings
+ *       coincide for every path that can name a file, so no byte comparison alone
+ *       could catch the regression there.
  *
  * The subjects are real modules built from tests/data/clap-test-plugin/
  * clap-test-broken.c, one per fault, so the faults are structural and a wrong
@@ -65,6 +77,7 @@
 #include <QFileInfo>
 #include <QRegularExpression>
 #include <QSet>
+#include <QStringList>
 #include <QTemporaryDir>
 
 #include <array>
@@ -93,6 +106,21 @@
 #ifndef CLAP_TEST_BROKEN_NULL_CALLBACK_PATH
 #define CLAP_TEST_BROKEN_NULL_CALLBACK_PATH ""
 #endif
+#ifndef CLAP_TEST_BROKEN_NULL_FACTORY_COUNT_PATH
+#define CLAP_TEST_BROKEN_NULL_FACTORY_COUNT_PATH ""
+#endif
+#ifndef CLAP_TEST_BROKEN_NULL_FACTORY_DESCRIPTOR_PATH
+#define CLAP_TEST_BROKEN_NULL_FACTORY_DESCRIPTOR_PATH ""
+#endif
+#ifndef CLAP_TEST_BROKEN_NULL_FACTORY_CREATE_PATH
+#define CLAP_TEST_BROKEN_NULL_FACTORY_CREATE_PATH ""
+#endif
+//! The loader's own source (tests/CMakeLists.txt sets it). The encoding of the
+//! plug-in-visible path is only observable as a choice there on a UTF-8 host, so
+//! one test reads it; see testEntryPathIsEncodedAsUtf8().
+#ifndef CLAP_LOADER_SOURCE_PATH
+#define CLAP_LOADER_SOURCE_PATH ""
+#endif
 
 namespace lmms::clap
 {
@@ -107,6 +135,9 @@ constexpr const char* OldVersionModulePath = CLAP_TEST_BROKEN_OLD_VERSION_PATH;
 constexpr const char* InitFailsModulePath = CLAP_TEST_BROKEN_INIT_FAILS_PATH;
 constexpr const char* NoFactoryModulePath = CLAP_TEST_BROKEN_NO_FACTORY_PATH;
 constexpr const char* NullCallbackModulePath = CLAP_TEST_BROKEN_NULL_CALLBACK_PATH;
+constexpr const char* NullFactoryCountModulePath = CLAP_TEST_BROKEN_NULL_FACTORY_COUNT_PATH;
+constexpr const char* NullFactoryDescriptorModulePath = CLAP_TEST_BROKEN_NULL_FACTORY_DESCRIPTOR_PATH;
+constexpr const char* NullFactoryCreateModulePath = CLAP_TEST_BROKEN_NULL_FACTORY_CREATE_PATH;
 
 //! The plug-in id inside the good fixture.
 constexpr const char* GoodPluginId = "org.lmms.test.clap-gain";
@@ -123,6 +154,66 @@ auto tokenOf(const loader::Status& status) -> QString
 auto goodModule() -> QString
 {
 	return QString::fromLatin1(GoodModulePath);
+}
+
+//! The body of the source function whose definition starts with `signature`, up to
+//! the first line that closes it at column 0. Empty when the signature is gone, so
+//! the caller fails loudly instead of asserting on an empty slice.
+auto functionBody(const QString& source, const QString& signature) -> QString
+{
+	const qsizetype start = source.indexOf(signature);
+	if (start < 0) { return {}; }
+	const qsizetype end = source.indexOf(QStringLiteral("\n}"), start);
+	return end > start ? source.mid(start, end - start) : QString{};
+}
+
+//! The code lines of a source slice, trimmed. Comment-only lines are dropped on
+//! purpose: a comment that NAMES an encoder is documentation, a call is the defect.
+auto codeLines(const QString& source) -> QStringList
+{
+	QStringList lines;
+	for (const QString& line : source.split(QLatin1Char('\n')))
+	{
+		const QString trimmed = line.trimmed();
+		if (trimmed.isEmpty() || trimmed.startsWith(QLatin1String("//"))
+			|| trimmed.startsWith(QLatin1String("/*")) || trimmed.startsWith(QLatin1Char('*')))
+		{
+			continue;
+		}
+		lines.append(trimmed);
+	}
+	return lines;
+}
+
+//! The code lines that call the platform's local 8-bit encoder. The loader may use
+//! it for the OS loader, which needs it, and nowhere else.
+auto localEncodingLines(const QString& source) -> QStringList
+{
+	QStringList hits;
+	for (const QString& line : codeLines(source))
+	{
+		if (line.contains(QStringLiteral("QFile::encodeName"))) { hits.append(line); }
+	}
+	return hits;
+}
+
+//! The fixture's accessor for the bytes its clap_entry.init() was last handed:
+//! the plug-in's own witness of what it RECEIVED, not the host's record of what
+//! it meant to send. Null when the fixture does not export it.
+using EntryPathRecorder = const char* (*)();
+
+auto entryPathRecorder(const loader::Library& library) -> EntryPathRecorder
+{
+	return reinterpret_cast<EntryPathRecorder>(library.module.symbol("clap_test_entry_path"));
+}
+
+//! Copies the good fixture to `fileName` (which may hold characters no local
+//! encoding has, or none at all) inside `dir`, so the path under test is a REAL
+//! module the loader can open. Returns the path, or an empty string on failure.
+auto copyFixtureAs(const QTemporaryDir& dir, const QString& fileName) -> QString
+{
+	const QString target = dir.filePath(fileName);
+	return QFile::copy(goodModule(), target) ? target : QString{};
 }
 } // namespace
 
@@ -142,11 +233,14 @@ private slots:
 	void testInitFailureIsEntryInitFailed();
 	void testMissingFactoryIsFactoryMissing();
 	void testNullCallbacksAreEntryInvalid();
+	void testNullFactoryCallbackIsFactoryInvalid();
 	void testUnknownIdIsPluginNotFound();
 	void testFailuresAreDistinctCodes();
 	void testEveryCodeHasAStableToken();
 	void testScanAndInstanceAgreeOnTheCode();
 	void testMessagesKeepTheirShape();
+	void testEntryInitReceivesTheUtf8Path();
+	void testEntryPathIsEncodedAsUtf8();
 
 private:
 	//! Asserts the typed code and its token together: the code is the contract,
@@ -319,6 +413,51 @@ void ClapLoaderErrorTest::testNullCallbacksAreEntryInvalid()
 	QVERIFY(!scanError.isEmpty());
 }
 
+void ClapLoaderErrorTest::testNullFactoryCallbackIsFactoryInvalid()
+{
+	// A module whose clap_entry is well formed and whose init() succeeds, and
+	// whose plugin factory is present but is missing ONE of the three callbacks
+	// the host calls on it. Before the ladder checked the factory, the pointer was
+	// stored as it was, and the scan and the instance path each called the null
+	// callback. The three fixtures differ only in which callback is null.
+	const std::array<const char*, 3> cases{{
+		NullFactoryCountModulePath,
+		NullFactoryDescriptorModulePath,
+		NullFactoryCreateModulePath,
+	}};
+	const QString token = QStringLiteral("factory-invalid");
+	for (const char* path : cases)
+	{
+		const QString modulePath = QString::fromLatin1(path);
+
+		// The ladder itself refuses it with the typed code, and does not keep the
+		// factory: nothing from it is ever called.
+		loader::Library library;
+		loader::Status status;
+		QVERIFY2(!loader::load(modulePath, library, status), qPrintable(modulePath));
+		QCOMPARE(tokenOf(status), token);
+		QVERIFY(status.failed());
+		QVERIFY2(!status.detail.isEmpty(), "a failed load must say what it was looking at");
+		QVERIFY(library.factory == nullptr);
+
+		// The instance path refuses the same module for the same reason, and the
+		// scan path reports the same code and the same sentence.
+		HostedPlugin plugin;
+		QString error;
+		QVERIFY(!plugin.load(modulePath, QString(), &error));
+		QCOMPARE(tokenOf(plugin.lastLoadFailure()), token);
+		QVERIFY2(error.contains(QStringLiteral("invalid")), qPrintable(error));
+		QVERIFY(!plugin.isLoaded());
+
+		loader::Status scanned;
+		QString scanError;
+		const auto classes = listClasses(modulePath, &scanned, &scanError);
+		QVERIFY(classes.empty());
+		QCOMPARE(tokenOf(scanned), token);
+		QCOMPARE(scanError, error);
+	}
+}
+
 void ClapLoaderErrorTest::testUnknownIdIsPluginNotFound()
 {
 	// A module that is entirely fine, asked for a plug-in it does not contain:
@@ -453,6 +592,68 @@ void ClapLoaderErrorTest::testMessagesKeepTheirShape()
 			: one.substring.arg(modulePath);
 		QCOMPARE(error, expected);
 	}
+}
+
+void ClapLoaderErrorTest::testEntryInitReceivesTheUtf8Path()
+{
+	// The realistic half of cluster 5542: a module whose path has characters from
+	// outside ASCII still loads, and the plug-in is handed the UTF-8 bytes of that
+	// path (ClapLoader.h, Library::pathUtf8). Every name is a copied module, so the
+	// loader is driven through its real ladder and the assertion is on the bytes the
+	// plug-in's init() received. The third name holds a character outside the BMP,
+	// which no legacy code page can represent at all.
+	QTemporaryDir dir;
+	QVERIFY(dir.isValid());
+	const std::array<QString, 3> names{{
+		QStringLiteral("plain-gain.clap"),
+		QStringLiteral("caf\u00e9-\u65e5\u672c.clap"),
+		QStringLiteral("groove-\U0001F3B9.clap"),
+	}};
+	for (const QString& name : names)
+	{
+		const QString modulePath = copyFixtureAs(dir, name);
+		QVERIFY2(!modulePath.isEmpty(), qPrintable(name));
+		loader::Library library;
+		loader::Status status;
+		QVERIFY2(loader::load(modulePath, library, status), qPrintable(status.message()));
+		QCOMPARE(library.pathUtf8, modulePath.toUtf8());
+		const auto recorder = entryPathRecorder(library);
+		QVERIFY2(recorder != nullptr, "the fixture must export clap_test_entry_path");
+		const QByteArray received = recorder();
+		QCOMPARE(received, modulePath.toUtf8());
+		// The CLAP contract in one line: what the plug-in was handed decodes back to
+		// the host's path. A local code page is exactly what breaks this round trip.
+		QCOMPARE(QString::fromUtf8(received), modulePath);
+	}
+}
+
+void ClapLoaderErrorTest::testEntryPathIsEncodedAsUtf8()
+{
+	// The portable half of cluster 5542. A byte comparison alone cannot tell the fixed
+	// loader from the broken one on a UTF-8 host: QFile::encodeName() and toUtf8()
+	// agree for every path that can name a file there (checked on this box with Qt
+	// 6.12 under LC_ALL=C and C.UTF-8), and a malformed-UTF-16 input is not a portable
+	// oracle -- Qt 5 and Qt 6 encode one differently, which is why the first version
+	// of this test did not run everywhere. What IS portable is the CHOICE of encoder,
+	// so this asserts it where the choice is made, on the loader's own source, and
+	// the test above proves the bytes the plug-in actually receives.
+	QFile sourceFile{QStringLiteral(CLAP_LOADER_SOURCE_PATH)};
+	QVERIFY2(sourceFile.open(QIODevice::ReadOnly | QIODevice::Text), qPrintable(sourceFile.errorString()));
+	const QString source = QString::fromUtf8(sourceFile.readAll());
+	const QString loader = functionBody(source, QStringLiteral("auto load(const QString& modulePath"));
+	QVERIFY2(!loader.isEmpty(), "the loader's load() is not where this test looks for it");
+	const qsizetype assignmentStart = loader.indexOf(QStringLiteral("pathUtf8 ="));
+	const qsizetype assignmentEnd = loader.indexOf(QLatin1Char(';'), assignmentStart);
+	QVERIFY(assignmentStart >= 0 && assignmentEnd > assignmentStart);
+	const QString assignment = loader.mid(assignmentStart, assignmentEnd - assignmentStart);
+	QVERIFY2(assignment.contains(QStringLiteral("toUtf8()")), qPrintable(assignment));
+	// No CODE line in load() may call the local encoder.
+	const QStringList loaderEncoders = localEncodingLines(loader);
+	QVERIFY2(loaderEncoders.isEmpty(), qPrintable(loaderEncoders.join(QStringLiteral("; "))));
+	// The local encoding is allowed exactly where the OS loader needs it (dlopen).
+	const QStringList localLines = localEncodingLines(source);
+	QVERIFY2(!localLines.isEmpty(), "the POSIX loader no longer encodes the path it opens");
+	for (const QString& line : localLines) { QVERIFY2(line.contains(QStringLiteral("dlopen")), qPrintable(line)); }
 }
 
 } // namespace lmms::clap

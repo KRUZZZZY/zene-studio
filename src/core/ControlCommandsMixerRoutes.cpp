@@ -56,6 +56,7 @@
 
 #include <QJsonArray>
 #include <QPointer>
+#include <QStringList>
 #include <QVector>
 #include <QJsonObject>
 
@@ -124,6 +125,18 @@ QVector<QPointer<AutomationClip>> automationClipsFor(AutomatableModel* model)
 	return clips;
 }
 
+//! The arguments that write an edge back: its two ends, plus - when the edge existed before the
+//! write - the captured \a keys, so replaying the inverse restores the old state rather than defaults.
+QJsonObject restoreArgs(const RoutingEnds& ends, const QJsonObject& before, const QStringList& keys)
+{
+	QJsonObject args;
+	args.insert(QStringLiteral("channel"), channelIdOf(ends.from));
+	args.insert(QStringLiteral("to"), channelIdOf(ends.to));
+	if (!before.value(QStringLiteral("existed")).toBool()) { return args; }
+	for (const QString& key : keys) { args.insert(key, before.value(key)); }
+	return args;
+}
+
 ControlResult handleRouteWrite(const QJsonObject& args, bool auxiliary)
 {
 	ControlResult error;
@@ -145,7 +158,6 @@ ControlResult handleRouteWrite(const QJsonObject& args, bool auxiliary)
 	const bool preFader = args.value(QStringLiteral("pre_fader")).toBool(false);
 
 	const QJsonObject before = mixerRouteBeforeState(findMixerRoute(fromIndex, toIndex));
-	recordMixerRouteStep(channelIdOf(ends.from), channelIdOf(ends.to), before, amount, preFader);
 	MixerRoute* route = mixer->createChannelSend(fromIndex, toIndex, amount, preFader);
 	if (route == nullptr)
 	{
@@ -153,16 +165,17 @@ ControlResult handleRouteWrite(const QJsonObject& args, bool auxiliary)
 			QStringLiteral("the mixer refused to create %1 -> %2")
 				.arg(channelIdOf(ends.from), channelIdOf(ends.to)));
 	}
+	recordMixerRouteStep(channelIdOf(ends.from), channelIdOf(ends.to), before, amount, preFader);
+	Engine::getSong()->setModified();
 
 	QJsonObject result = mixerRouteResult(ends, route, before);
-	const QString inverseOp = auxiliary ? QStringLiteral("mixer.send_to")
-									   : QStringLiteral("mixer.route_to");
+	// The existing edge is written back through mixer.send_to in both cases: it takes the captured
+	// amount, which mixer.route_to (always unity) cannot express.
 	const bool existed = before.value(QStringLiteral("existed")).toBool();
-	QJsonObject inverseArgs;
-	inverseArgs.insert(QStringLiteral("channel"), channelIdOf(ends.from));
-	inverseArgs.insert(QStringLiteral("to"), channelIdOf(ends.to));
+	const QJsonObject inverseArgs = restoreArgs(ends, before,
+		{QStringLiteral("amount"), QStringLiteral("pre_fader")});
 	QJsonObject transaction = transactionPayload(before,
-		existed ? inverseOp : QStringLiteral("mixer.route_remove"),
+		existed ? QStringLiteral("mixer.send_to") : QStringLiteral("mixer.route_remove"),
 		inverseArgs, true,
 		existed
 			? QStringLiteral("action checkpoint: the recorded undo step writes the captured amount "
@@ -208,7 +221,6 @@ ControlResult handleSidechainWrite(const QJsonObject& args)
 	const float amount = static_cast<float>(wanted);
 	const QJsonObject before =
 		mixerSidechainBeforeState(mixer->channelSidechainSend(fromIndex, toIndex));
-	recordMixerSidechainStep(channelIdOf(ends.from), channelIdOf(ends.to), before, amount, mode);
 	MixerSidechainRoute* route = mixer->createSidechainSend(fromIndex, toIndex, amount, mode);
 	if (route == nullptr)
 	{
@@ -218,6 +230,8 @@ ControlResult handleSidechainWrite(const QJsonObject& args)
 				"never creates a circular wait, so the mixer refuses that one outright)")
 				.arg(channelIdOf(ends.from), channelIdOf(ends.to)));
 	}
+	recordMixerSidechainStep(channelIdOf(ends.from), channelIdOf(ends.to), before, amount, mode);
+	Engine::getSong()->setModified();
 
 	QJsonObject result;
 	result.insert(QStringLiteral("from"), channelIdOf(ends.from));
@@ -229,9 +243,8 @@ ControlResult handleSidechainWrite(const QJsonObject& args)
 	result.insert(QStringLiteral("sidechain"), sidechainRouteJson(*route));
 
 	const bool existed = before.value(QStringLiteral("existed")).toBool();
-	QJsonObject inverseArgs;
-	inverseArgs.insert(QStringLiteral("channel"), channelIdOf(ends.from));
-	inverseArgs.insert(QStringLiteral("to"), channelIdOf(ends.to));
+	const QJsonObject inverseArgs = restoreArgs(ends, before,
+		{QStringLiteral("amount"), QStringLiteral("tap_point")});
 	QJsonObject transaction = transactionPayload(before,
 		existed ? QStringLiteral("mixer.sidechain_to")
 				: QStringLiteral("control.undo"),  // E19: the recorded step deletes the send
@@ -269,6 +282,7 @@ ControlResult removeSidechainSend(Mixer* mixer, const RoutingEnds& ends)
 		},
 		[mixer, fromIndex, toIndex]() { mixer->deleteSidechainSend(fromIndex, toIndex); });
 	mixer->deleteSidechainSend(route);
+	Engine::getSong()->setModified();
 
 	QJsonObject result;
 	result.insert(QStringLiteral("removed"), true);
@@ -332,6 +346,7 @@ ControlResult removeRegularSend(Mixer* mixer, const RoutingEnds& ends)
 		},
 		[mixer, fromIndex, toIndex]() { mixer->deleteChannelSend(fromIndex, toIndex); });
 	mixer->deleteChannelSend(route);
+	Engine::getSong()->setModified();
 
 	QJsonObject result;
 	result.insert(QStringLiteral("removed"), true);

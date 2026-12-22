@@ -28,6 +28,8 @@
 #include <QString>
 #include <QStringList>
 
+struct lua_State;
+
 namespace lmms
 {
 
@@ -57,7 +59,12 @@ public:
 	void reset();
 	//! Append a line or the truncation notice; true only for the first dropped line.
 	bool append(QStringList& messages, const QString& line);
+	//! True once a line has been dropped, after which every later line is dropped
+	//! too: the console stops streaming at the notice, as the buffer stops here.
+	bool limitReached() const { return m_limitReached; }
 	static const QString& truncationNotice();
+	//! The per-run character limit; the single source for the capture cap.
+	static constexpr qsizetype characterLimit() { return 1024 * 1024; }
 
 private:
 	qsizetype m_characters{0};
@@ -77,6 +84,21 @@ bool enabled();
  *  from script output. A no-op while disabled, and for an empty line.
  */
 void streamLine(const QString& line);
+
+/*! \brief Appends every `print` argument to \a message, up to characterLimit().
+ *
+ *  Each argument is converted inside a Lua protected call. The conversion runs
+ *  the value's `__tostring`, which is script code and may raise - and an
+ *  unprotected raise is a longjmp that runs no C++ destructor, so it would
+ *  strand \a message's buffer for the life of the process (cluster
+ *  new-p14-291). Protected, the raise comes back as a status instead; the
+ *  caller owns \a message and raises it again only after \a message is gone.
+ *
+ *  \return LUA_OK, or the failed conversion's status with its error object on
+ *          top of the Lua stack. \a message keeps what was appended before the
+ *          failure, and the caller decides whether to log it (it does not).
+ */
+int appendPrintArguments(lua_State* L, QString& message, int count);
 
 } // namespace ScriptConsole
 

@@ -37,8 +37,13 @@
 #include <QTemporaryDir>
 #include <QTextStream>
 
+#include <cstdint>
+#include <vector>
+
+#include "AllocationProbe.h"
 #include "ControlRegistry.h"
 #include "Engine.h"
+#include "ProjectSection.h"
 #include "SessionModel.h"
 #include "SessionScheduler.h"
 #include "Song.h"
@@ -92,6 +97,35 @@ QString sectionText(const QString& path, const QString& tag)
 	QTextStream stream(&out);
 	found.item(0).save(stream, 1);
 	return out;
+}
+
+//! The `tracks` attribute as a sequence of names, joined by commas: @a repeats copies of "0," then "2".
+QString repeatedTrackIds(int repeats)
+{
+	QString text;
+	text.reserve(repeats * 2 + 8);
+	for (int i = 0; i < repeats; ++i) { text += QStringLiteral("0,"); }
+	text += QStringLiteral("2");
+	return text;
+}
+
+//! new-p10-389: the split() loop SubScene::restoreState used, kept as the reference the in-place parse must still
+//! agree with - every file that loads today (a shipped project, the <session> undo payload, a hand-written one)
+//! names its columns the way this loop reads them. An out-of-range or unreadable name refuses the whole row, so an
+//! empty answer means "refused".
+std::vector<int> columnsAsTheSplitLoopReadThem(const QString& tracksText)
+{
+	constexpr int GridColumns = 256;  // MaxTracks (src/core/SessionModelPrivate.h): a column is inside the grid clamp
+	bool ok = false;
+	std::vector<int> columns;
+	for (const QString& text : tracksText.split(QLatin1Char(','), Qt::SkipEmptyParts))
+	{
+		const int column = text.toInt(&ok);
+		if (!ok || static_cast<unsigned>(column) >= static_cast<unsigned>(GridColumns)) { return {}; }
+		columns.push_back(column);
+	}
+	if (columns.empty()) { return {}; }
+	return SubScene::normalised(std::move(columns));
 }
 
 } // namespace
@@ -148,6 +182,31 @@ private slots:
 		QCOMPARE(run(QStringLiteral("session.subscene_rename"), {{QStringLiteral("subscene"), 4}, {QStringLiteral("name"), QStringLiteral("x")}}).errorKind,
 			ControlErrorKind::InvalidArgs);
 		QVERIFY(subScenes().isEmpty());
+	}
+
+	//! A column is a whole number inside the grid, and a create that names anything else writes nothing.
+	//! QJsonValue::toInt() answers its DEFAULT for a non-whole number (Qt's documented contract), so
+	//! `tracks: [1.5]` is refused instead of being read as column 1 - and `1.0`, JSON's only spelling of
+	//! the whole number 1, is still column 1.
+	void aFractionalColumnIsRefusedNotTruncated()
+	{
+		const int before = subScenes().size();
+		const int depth = run(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt();
+		const auto refused = [](const QJsonValue& column) {
+			return run(QStringLiteral("session.subscene_create"),
+				{{QStringLiteral("scene"), 0}, {QStringLiteral("tracks"), QJsonArray{column}}}).errorKind;
+		};
+		for (const double column : {1.5, -0.5, 1e30}) { QCOMPARE(refused(column), ControlErrorKind::InvalidArgs); }
+		QCOMPARE(refused(QStringLiteral("1")), ControlErrorKind::InvalidArgs);
+		QCOMPARE(subScenes().size(), before);  // no half-column became a real one
+		QCOMPARE(run(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt(), depth);
+
+		const ControlResult whole = run(QStringLiteral("session.subscene_create"),
+			{{QStringLiteral("scene"), 0}, {QStringLiteral("tracks"), QJsonArray{1.0}}});
+		QVERIFY2(whole.ok, qPrintable(whole.errorMessage));
+		QCOMPARE(whole.result.value(QStringLiteral("tracks")).toArray(), (QJsonArray{1}));
+		QVERIFY(run(QStringLiteral("session.subscene_delete"), {{QStringLiteral("subscene"), before}}).ok);
+		QCOMPARE(subScenes().size(), before);
 	}
 
 	//! A launch starts its columns only, each with the quantisation the scene launch gives it, and records nothing.
@@ -327,7 +386,179 @@ private slots:
 		QVERIFY2(section.contains(QStringLiteral("scene=\"abc\"")) && section.contains(QStringLiteral("name=\"Bad\"")), qPrintable(section));
 	}
 
+	//! new-p10-389: a `tracks` attribute that names the same columns over and over was split() into a QString per
+	//! name and given a vector entry per name before the repeats were dropped, so the temporary was proportional to
+	//! the whole attribute while the result holds at most the grid's 256 columns. The allocation probe measures the
+	//! bytes restoreState asks the heap for while it reads 100,001 names that resolve to two columns: the accepted
+	//! entries are bounded, so those bytes are the result's size and not the attribute's. No clock and no threads -
+	//! the number is the allocator's own bookkeeping for one call on this thread.
+	void repeatedTrackIdsParseWithinABoundedTemporary()
+	{
+		constexpr int Repeats = 100000;
+		QDomDocument longDoc;
+		QVERIFY(longDoc.setContent(QStringLiteral("<z:subscene name=\"Repeats\" scene=\"1\" tracks=\"%1\"/>")
+			.arg(repeatedTrackIds(Repeats))));
+		SubScene row;
+		lmms::test::resetAllocationCount();
+		lmms::test::tlCountAllocations = true;
+		const bool parsed = row.restoreState(longDoc.documentElement());
+		const std::uint64_t bytes = lmms::test::tlAllocationBytes;
+		lmms::test::tlCountAllocations = false;
+		QVERIFY(parsed);
+		QCOMPARE(row.scene, 1);
+		QCOMPARE(row.name, QStringLiteral("Repeats"));
+		QCOMPARE(row.tracks, (std::vector<int>{0, 2}));
+		// 100,001 entries would grow a vector of ints to 512 KiB in itself (~1 MiB asked for in all); the two
+		// columns kept need one small block. 4 KiB is far above the result and far below one entry per name.
+		QVERIFY2(bytes <= 4096, qPrintable(QStringLiteral("reading %1 repeated names asked the heap for %2 bytes: "
+			"the parse still keeps a temporary per name").arg(Repeats).arg(static_cast<qulonglong>(bytes))));
+
+		// The repeats are dropped, not the tail: a name after them is still read, and a bad one still refuses the row.
+		QDomDocument doc;
+		QVERIFY(doc.setContent(QStringLiteral("<z:subscene name=\"Tail\" scene=\"1\" tracks=\"%1,5\"/>")
+			.arg(repeatedTrackIds(Repeats))));
+		SubScene tail;
+		QVERIFY(tail.restoreState(doc.documentElement()));
+		QCOMPARE(tail.tracks, (std::vector<int>{0, 2, 5}));
+
+		const auto refused = [&doc](const QString& attribute) {
+			return !doc.setContent(QStringLiteral("<z:subscene name=\"Bad\" scene=\"1\" tracks=\"%1\"/>").arg(attribute))
+				|| !SubScene().restoreState(doc.documentElement());
+		};
+		QVERIFY(refused(repeatedTrackIds(Repeats) + QStringLiteral("x")));
+		QVERIFY(refused(repeatedTrackIds(Repeats) + QStringLiteral(",256")));
+		QVERIFY(refused(repeatedTrackIds(Repeats) + QStringLiteral(",-1")));
+	}
+
+	//! The in-place parse reads the same attribute text as the split() loop it replaced: the shipped shape, empty
+	//! parts, a sign, surrounding space, an empty attribute and text where a number belongs.
+	void theInPlaceParseReadsWhatTheSplitLoopRead()
+	{
+		for (const QString& tracks : {QStringLiteral("0"), QStringLiteral("0,2"), QStringLiteral("2,0,0,2"),
+			QStringLiteral("0,,2,"), QStringLiteral(","), QString(), QStringLiteral("0,x"), QStringLiteral("x,0"),
+			QStringLiteral("-1"), QStringLiteral("256"), QStringLiteral("255,0,255"), QStringLiteral("+3"),
+			QStringLiteral(" 0"), QStringLiteral("0 "), QStringLiteral("   "), QStringLiteral("00007"),
+			QStringLiteral("3 3")})
+		{
+			QDomDocument doc;
+			QVERIFY(doc.setContent(QStringLiteral("<z:subscene name=\"Case\" scene=\"2\" tracks=\"%1\"/>").arg(tracks)));
+			SubScene row;
+			const std::vector<int> expected = columnsAsTheSplitLoopReadThem(tracks);
+			const bool restored = row.restoreState(doc.documentElement());
+			QVERIFY2(restored == !expected.empty(), qPrintable(QStringLiteral("tracks=\"%1\"").arg(tracks)));
+			QCOMPARE(row.tracks, expected);
+		}
+	}
+
+	//! new-p10-389 through a project file, the path the finding loads: a section whose row names its column a
+	//! hundred thousand times loads as that column and re-saves normalised, so one damaged row does not leave the
+	//! project unreadable or keep re-saving the repeats.
+	void aRepeatedTracksAttributeInAProjectFileLoadsAsOneColumn()
+	{
+		const QString section = QStringLiteral("<z:subscenes v=\"1\"><z:subscene name=\"Repeats\" scene=\"1\" "
+			"tracks=\"%1\"/></z:subscenes>").arg(repeatedTrackIds(100000));
+		std::size_t rows = 0;
+		QString resaved;
+		loadWithSection(QStringLiteral("repeats"), section, &rows, &resaved);
+		QCOMPARE(rows, std::size_t(1));
+		QVERIFY2(resaved.contains(QStringLiteral("tracks=\"0,2\"")), qPrintable(resaved));
+	}
+
+	//! Text, CDATA or a processing instruction beside the rows is content this section does not model: the section is not
+	//! claimed (no row is read from it) and goes back into the file as it came, so the next save does not drop it.
+	//! Whitespace-only text and CDATA, the layout of a project file, is not content and still claims the section.
+	void aSectionWithOtherContentIsKeptNotDropped()
+	{
+		const QString open = QStringLiteral("<z:subscenes v=\"1\">");
+		const QString row = QStringLiteral("<z:subscene name=\"Outer\" scene=\"1\" tracks=\"0,2\"/>");
+		const QString close = QStringLiteral("</z:subscenes>");
+		std::size_t rows = 0;
+		QString resaved;
+
+		loadWithSection(QStringLiteral("text"), open + row + QStringLiteral("KEEP-TEXT") + close, &rows, &resaved);
+		QCOMPARE(rows, std::size_t(0));
+		QVERIFY2(resaved.contains(QStringLiteral("KEEP-TEXT")) && resaved.contains(QStringLiteral("name=\"Outer\"")), qPrintable(resaved));
+
+		loadWithSection(QStringLiteral("cdata"), open + row + QStringLiteral("<![CDATA[KEEP-CDATA]]>") + close, &rows, &resaved);
+		QCOMPARE(rows, std::size_t(0));
+		QVERIFY2(resaved.contains(QStringLiteral("KEEP-CDATA")), qPrintable(resaved));
+
+		loadWithSection(QStringLiteral("instruction"), open + row + QStringLiteral("<?keep KEEP-PI?>") + close, &rows, &resaved);
+		QCOMPARE(rows, std::size_t(0));
+		QVERIFY2(resaved.contains(QStringLiteral("KEEP-PI")), qPrintable(resaved));
+
+		loadWithSection(QStringLiteral("layout"), open + QStringLiteral("\n  ") + row + QStringLiteral("\n  <![CDATA[ \n ]]>\n") + close,
+			&rows, &resaved);
+		QCOMPARE(rows, std::size_t(1));
+		QVERIFY2(resaved.contains(QStringLiteral("name=\"Outer\"")), qPrintable(resaved));
+	}
+
+	//! The section-level reset (ProjectSection::clearAll, the hook Song::clearProject calls) empties the sub-scene rows the model
+	//! and the agent read, not only the preserved XML: a project saved after it holds no sub-scene.
+	void clearingTheProjectSectionsEmptiesTheModelRows()
+	{
+		Song* song = Engine::getSong();
+
+		const auto seedThenClear = [this, song](std::size_t count, const QString& label) {
+			std::vector<SubScene> rows;
+			for (std::size_t i = 0; i < count; ++i) {
+				SubScene row;
+				row.name = QStringLiteral("Seed %1").arg(i);
+				row.scene = 0;
+				row.tracks = {0};
+				rows.push_back(row);
+			}
+			song->sessionModel().setSubScenes(std::move(rows));
+			QCOMPARE(subScenes().size(), int(count));
+
+			ProjectSection::clearAll();
+			QVERIFY2(song->sessionModel().subScenes().empty(), "clearAll left the sub-scene rows in the model");
+			QVERIFY2(subScenes().isEmpty(), "session.get_state still reports sub-scenes after clearAll");
+
+			const QString path = m_dir.filePath(label + QStringLiteral(".mmp"));
+			QVERIFY(song->saveProjectFile(path, false));
+			QVERIFY(!readFileBytes(path).contains("<z:subscenes"));
+			QVERIFY(!readFileBytes(path).contains("<z:subscene "));
+		};
+
+		seedThenClear(1, QStringLiteral("cleared-one"));
+		seedThenClear(SubScene::MaxCount, QStringLiteral("cleared-full"));
+		seedThenClear(1, QStringLiteral("cleared-again"));
+	}
+
 private:
+	//! Saves a project with a sub-scene, replaces its <z:subscenes> section with @a section and loads the file: how many rows
+	//! were read, and the section the next save writes.
+	void loadWithSection(const QString& name, const QString& section, std::size_t* rows, QString* resaved)
+	{
+		Song* song = Engine::getSong();
+		std::vector<SubScene> kept = song->sessionModel().subScenes();
+		SubScene seed;
+		seed.name = QStringLiteral("Seed");
+		seed.tracks = {0};
+		song->sessionModel().setSubScenes({seed});
+		const QString base = m_dir.filePath(name + QStringLiteral("-base.mmp"));
+		const bool saved = song->saveProjectFile(base, false);
+		song->sessionModel().setSubScenes(std::move(kept));
+		QVERIFY(saved);
+		QString text = QString::fromUtf8(readFileBytes(base));
+		const int from = text.indexOf(QStringLiteral("<z:subscenes"));
+		const int to = text.indexOf(QStringLiteral("</z:subscenes>"));
+		QVERIFY(from > 0 && to > from);
+		text.replace(from, to + int(qstrlen("</z:subscenes>")) - from, section);
+		const QString path = m_dir.filePath(name + QStringLiteral(".mmp"));
+		QFile file(path);
+		QVERIFY(file.open(QIODevice::WriteOnly));
+		file.write(text.toUtf8());
+		file.close();
+		song->loadProject(path);
+		QVERIFY2(song->loadRefusal().isEmpty(), qPrintable(song->loadRefusal()));
+		*rows = song->sessionModel().subScenes().size();
+		const QString out = m_dir.filePath(name + QStringLiteral("-resaved.mmp"));
+		QVERIFY(song->saveProjectFile(out, false));
+		*resaved = sectionText(out, QStringLiteral("z:subscenes"));
+	}
+
 	//! Drop what is queued or playing: the reset is taken on the scheduler's next period, with what was queued before it.
 	static void settle(SessionScheduler& scheduler)
 	{

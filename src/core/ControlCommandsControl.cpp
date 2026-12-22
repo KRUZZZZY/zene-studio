@@ -31,13 +31,18 @@
 #include "AudioEngine.h"
 #include "AudioEngineWorkerThread.h"
 
+#include "ControlNoteRecord.h"
+#include "ControlHistoryWalk.h"
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
 #include "ControlStructuralSupport.h"
+#include "ControlUndoRefusal.h"
 #include "Engine.h"
+#include "PluginWindowPlatform.h"
 #include "ProjectJournal.h"
 #include "RenderQueue.h"
 #include "Song.h"
+#include "UnattendedRun.h"
 #include "UndoHistory.h"
 #include "lmmsversion.h"
 
@@ -110,6 +115,13 @@ QJsonObject pingResult()
 	result.insert(QStringLiteral("engine_ready"), state.ready);
 	result.insert(QStringLiteral("version"), QString::fromUtf8(LMMS_VERSION));
 	result.insert(QStringLiteral("proto"), ControlProtocolVersion);
+	// Q050-517: which interface this process has - "qt" (the application) or "none" (zene --engine).
+	result.insert(QStringLiteral("interface"), isEngineServe() ? QStringLiteral("none") : QStringLiteral("qt"));
+	// Q050-522: whether plugin.editor_open can open a window in this process (zene --engine --editors with a
+	// display can, with no interface of its own), and why not.
+	const QString noEditors = pluginwindow::editorUnavailableReason();
+	result.insert(QStringLiteral("editors"), noEditors.isEmpty());
+	if (!noEditors.isEmpty()) { result.insert(QStringLiteral("editors_reason"), noEditors); }
 	result.insert(QStringLiteral("render_queue_capacity_refusals"),
 		static_cast<double>(RenderQueue::instance().capacityRefusals()));
 	if (!state.ready)
@@ -175,6 +187,9 @@ void registerPingCommand(ControlRegistry& registry)
 		{QStringLiteral("engine_ready"), booleanProperty()},
 		{QStringLiteral("version"), stringProperty()},
 		{QStringLiteral("proto"), integerProperty()},
+		{QStringLiteral("interface"), stringProperty()},
+		{QStringLiteral("editors"), booleanProperty()},
+		{QStringLiteral("editors_reason"), stringProperty()},
 		{QStringLiteral("render_queue_capacity_refusals"), integerProperty()},
 		// present only while engine_ready is false: {code, message}
 		{QStringLiteral("reason"), objectProperty()},
@@ -234,7 +249,7 @@ void registerTransactionsCommand(ControlRegistry& registry)
 	cmd.description = QStringLiteral("The transactions recorded for mutating commands (SPEC A16 "
 		"hook), each with the contract table's class and the serialised size of the record, "
 		"plus the bounds they are kept within (cap_records/cap_bytes, retained_bytes, "
-		"evicted, capped).");
+		"evicted, capped, refused).");
 	cmd.requiresEngine = false;
 	cmd.argsSchema = objectSchema();
 	cmd.resultSchema = objectSchema({
@@ -245,42 +260,14 @@ void registerTransactionsCommand(ControlRegistry& registry)
 		{QStringLiteral("cap_bytes"), integerProperty()},
 		{QStringLiteral("evicted"), integerProperty()},
 		{QStringLiteral("capped"), booleanProperty()},
+		// Records a bound could not make fit at all and therefore did not retain
+		// (cluster 5020): the cap is a cap, not a target.
+		{QStringLiteral("refused"), integerProperty()},
 	});
 	cmd.handler = [&registry](const QJsonObject&) {
 		return ControlResult::success(registry.transactionsReport());
 	};
 	registry.registerCommand(cmd);
-}
-
-//! The message a refused undo carries: which command, why it has no inverse,
-//! and what to do instead. A refusal that does not name the fallback is a dead
-//! end for an agent, so the fallback is not optional here.
-QString irreversibleUndoMessage(const ControlRegistry::Transaction& tx,
-	const control::ReversibilityEntry* entry)
-{
-	QString message = QStringLiteral("cannot undo '%1' (class '%2'): ").arg(tx.command, tx.cls);
-	message += (entry != nullptr && !entry->reason.isEmpty())
-		? entry->reason
-		: QStringLiteral("no inverse is recorded for it");
-	if (!tx.mechanism.isEmpty()) { message += QStringLiteral(" [") + tx.mechanism + QLatin1Char(']'); }
-	const QString fallback = entry == nullptr ? QString() : entry->fallback;
-	message += fallback.isEmpty()
-		? QStringLiteral("; there is no fallback: the change cannot be reversed")
-		: QStringLiteral("; instead: ") + fallback;
-	return message;
-}
-
-/*! E19: the refusal for a record whose inverse is the journal but whose call left NO
- *  step on it. Unwinding the journal then would take back an OLDER edit than the one
- *  asked about - an inverse that "depends entirely on a checkpoint existing" is
- *  one-way when none exists, and says so rather than pretending.
- */
-QString unjournalledMessage(const ControlRegistry::Transaction& record)
-{
-	return QStringLiteral("cannot undo '%1': its inverse is an undo step on the project journal, but the "
-		"call left none there (nothing it changed was checkpointed), so unwinding the journal now would "
-		"take back an OLDER edit than the one asked for. Its before-state is in control.transactions; "
-		"re-drive the previous values by hand").arg(record.command);
 }
 
 /*! The typed failure for the journal step that just ran, when its device recreate
@@ -314,15 +301,12 @@ std::optional<ControlResult> restoreFailureOf(const QString& verb, const QString
 			"hand").arg(verb, what, failed->errorMessage));
 }
 
-/*! The typed failure for the journal step that just ran when its FILE operation
+/*! The typed failure for the journal step that just ran when its recorded action
  *  did not complete, or nullopt.
  *
- *  The file half of the record `restoreFailureOf` reads: a recorded ACTION step
- *  whose inverse is a file operation (`revisions.restore`) is `void` for the same
- *  reason a device recreate is, and a restore that failed left the project file
- *  exactly as it was - so `undone: true` / `redone: true` over it claims a file
- *  put back that is not there. `Refused`, the kind the restore itself answers,
- *  because the step ran and its inverse is exactly what was refused.
+ *  Journal action callbacks are `void`, so an action whose inverse failed has no
+ *  return path to the command that asked for undo or redo. `Refused` reports that
+ *  the recorded action ran but its prior state was not restored.
  */
 std::optional<ControlResult> actionRestoreFailureOf(const QString& verb, const QString& command)
 {
@@ -332,8 +316,8 @@ std::optional<ControlResult> actionRestoreFailureOf(const QString& verb, const Q
 		? QStringLiteral("the last journal step")
 		: QStringLiteral("'%1'").arg(command);
 	return ControlResult::failure(ControlErrorKind::Refused,
-		QStringLiteral("cannot %1 %2: the recorded step ran but the project file was NOT "
-			"restored - %3").arg(verb, what, reason));
+		QStringLiteral("cannot %1 %2: the recorded action was NOT restored - %3")
+			.arg(verb, what, reason));
 }
 
 //! Unwinds one step of the engine's own undo stack.
@@ -366,7 +350,7 @@ ControlResult undoThroughJournal(const QString& command, int commands = 1,
 	// "one command" from "a merged span" (BUG-CTL-4).
 	result.insert(QStringLiteral("undone_commands"), commands);
 	result.insert(QStringLiteral("mechanism"), QStringLiteral("lmms::ProjectJournal"));
-	result.insert(QStringLiteral("can_undo"), journal != nullptr && journal->canUndo());
+	result.insert(QStringLiteral("can_undo"), journal != nullptr && control::controlUndoAvailability().canUndo);
 	result.insert(QStringLiteral("can_redo"), journal != nullptr && journal->canRedo());
 	if (unrecordedEdit)
 	{
@@ -390,6 +374,14 @@ std::optional<ControlResult> undoByCommand(ControlRegistry& registry, const Cont
 	if (applies != QLatin1String("command") || !registry.hasCommand(op)) { return std::nullopt; }
 	// The inverse command is dispatched like any other call, so its run records its own transaction: a second
 	// control.undo then reverses it (the established contract, AGENTS.md "Verified facts" and docs/UNDO-BOUNDS.md).
+	// Cluster 997: the dispatch runs in an undo-replay scope, so a store-only
+	// inverse (a browser tag/category edit) restores the recorded tag-store
+	// state even when the audio file was deleted outside the app - the reader
+	// needs no file there, while a direct call still refuses NotFound. The
+	// scope is what crosses the handler boundary; the recorded inverse args
+	// stay exactly {path, tag} / {path[, category]}, so the args schema needs
+	// no marker and a second undo re-enters here afresh.
+	const ControlRegistry::UndoReplayScope replay;
 	const ControlResult applied = registry.invoke(op, inverse.value(QStringLiteral("args")).toObject());
 	if (!applied.ok) { return applied; }
 	QJsonObject result;
@@ -402,89 +394,62 @@ std::optional<ControlResult> undoByCommand(ControlRegistry& registry, const Cont
 	return ControlResult::success(result);
 }
 
-/*! WF-033 (docs/UNDO-HISTORY-PERSISTENCE.md): a project opened WITH its saved undo history. The open itself
- *  cannot be undone and its record says so, but the steps it loaded can - and while that record is still the
- *  newest, nothing recorded has been pushed above them, so the journal's newest step is one of them. */
-bool undoesLoadedHistory(const ControlRegistry::Transaction& top)
-{
-	const quint64 loaded = UndoHistory::instance().loadedTopSerial();
-	const ProjectJournal* journal = Engine::projectJournal();
-	return loaded != 0 && top.step == loaded && journal != nullptr && journal->canUndo();
-}
-
-//! The journal's newest edit belongs to a control transaction only when its serial matches that record.
+//! The journal's newest edit belongs to a control transaction only when its step matches that record. Matched by
+//! the step's ORIGIN serial (Q050-520): a redo pushes the same change back under a fresh serial.
 bool unrecordedJournalTop(const ControlRegistry::Transaction& record, const ProjectJournal* journal)
 {
 	return record.step != 0 && journal != nullptr && journal->canUndo()
-		&& journal->topStepSerial() != record.step;
+		&& journal->topStepOrigin() != record.step;
 }
 
-//! The answer when the newest record cannot be undone: the steps a project.open loaded (above), else the typed
-//! refusal naming the command and its fallback. nullopt when the record is reversible.
-std::optional<ControlResult> answerIrreversibleTop(const ControlRegistry::Transaction& top)
+/*! Q050-520: the journal's newest step when it is NOT the newest record's. When that record's own step is still
+ *  retained, something unrecorded was pushed above it (an editor gesture) and the step is an "unrecorded edit", as
+ *  documented on control.undo. When the record's step has already been undone, the newest step is an EARLIER
+ *  command's - a second control.undo in a row - and it is named by that command's record: it used to be called an
+ *  "unrecorded edit" although clip.add and track.add are registered commands. */
+ControlResult undoForeignTopStep(const ControlRegistry& registry, const ControlRegistry::Transaction& record,
+	ProjectJournal* journal)
 {
-	if (top.reversible) { return std::nullopt; }
-	if (undoesLoadedHistory(top)) { return undoThroughJournal(QString()); }
-	return ControlResult::failure(ControlErrorKind::Irreversible,
-		irreversibleUndoMessage(top, control::ReversibilityTable::instance().lookup(top.command)));
-}
-
-//! Undo a record through the journal, identifying an intervening edit by its own step serial.
-ControlResult undoRecordedJournalStep(const ControlRegistry::Transaction& record, ProjectJournal* journal)
-{
-	// An asynchronous command may leave its journal step after it answered.
-	const bool stepLater = record.inverse.value(QStringLiteral("applies")).toString() == QLatin1String("journal_later");
-	if (record.step == 0 && journal != nullptr && !stepLater)
-	{
-		return ControlResult::failure(ControlErrorKind::Irreversible, unjournalledMessage(record));
-	}
-	if (unrecordedJournalTop(record, journal))
-	{
-		return undoThroughJournal(QStringLiteral("unrecorded edit"), 1, journal->topStepSerial(), true);
-	}
-	return undoThroughJournal(record.command, record.commands);
+	const ControlRegistry::Transaction* owner = journal->holdsOrigin(record.step) ? nullptr
+		: registry.transactionForStep(journal->topStepOrigin());
+	if (owner != nullptr) { return undoThroughJournal(owner->command, owner->commands); }
+	return undoThroughJournal(QStringLiteral("unrecorded edit"), 1, journal->topStepSerial(), true);
 }
 
 /*! control.undo: undo THE LAST AGENT COMMAND, or refuse typed.
  *
  * Three cases, in this order, and the order is the contract:
  *  1. no mutating command has been recorded -> unwind the engine journal.
- *  2. the last recorded command is not reversible -> TYPED failure naming the
- *     command, its class and its documented fallback. The journal is NOT
+ *  2. the last recorded command cannot be undone (undoRefusal) -> TYPED failure
+ *     naming the command, its class and its documented fallback. The journal is NOT
  *     touched: silently undoing an older command while the last one cannot be
  *     undone is the pretending SPEC A16 exists to remove.
  *  3. otherwise undo it - by dispatching the recorded inverse command when the
  *     inverse is a command (a file revision, say), else by unwinding the
  *     engine's own ProjectJournal, which the GUI's Ctrl+Z drives too.
+ *
+ * The stack is BOUNDED (task #623), so a record can outlive the step it describes: a lower cap, or the byte budget,
+ * evicts the oldest steps while the record list keeps its own; undoing then would take back a LATER edit, so that is
+ * refused too (evictedRefusal). A step that was only undone (Ctrl+Z took it, then an editor gesture became the newest
+ * edit: Q050-214) is not evicted, and the journal's own top is what the caller gets back.
+ *
+ * @a skipNewestRecords is how many of the newest records to pass over: 0 for
+ * control.undo, which means "the last command", and a walk's own depth when
+ * control.history_jump has named a row to reach (ControlHistoryWalk.h). Iterating
+ * control.undo cannot express that, because an inverse command's run records itself
+ * and the next call would reverse it instead of going deeper.
  */
-ControlResult undoLastCommand(ControlRegistry& registry)
+ControlResult undoLastCommand(ControlRegistry& registry, int skipNewestRecords = 0)
 {
-	const ControlRegistry::Transaction* top = registry.lastTransaction();
+	endAllRecordTakes();  // a take's checkpoint must not be undone under it (ControlNoteRecord.h)
+	const ControlRegistry::Transaction* top = registry.transactionBelow(skipNewestRecords);
 	if (top == nullptr)
 	{
 		return undoThroughJournal(QString());
 	}
-	if (std::optional<ControlResult> answered = answerIrreversibleTop(*top)) { return *answered; }
-
-	// The stack is BOUNDED (task #623), so a record can outlive the step it
-	// describes: a lower cap, or the byte budget, evicts the oldest steps while
-	// the record list keeps its own. Unwinding then would take back a LATER edit
-	// than the one asked about - the exact pretending SPEC A16 exists to remove -
-	// so this REFUSES, typed, and names the bound that did it. `step == 0` is a
-	// record whose inverse is a command rather than a step (a file revision):
-	// it has no step to have lost.
 	ProjectJournal* journal = Engine::projectJournal();
-	if (top->step != 0 && journal != nullptr && top->step < journal->oldestStepSerial())
-	{
-		return ControlResult::failure(ControlErrorKind::Irreversible,
-			QStringLiteral("cannot undo '%1': the undo step this record describes was EVICTED by the "
-				"stack's bound (cap %2 steps / %3 bytes), so undoing now would take back a LATER edit "
-				"than the one asked for. Read control.undo_depth's evicted/bounded fields to see the "
-				"bound at work, raise the caps with control.set_undo_depth, or re-drive the edit")
-				.arg(top->command)
-				.arg(journal->maxUndoStates())
-				.arg(journal->maxUndoBytes()));
-	}
+	if (std::optional<ControlResult> refused = undoRefusal(registry, *top, journal)) { return *refused; }
+	if (!top->reversible) { return undoThroughJournal(QString()); }  // the steps a project.open loaded
 
 	// The record is COPIED, and never carried by pointer, across the dispatch
 	// below. That is the whole reason this variable exists:
@@ -506,7 +471,8 @@ ControlResult undoLastCommand(ControlRegistry& registry)
 	// and nothing written about the cause. Copying costs a handful of refcounts.
 	const ControlRegistry::Transaction record = *top;
 	if (std::optional<ControlResult> applied = undoByCommand(registry, record)) { return *applied; }
-	return undoRecordedJournalStep(record, journal);
+	if (unrecordedJournalTop(record, journal)) { return undoForeignTopStep(registry, record, journal); }
+	return undoThroughJournal(record.command, record.commands);
 }
 
 void registerUndoCommand(ControlRegistry& registry)
@@ -525,7 +491,8 @@ void registerUndoCommand(ControlRegistry& registry)
 		"window - reads in between do not break it - is one step, so the reply's "
 		"'undone_commands' is 1 normally and more for a merged span. Set the window to 0 "
 		"(control.set_undo_coalescing) for strict one-command-per-call granularity. If the journal's "
-		"top step has no matching transaction record, the reply identifies it as 'unrecorded edit' "
+		"top step has no matching transaction record - an editor edit, or a plug-in editor gesture, made after "
+		"the record's own step was undone - the reply identifies it as 'unrecorded edit' "
 		"and includes its step_serial; transaction history is left intact.");
 	cmd.argsSchema = objectSchema();
 	cmd.resultSchema = objectSchema({
@@ -567,6 +534,7 @@ void registerRedoCommand(ControlRegistry& registry)
 		auto* journal = Engine::projectJournal();
 		bool redone = false;
 		QString declined;
+		endAllRecordTakes();  // as control.undo: a redo must not land inside an open take
 		clearStructuralRestoreFailure();  // as control.undo: only THIS step's failure is reported
 		clearActionRestoreFailure();
 		if (journal != nullptr && journal->canRedo())
@@ -586,7 +554,7 @@ void registerRedoCommand(ControlRegistry& registry)
 		}
 		QJsonObject result;
 		result.insert(QStringLiteral("redone"), redone);
-		result.insert(QStringLiteral("can_undo"), journal != nullptr && journal->canUndo());
+		result.insert(QStringLiteral("can_undo"), journal != nullptr && control::controlUndoAvailability().canUndo);
 		result.insert(QStringLiteral("can_redo"), journal != nullptr && journal->canRedo());
 		return ControlResult::success(result);
 	};
@@ -618,6 +586,16 @@ void registerQuitCommand(ControlRegistry& registry)
 }
 
 } // namespace
+
+namespace control
+{
+
+ControlResult undoRecordStep(ControlRegistry& registry, int skipNewestRecords)
+{
+	return undoLastCommand(registry, skipNewestRecords);
+}
+
+} // namespace control
 
 void registerControlGroupCommands(ControlRegistry& registry)
 {

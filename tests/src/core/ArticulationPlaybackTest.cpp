@@ -224,16 +224,16 @@ private:
 			QJsonArray{entry(QStringLiteral("Everything"), 25, 7, 11, 90)}}}).ok);
 	}
 
-	//! True when @a group is one articulation-led chord: the articulation, the key that carried it, then the three
+	//! True when @a group is one articulation-led chord: the articulation, the source root, then the two non-root
 	//! stacked voices of a Major chord on 60 in any order (the engine starts handles created in one period in an
 	//! order of its own; what matters is that none of them comes before the articulation).
 	static bool isArticulatedMajorChord(const QStringList& group)
 	{
 		const QStringList lead{QStringLiteral("p7"), QStringLiteral("c11=90"), QStringLiteral("k25"), QStringLiteral("k60")};
-		if (group.size() != 7 || group.mid(0, 4) != lead) { return false; }
+		if (group.size() != 6 || group.mid(0, 4) != lead) { return false; }
 		QStringList voices = group.mid(4);
 		voices.sort();
-		return voices == QStringList{QStringLiteral("k60"), QStringLiteral("k64"), QStringLiteral("k67")};
+		return voices == QStringList{QStringLiteral("k64"), QStringLiteral("k67")};
 	}
 
 	//! @a tokens cut into groups that each start at an articulation ("p7 c11=90 k25"); a token before the first
@@ -463,8 +463,9 @@ private slots:
 		// The whole period the note starts in, with and without its articulation.
 		int periods = -1;
 		const std::uint64_t plain = firstSoundingPeriod(400, &periods);
-		QVERIFY(periods >= 0);
-		QVERIFY2(plain > 0, "the probe counted nothing in a period that starts a note: it is not counting");
+		QVERIFY(periods >= 0); QCOMPARE(static_cast<qulonglong>(plain), 0ull);  // cluster gui-1201: a note start allocates nothing
+		lmms::test::resetAllocationCount(); lmms::test::tlCountAllocations = true; ::operator delete(::operator new(64));
+		lmms::test::tlCountAllocations = false; QCOMPARE(static_cast<qulonglong>(lmms::test::tlAllocationCount), 1ull);  // the probe counts
 		freshTrack({60}, {1});
 		QVERIFY(run(QStringLiteral("track.articulations_set"), {{QStringLiteral("track"), trackId()}, {QStringLiteral("articulations"),
 			QJsonArray{entry(QStringLiteral("Everything"), 25, 7, 11, 90)}}}).ok);

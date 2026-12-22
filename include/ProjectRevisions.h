@@ -69,6 +69,11 @@ LMMS_EXPORT QString projectRevisionPath(const QString& projectPath, int revision
 LMMS_EXPORT int rotateProjectRevision(const QString& projectPath, bool* refused,
 	QString* refusedReason);
 
+//! Copies \a from onto \a to the way a rotation does: staged in a sibling and moved into place in one rename,
+//! never truncated (a file over MaxRevisionBytes is not copied). False when \a to was not replaced; it is then
+//! exactly as it was.
+LMMS_EXPORT bool copyProjectRevisionFile(const QString& from, const QString& to);
+
 //! The retained revisions of \a projectPath: count, per-revision paths, sizes
 //! and sha256, plus the policy name and the disk bound. This is what an agent
 //! reads to see the recoverable set rather than assuming one.
@@ -78,7 +83,9 @@ LMMS_EXPORT QJsonObject projectRevisionState(const QString& projectPath);
  *
  * The live file is rotated first (so the restore is itself recoverable: the
  * file it replaced is the new revision 0), then the revision is copied into
- * place. False with \a error set when the revision does not exist.
+ * place. False with \a error set when the revision does not exist, or when the
+ * bytes a restore would install are over MaxRevisionBytes: that refusal comes
+ * before anything is staged or rotated, so the retained set is left as it was.
  *
  * The revision is staged on disk first, under a path of its own. A stage an
  * earlier FAILED attempt left behind is reused, because the rotation may

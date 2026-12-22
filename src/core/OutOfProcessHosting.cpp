@@ -207,12 +207,6 @@ HostTracker& HostTracker::instance()
 
 int HostTracker::maxCrashesPerClient() { return kMaxCrashesPerClient; }
 
-ClientRecord* HostTracker::find(const QString& client)
-{
-	const auto it = m_records.find(client);
-	return it == m_records.end() ? nullptr : &it.value();
-}
-
 void HostTracker::noteStarted(const QString& client, qint64 pid, const QString& slot)
 {
 	if (client.isEmpty()) { return; }

@@ -72,13 +72,27 @@ LMMS_EXPORT void zoomAround(SongEditor* editor, int value, tick_t anchor);
  *  less than WheelBurstMs apart are one gesture: it joins the history arrangement.zoom_back walks once, as a pinch
  *  does. The model's bounds are the limits (4 to 400 pixels a bar). */
 LMMS_EXPORT void wheelZoom(SongEditor* editor, int delta, bool fine, tick_t anchor);
+#ifdef LMMS_TESTING
+//! The same turn as wheelZoom, @a idleMs after this gesture's previous turn. The regression test hands a burst
+//! its idle times this way, so whether two turns are one gesture is not read off the wall clock (a test seam: a
+//! shipping build carries no such symbol).
+LMMS_EXPORT void wheelZoomAfterIdle(SongEditor* editor, int delta, bool fine, tick_t anchor, int idleMs);
+#endif
 constexpr int WheelNotchSteps = 5;
 constexpr int WheelBurstMs = 400;
 
 //! The zoom history arrangement.zoom_back walks (zoom model values, newest last; UI thread).
 LMMS_EXPORT void remember(int value);
-//! Record the starting zoom when a pinch ends or is canceled, if it changed.
-LMMS_EXPORT void finishPinch(int startValue, int currentValue, Qt::GestureState state);
+//! Record the starting zoom when a pinch has ended (finished or canceled), if it changed.
+LMMS_EXPORT void finishPinch(int startValue, int currentValue, bool ended);
+#ifndef QT_NO_GESTURES
+//! The gesture-state form, where Qt has gestures. A Qt built without them (MinGW Qt 5 in the
+//! hosted mingw64 job) declares no Qt::GestureState, so the exported overload takes a bool.
+inline void finishPinch(int startValue, int currentValue, Qt::GestureState state)
+{
+	finishPinch(startValue, currentValue, state == Qt::GestureFinished || state == Qt::GestureCanceled);
+}
+#endif
 //! Step one back: take the newest remembered extent into @a earlier and queue @a current so
 //! arrangement.zoom_forward can return to it; false when there is nothing earlier (UI thread).
 LMMS_EXPORT bool takeEarlier(int current, int* earlier);

@@ -41,6 +41,7 @@
 
 #include "ClipLinks.h"
 #include "ControlEdit.h"
+#include "ControlNoteShared.h"
 #include "ControlRegistry.h"
 #include "MidiClip.h"
 #include "Note.h"
@@ -87,6 +88,7 @@ constexpr Field kFields[] = {
 	{"slide", 0, 1},               // 0.5.0 FL model: 1 makes it a slide (portamento) note - the properties box
 	{"timbre", 0, 127},            // 0.5.0 FL model: the note's MPE timbre (CC74) - the properties box's Mod X
 	{"pressure", 0, 127},          // 0.5.0 FL model: the note's MPE pressure - the properties box's Mod Y
+	{"pitch", -4800, 4800},        // Q050-099: the note's MPE micro-pitch, in cents
 };
 
 //! One resolved edit: the note and the values it is to take.
@@ -150,24 +152,10 @@ bool checkEditValues(const QJsonObject& entry, int index, ControlResult* error)
 		*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
 			QStringLiteral("edits[%1] changes nothing: name at least one of position, key, length, "
 				"velocity, pan, probability, muted, release_velocity, velocity_spread, repeats, recur_length, recur_mask, "
-				"articulation, group, slide, timbre, pressure").arg(index));
+				"articulation, group, slide, timbre, pressure, pitch").arg(index));
 		return false;
 	}
 	return true;
-}
-
-//! The note's END must stay inside the supported range too: position and length are each
-//! checked on their own, so without their sum a note could be written past MaxSongLength.
-//! The addition itself is done in a wider type than tick_t.
-bool checkEndPosition(const QJsonObject& entry, const Note* note, int index, ControlResult* error)
-{
-	const qint64 end = static_cast<qint64>(entry.value(QStringLiteral("position")).toInt(note->pos().getTicks()))
-		+ static_cast<qint64>(entry.value(QStringLiteral("length")).toInt(note->length().getTicks()));
-	if (end <= static_cast<qint64>(MaxSongLength)) { return true; }
-	*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
-		QStringLiteral("edits[%1] ends at %2, past the song limit of %3")
-			.arg(index).arg(end).arg(static_cast<qint64>(MaxSongLength)));
-	return false;
 }
 
 struct FinalNoteShape
@@ -196,7 +184,12 @@ void recordFinalShape(const QJsonObject& entry, const Note* note, int index, Fin
 	}
 }
 
-//! Check the final shape after combining every row that targets the same note.
+//! The note's END must stay inside the supported range too: position and length are each
+//! checked on their own, so without their sum a note could be written past MaxSongLength.
+//! Checked ONCE, on the shape every row of the batch leaves behind: a row that sets only one
+//! half has no shape of its own, and reading it against the note's original other half
+//! refused batches that end inside the range (cluster new-p14-30). The addition itself is
+//! done in a wider type than tick_t.
 bool checkFinalShapes(const FinalNoteShapes& shapes, ControlResult* error)
 {
 	const FinalNoteShape* firstInvalid = nullptr;
@@ -249,10 +242,10 @@ bool resolveEdits(MidiClip* clip, const QJsonArray& edits, std::vector<Edit>* ou
 		int index = -1;
 		Note* note = resolveNote(clip, entry.value(QStringLiteral("note")).toString(), &index, error);
 		if (note == nullptr || !checkEditValues(entry, i, error)) { return false; }
-		// The note's END must stay inside the supported range too: position and length
-		// are each checked on their own, so without their sum a note could be written
-		// past MaxSongLength. A wider type than tick_t for the addition itself.
-		if (!checkEndPosition(entry, note, i, error)) { return false; }
+		// The END is checked once for the whole batch, against the shape each note is left with
+		// (checkFinalShapes below): a row that only sets a length has no position of its own, and
+		// the note's ORIGINAL position is not what the batch leaves behind, so checking the row
+		// on its own refused batches whose combined final shape fits (cluster new-p14-30).
 		if (!checkRecurPattern(entry, note, i, error)) { return false; }
 		recordFinalShape(entry, note, i, &finalShapes);
 		out->push_back({note, entry});
@@ -278,6 +271,7 @@ QJsonObject previousValues(const Note* note, const QJsonObject& values)
 	keep("slide", note->slide() ? 1 : 0);
 	keep("timbre", note->mpeTimbre());
 	keep("pressure", note->mpePressure());
+	keep("pitch", note->mpePitchCents());
 	const NoteConditions& c = note->conditions();
 	keep("repeats", c.repeats);
 	keep("recur_length", c.recurLength);
@@ -318,6 +312,7 @@ void applyFlModel(Note* note, const QJsonObject& v)
 	if (v.contains(QStringLiteral("slide"))) { note->setSlide(v.value(QStringLiteral("slide")).toInt() != 0); }
 	if (v.contains(QStringLiteral("timbre"))) { note->setMpeTimbre(v.value(QStringLiteral("timbre")).toInt()); }
 	if (v.contains(QStringLiteral("pressure"))) { note->setMpePressure(v.value(QStringLiteral("pressure")).toInt()); }
+	if (v.contains(QStringLiteral("pitch"))) { note->setMpePitchCents(v.value(QStringLiteral("pitch")).toInt()); }
 }
 
 void applyEdit(Note* note, const QJsonObject& v)
@@ -352,7 +347,8 @@ struct NoteState
 	bool slide;
 	int timbre;
 	int pressure;
-	bool mpeCaptured;  //!< a timbre or pressure write captures the note's expression, even at 0
+	int pitchCents;    //!< Q050-099: note.edit's MPE micro-pitch field
+	bool mpeCaptured;  //!< a timbre, pressure or pitch write captures the note's expression, even at 0
 	NoteConditions conditions;
 
 	bool operator==(const NoteState&) const = default;
@@ -363,7 +359,7 @@ NoteState stateOf(const Note* note)
 	return NoteState{note->pos().getTicks(), note->key(), note->length().getTicks(), note->getVolume(),
 		note->getPanning(), note->probability(), note->muted(), note->releaseVelocity(),
 		note->velocityJitter(), note->slide(), note->mpeTimbre(), note->mpePressure(),
-		note->hasMpeExpression(), note->conditions()};
+		note->mpePitchCents(), note->hasMpeExpression(), note->conditions()};
 }
 
 //! What applyEdit writes for the core fields of @a v, on a copy. The casts are applyEdit's own, and the
@@ -397,6 +393,11 @@ void applyFlModelTo(NoteState* s, const QJsonObject& v)
 		s->pressure = v.value(QStringLiteral("pressure")).toInt();
 		s->mpeCaptured = true;
 	}
+	if (v.contains(QStringLiteral("pitch")))
+	{
+		s->pitchCents = v.value(QStringLiteral("pitch")).toInt();
+		s->mpeCaptured = true;
+	}
 }
 
 //! Whether the batch leaves some note as it was. Each note's state is carried through the batch's entries in
@@ -423,7 +424,7 @@ ControlResult editNotes(const QJsonObject& args)
 {
 	ControlResult error;
 	ClipRef ref;
-	MidiClip* clip = resolveMidiClip(args.value(QStringLiteral("clip")).toString(), &ref, &error);
+	MidiClip* clip = resolveNoteClip(args.value(QStringLiteral("clip")).toString(), &ref, &error);
 	if (clip == nullptr) { return error; }
 	std::vector<Edit> edits;
 	if (!resolveEdits(clip, args.value(QStringLiteral("edits")).toArray(), &edits, &error)) { return error; }
@@ -450,6 +451,9 @@ ControlResult editNotes(const QJsonObject& args)
 	clip->updateLength();
 	clip->dataChanged();
 	if (clip->linkId() > 0) { ClipLinks::mirrorContent(clip); }
+	// The batch is past the no-change guard above, so it moved at least one note:
+	// the edit is project state and the project is marked modified (new-p17-14).
+	markProjectEdited();
 
 	QJsonObject result{{QStringLiteral("clip"), clipId(ref.id)},
 		{QStringLiteral("edited"), static_cast<int>(edits.size())}, {QStringLiteral("notes"), ids}};
@@ -477,7 +481,8 @@ void registerNoteEditCommands(ControlRegistry& registry)
 		"recur_mask (over that many passes of the loop the note plays on the passes whose bit is set: length 2, mask 1 "
 		"is the first of every two), articulation (the track's articulation, track.articulations, 1-based; 0 none), "
 		"group (0 none; note.group makes one), slide 0/1 (a slide note), timbre and pressure 0..127 (the note's MPE "
-		"timbre and pressure - the note properties box's Mod X and Mod Y); a field left out keeps its value. The whole batch is validated first - one bad entry "
+		"timbre and pressure - the note properties box's Mod X and Mod Y), pitch -4800..4800 cents (its MPE "
+		"micro-pitch); a field left out keeps its value. The whole batch is validated first - one bad entry "
 		"(an unknown note, a value out of range, an entry naming no field) refuses it and changes "
 		"nothing. The note ids do not change. Reversible through the ProjectJournal (one MidiClip "
 		"checkpoint); the inverse is note.edit with the previous values.");

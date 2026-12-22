@@ -34,6 +34,7 @@
 #include <QScrollArea>
 #include <QtGlobal>
 #include <memory>
+#include <thread>
 
 #include "AudioEngine.h"
 #include "Clipboard.h"
@@ -221,19 +222,18 @@ void VestigeInstrument::loadSettings( const QDomElement & _this )
 		paramCount = dump.size();
 		auto paramStr = std::array<char, 35>{};
 		knobFModel = new FloatModel *[ paramCount ];
-		QStringList s_dumpValues;
 		for( int i = 0; i < paramCount; i++ )
 		{
 			std::snprintf(paramStr.data(), paramStr.size(), "param%d", i);
-			s_dumpValues = dump[paramStr.data()].split(":");
+			const auto entry = parseParameterDumpEntry(dump.value(paramStr.data()));
 
 			knobFModel[i] = new FloatModel( 0.0f, 0.0f, 1.0f, 0.01f, this, QString::number(i) );
 			knobFModel[i]->loadSettings(_this, paramStr.data());
 
-			if( !( knobFModel[ i ]->isAutomated() || knobFModel[ i ]->controllerConnection() ) )
+			if( entry && !( knobFModel[ i ]->isAutomated() || knobFModel[ i ]->controllerConnection() ) )
 			{
-				knobFModel[ i ]->setValue(LocaleHelper::toFloat(s_dumpValues.at(2)));
-				knobFModel[ i ]->setInitValue(LocaleHelper::toFloat(s_dumpValues.at(2)));
+				knobFModel[ i ]->setValue(entry->value);
+				knobFModel[ i ]->setInitValue(entry->value);
 			}
 
 			connect( knobFModel[i], &FloatModel::dataChanged, this,
@@ -361,6 +361,9 @@ void VestigeInstrument::loadFile( const QString & _file )
 	}
 
 	m_pluginMutex.lock();
+	// Nothing produced before or during the construction of the new plug-in is for it: close the gate and drop
+	// what is queued. It opens again only once the loaded plug-in is published below.
+	closeMidiGate();
 	m_plugin = new VstInstrumentPlugin( m_pluginDLL, audioPorts().controller() );
 	if( m_plugin->failed() )
 	{
@@ -368,7 +371,7 @@ void VestigeInstrument::loadFile( const QString & _file )
 		closePlugin();
 		delete tf;
 		collectErrorForUI( VstPlugin::tr( "The VST plugin %1 could not be loaded." ).arg( m_pluginDLL ) );
-		m_pluginDLL = "";
+		m_pluginDLL = _file; // Preserve the failed path so the original project state can be saved.
 		return;
 	}
 
@@ -383,6 +386,7 @@ void VestigeInstrument::loadFile( const QString & _file )
 		instrumentTrack()->setName( m_plugin->name() );
 	}
 
+	publishLoadedPlugin();
 	m_pluginMutex.unlock();
 
 	emit dataChanged();
@@ -398,6 +402,8 @@ auto VestigeInstrument::processImpl(PlanarBufferView<const float> in, PlanarBuff
 {
 	if (!m_plugin)
 	{
+		// Nothing owns the queued MIDI: it is dropped, so it never reaches the next plug-in that is loaded.
+		discardPendingMidi();
 		return ProcessStatus::Continue;
 	}
 
@@ -449,17 +455,60 @@ void VestigeInstrument::processUnlock()
 bool VestigeInstrument::handleMidiEvent( const MidiEvent& event, const TimePos& time, f_cnt_t offset )
 {
 	// Realtime: this is called from the audio thread too, so it never takes m_pluginMutex. The event is
-	// forwarded by the next processed period (processImpl()). When the queue is full the event's channel
-	// is cut with all-notes-off instead (see processImpl()).
+	// forwarded by the next processed period (processImpl()), unless no plug-in is published, in which case
+	// produceMidi() drops it. When the queue is full the event's channel is cut with all-notes-off instead
+	// (see processImpl()).
 	HandoffMidiEvent queued;
 	queued.type = static_cast<std::uint8_t>( event.type() );
 	queued.channel = event.channel();
 	queued.param1 = event.param( 0 );
 	queued.param2 = event.param( 1 );
 	queued.offset = static_cast<std::uint32_t>( offset );
-	pushOrRecord( m_midiHandoff, m_midiOverflow, queued );
+	produceMidi( queued );
 
 	return true;
+}
+
+
+
+
+void VestigeInstrument::produceMidi(const HandoffMidiEvent& event)
+{
+	// Dekker-style handshake with closeMidiGate(): both sides use seq_cst, so either this producer sees the closed
+	// gate and drops the event, or closeMidiGate() sees this producer in flight and waits for it before it drains.
+	// Realtime: two atomics and a bounded push, no lock, allocation or logging.
+	m_midiProducersInFlight.fetch_add(1, std::memory_order_seq_cst);
+	if (m_midiAccepting.load(std::memory_order_seq_cst))
+	{
+		pushOrRecord(m_midiHandoff, m_midiOverflow, event);
+	}
+	m_midiProducersInFlight.fetch_sub(1, std::memory_order_release);
+}
+
+
+
+
+void VestigeInstrument::closeMidiGate()
+{
+	// The caller holds m_pluginMutex. Once the producers in flight are done nothing can enter the queue, so the
+	// discard below leaves it empty.
+	m_midiAccepting.store(false, std::memory_order_seq_cst);
+	while (m_midiProducersInFlight.load(std::memory_order_acquire) != 0)
+	{
+		std::this_thread::yield();
+	}
+	discardPendingMidi();
+}
+
+
+
+
+void VestigeInstrument::publishLoadedPlugin()
+{
+	// The caller holds m_pluginMutex and the plug-in is loaded. The discard is a backstop; the gate was closed since
+	// before the plug-in was constructed.
+	discardPendingMidi();
+	m_midiAccepting.store(true, std::memory_order_release);
 }
 
 
@@ -502,13 +551,30 @@ void VestigeInstrument::closePlugin( void )
 
 	if( p_subWindow != nullptr )
 	{
+		delete p_subWindow;
 		p_subWindow = nullptr;
 	}
 
 	m_pluginMutex.lock();
+	// Stop the producers first: from here on no MIDI is queued for the plug-in that is about to go away.
+	closeMidiGate();
 	delete m_plugin;
 	m_plugin = nullptr;
+	// What is still pending was meant for the closed plug-in; its replacement must not receive it.
+	discardPendingMidi();
 	m_pluginMutex.unlock();
+}
+
+
+
+
+void VestigeInstrument::discardPendingMidi()
+{
+	// The caller holds m_pluginMutex, which makes it the queue's single consumer (processImpl() drains it under
+	// processLock()). Realtime: a bounded drain with no allocation, lock or logging.
+	drainMidi(m_midiHandoff, m_midiOverflow, m_midiHandoff.capacity(),
+		[](const HandoffMidiEvent&) -> bool { return true; },
+		[](int) -> bool { return true; });
 }
 
 
@@ -841,7 +907,7 @@ void VestigeInstrumentView::toggleGUI( void )
 
 void VestigeInstrumentView::noteOffAll( void )
 {
-	// Through the same queue as the notes it has to end, so no queued note-on can land after it.
+	// Through the same gate and queue as the notes it has to end, so no queued note-on can land after it.
 	for( int key = 0; key <= MidiMaxKey; ++key )
 	{
 		HandoffMidiEvent off;
@@ -849,7 +915,7 @@ void VestigeInstrumentView::noteOffAll( void )
 		off.channel = 0;
 		off.param1 = static_cast<std::int16_t>( key );
 		off.param2 = 0;
-		pushOrRecord( m_vi->m_midiHandoff, m_vi->m_midiOverflow, off );
+		m_vi->produceMidi( off );
 	}
 
 	// A note that is sounding on another MIDI channel has to end as well: the plug-in
@@ -863,7 +929,7 @@ void VestigeInstrumentView::noteOffAll( void )
 		cut.channel = static_cast<std::int8_t>( channel );
 		cut.param1 = 123; // All Notes Off
 		cut.param2 = 0;
-		pushOrRecord( m_vi->m_midiHandoff, m_vi->m_midiOverflow, cut );
+		m_vi->produceMidi( cut );
 	}
 }
 
@@ -1016,14 +1082,12 @@ ManageVestigeInstrumentView::ManageVestigeInstrumentView( VestigeInstrument * _i
 	}
 
 	auto paramStr = std::array<char, 35>{};
-	QStringList s_dumpValues;
 
 	for( int i = 0; i < m_vi->paramCount; i++ )
 	{
 		std::snprintf(paramStr.data(), paramStr.size(), "param%d", i);
-		s_dumpValues = dump[paramStr.data()].split(":");
-
-		const auto& description = s_dumpValues.at(1);
+		const auto entry = parseParameterDumpEntry(dump.value(paramStr.data()));
+		const auto description = entry ? entry->label : QString{};
 
 		auto knob = new VstPluginKnob{m_vi->m_plugin, i, description, this};
 		m_vstKnobs.push_back(knob);
@@ -1031,7 +1095,7 @@ ManageVestigeInstrumentView::ManageVestigeInstrumentView( VestigeInstrument * _i
 		if( !hasKnobModel )
 		{
 			std::snprintf(paramStr.data(), paramStr.size(), "%d", i);
-			m_vi->knobFModel[i] = new FloatModel(LocaleHelper::toFloat(s_dumpValues.at(2)),
+			m_vi->knobFModel[i] = new FloatModel(entry ? entry->value : 0.0f,
 				0.0f, 1.0f, 0.01f, castModel<VestigeInstrument>(), paramStr.data());
 		}
 
@@ -1085,7 +1149,6 @@ void ManageVestigeInstrumentView::closeWindow()
 void ManageVestigeInstrumentView::syncPlugin( void )
 {
 	auto paramStr = std::array<char, 35>{};
-	QStringList s_dumpValues;
 	const QMap<QString, QString> & dump = m_vi->m_plugin->parameterDump();
 
 	for( int i = 0; i < m_vi->paramCount; i++ )
@@ -1095,10 +1158,11 @@ void ManageVestigeInstrumentView::syncPlugin( void )
 		if( !( m_vi->knobFModel[ i ]->isAutomated() || m_vi->knobFModel[ i ]->controllerConnection() ) )
 		{
 			std::snprintf(paramStr.data(), paramStr.size(), "param%d", i);
-			s_dumpValues = dump[paramStr.data()].split(":");
-			float f_value = LocaleHelper::toFloat(s_dumpValues.at(2));
-			m_vi->knobFModel[i]->setValue(f_value, true);
-			m_vi->knobFModel[i]->setInitValue(f_value);
+			if (const auto entry = parseParameterDumpEntry(dump.value(paramStr.data())))
+			{
+				m_vi->knobFModel[i]->setValue(entry->value, true);
+				m_vi->knobFModel[i]->setInitValue(entry->value);
+			}
 		}
 	}
 	m_vi->m_plugin->loadParameterLabels();

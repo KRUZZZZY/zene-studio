@@ -24,6 +24,8 @@
 
 #include "WorkspaceMenus.h"
 
+#include <utility>
+
 #include <QApplication>
 #include <QJsonArray>
 #include <QKeySequence>
@@ -31,9 +33,12 @@
 #include <QMenuBar>
 #include <QTimer>
 
+#include "AccessibilityReportWindow.h"
 #include "ArrangerAids.h"
+#include "Appearance.h"
 #include "CommandForm.h"
 #include "CommandLists.h"
+#include "CommandMetadata.h"
 #include "ControlRegistry.h"
 #include "DeprecationHelper.h"
 #include "GuiApplication.h"
@@ -45,6 +50,8 @@
 #include "TrackLooks.h"
 #include "UiConfigStore.h"
 #include "UnattendedRun.h"
+#include "UpdateCheckWindows.h"
+#include "lmmsconfig.h"
 
 namespace lmms::gui
 {
@@ -55,7 +62,32 @@ namespace
 //! An entry running @a id with @a args - through its form when @a ask, showing the reply when @a show.
 QAction* run(QMenu* menu, const QString& label, const QString& id, const QJsonObject& args = {}, bool ask = false, bool show = false)
 {
-	return addCommandAction(menu, label, id, [id, args, ask, show] { return CommandCall{id, args, {}, QString(), ask, show}; });
+	// gui-1202: every entry here names its command in words, so the form it opens leaves the raw id off its foot
+	// (gui-1129's contract: an id is not a name the interface speaks). The form's title is the command's own name;
+	// the palette, the Command Lists dialog and the socket still speak ids, where that is the point.
+	return addCommandAction(menu, label, id, [id, args, ask, show] {
+		CommandCall call{id, args, {}, QString(), ask, show};
+		call.showCommandId = false;
+		return call;
+	});
+}
+
+//! An entry whose answer must outlive its notice (gui-1129): it runs exactly as run() runs it, so the reply notice
+//! is the one every show-result command floats, and then it shows the same answer in a report window that stays until
+//! closed - the notice is closed after eight seconds (src/gui/CommandRun.cpp:111-112), and an answer to read is not a
+//! message. A refusal keeps the notice alone: there is no report to keep.
+QAction* report(QMenu* menu, const QString& label, const QString& id)
+{
+	QAction* action = menu->addAction(label);
+	action->setProperty("controlCommand", id);
+	action->setEnabled(ControlRegistry::instance()->hasCommand(id));
+	QObject::connect(action, &QAction::triggered, menu, [menu, id] {
+		QWidget* host = menu;
+		while (qobject_cast<QMenu*>(host) != nullptr && host->parentWidget() != nullptr) { host = host->parentWidget(); }
+		const ControlResult result = runCommand(host, CommandCall{id, {}, {}, QString(), false, true});
+		if (result.ok) { showAccessibilityReport(host, QObject::tr("Accessibility Check"), resultSummary(result.result, 60)); }
+	});
+	return action;
 }
 
 //! An entry opening the list surface @a make builds (CommandListDialog), declaring the list command it reads.
@@ -70,9 +102,10 @@ void list(QMenu* menu, const QString& label, ListSpec (*make)())
 	});
 }
 
-void choices(QMenu* menu, const QString& label, const QString& id, const QString& key)
+//! A submenu of @a key's values; with @a current, the entry holding what @a current reads is the one ticked.
+void choices(QMenu* menu, const QString& label, const QString& id, const QString& key, std::function<QJsonValue()> current = {})
 {
-	addCommandChoices(menu, label, id, key, [id] { return CommandCall{id, {}, {}, QString(), false}; });
+	addCommandChoices(menu, label, id, key, [id] { return CommandCall{id, {}, {}, QString(), false}; }, std::move(current));
 }
 
 //! A disabled line saying what the entries below keep; it declares the list command it reads (A15).
@@ -157,7 +190,10 @@ void fillHelpMenu(QMenu* help)
 	help->addSeparator();
 	run(help, QObject::tr("Ask..."), QStringLiteral("window.ask"));
 	run(help, QObject::tr("What's New"), QStringLiteral("window.whats_new"));
-	run(help, QObject::tr("Accessibility Check"), QStringLiteral("window.accessibility_report"), {}, false, true);
+#ifdef ZENE_UPDATE_CHECK_ENABLED
+	addUpdateCheckMenuEntry(help);
+#endif
+	report(help, QObject::tr("Accessibility Check"), QStringLiteral("window.accessibility_report"));
 }
 
 //! WF-141: this version's release notes, once, when a person starts it (never for an agent or a test).
@@ -175,18 +211,24 @@ void populateCustomiseExtras(QMenu* menu)
 {
 	menu->addSeparator();
 	QMenu* theme = menu->addMenu(QObject::tr("Theme"));
+	// 0.5.0 L14 (Q050-235): the touch workspace - larger launcher targets. It applies at once, so it heads the submenu
+	// under its own heading, apart from the choices below it that apply from the next start. Ticked from the
+	// preference in force, so reopening the submenu says which workspace is drawn now.
+	theme->addSection(QObject::tr("Applies at once"));
+	choices(theme, QObject::tr("Workspace"), QStringLiteral("window.appearance"), QStringLiteral("workspace"),
+		[] { return QJsonValue(appearance::options().workspace); });
 	// Theme 20: a section heading, not an entry - it runs nothing, so it declares no command.
 	theme->addSection(QObject::tr("Changes apply at the next start"));
-	choices(theme, QObject::tr("Palette"), QStringLiteral("window.appearance"), QStringLiteral("palette"));
-	// 0.5.0 L14 (Q050-235): the touch workspace - larger launcher targets - chosen beside the palette; one command.
-	choices(theme, QObject::tr("Workspace"), QStringLiteral("window.appearance"), QStringLiteral("workspace"));
+	choices(theme, QObject::tr("Palette"), QStringLiteral("window.appearance"), QStringLiteral("palette"),
+		[] { return QJsonValue(appearance::options().palette); });
 	// 0.5.0 UX decision (theme 23): one global zoom sizes everything; accessible mode replaces the density presets.
 	QMenu* zoom = theme->addMenu(QObject::tr("Interface Zoom"));
 	for (const int percent : {75, 100, 125, 150, 175, 200})
 	{
 		run(zoom, QObject::tr("%1%").arg(percent), QStringLiteral("window.appearance"), {{QStringLiteral("scale"), percent / 100.0}});
 	}
-	choices(theme, QObject::tr("Accessible Mode"), QStringLiteral("window.appearance"), QStringLiteral("accessible"));
+	choices(theme, QObject::tr("Accessible Mode"), QStringLiteral("window.appearance"), QStringLiteral("accessible"),
+		[] { return QJsonValue(appearance::options().accessible); });
 	list(theme, QObject::tr("Colours..."), CommandLists::themeColors);
 	run(theme, QObject::tr("Export Theme..."), QStringLiteral("theme.export"), {}, true);
 	run(theme, QObject::tr("Import Theme..."), QStringLiteral("theme.import"), {}, true);
@@ -216,6 +258,13 @@ void installWorkspaceMenus(QMenuBar* bar)
 		ControlRegistry::instance()->invoke(QStringLiteral("window.accessibility_report"), {{QStringLiteral("fill"), true}});
 	});
 	showWhatsNewOnce(bar->window());
+#ifdef ZENE_UPDATE_CHECK_ENABLED
+	// Q050-501: well after the window is up (What's New comes at 1.5 s), for a person only, and in the background.
+	if (!isUnattendedRun())
+	{
+		QTimer::singleShot(4000, bar->window(), [window = bar->window()] { runUpdateCheckStartup(window); });
+	}
+#endif
 }
 
 } // namespace lmms::gui

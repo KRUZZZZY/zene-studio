@@ -28,6 +28,7 @@
 #include <QJsonObject>
 
 #include "ControlDeviceSupport.h"
+#include "ControlPathRules.h"
 #include "Engine.h"
 #include "Instrument.h"
 #include "InstrumentTrack.h"
@@ -38,6 +39,7 @@
 #include "ControlVocabulary.h"
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
+#include "Effect.h"
 
 namespace lmms
 {
@@ -94,7 +96,9 @@ void registerStateSave(ControlRegistry& registry)
 			return error;
 		}
 		const QString path = args.value(QStringLiteral("path")).toString();
-		if (!path.startsWith(QLatin1Char('/')))
+		// The host's own rule for "absolute" (cluster 2896): a leading '/' everywhere, plus
+		// `C:\x` / `\\server\share\x` on Windows. A bare '/' test refused every Windows path.
+		if (!controlIsAbsoluteFilePath(path))
 		{
 			return ControlResult::failure(ControlErrorKind::InvalidArgs,
 				QStringLiteral("'path' must be an absolute path"));
@@ -172,6 +176,14 @@ void registerStateLoad(ControlRegistry& registry)
 			return error;
 		}
 		const QString path = args.value(QStringLiteral("path")).toString();
+		// The rule plugin.state_save applies above and the instrument's file load applies
+		// too: an absolute path to an existing file. A relative name would otherwise be
+		// read from the DAW's working directory.
+		if (!QFileInfo(path).isAbsolute() || !QFileInfo(path).isFile())
+		{
+			return ControlResult::failure(ControlErrorKind::InvalidArgs,
+				QStringLiteral("'path' must be an absolute path to an existing file"));
+		}
 		QByteArray bytes;
 		if (!controlReadFileBytes(path, &bytes, &error)) { return error; }
 
@@ -249,11 +261,36 @@ bool instrumentOpensFile(const ControlTarget& target, const QString& path, Contr
 	return false;
 }
 
-ControlResult openFileInInstrument(const QJsonObject& args)
+//! Refuses a file @a effect does not run; true when it does.
+bool effectOpensFile(const Effect* effect, const QString& pluginId, const QString& path, ControlResult* error)
+{
+	const QString extension = QFileInfo(path).suffix().toLower();
+	if (!extension.isEmpty() && effect->openableFileType() == extension) { return true; }
+	*error = ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("the device %1 does not open .%2 files").arg(pluginId, extension));
+	return false;
+}
+
+//! Opens @a path in the device; an instrument that reports a failure gets @a previous back and the failure is returned.
+QString loadFileInDevice(const ControlDeviceHandle& handle, const QString& path, const QByteArray& previous)
+{
+	if (handle.effect != nullptr)
+	{
+		handle.effect->loadFile(path);
+		return {};
+	}
+	const QHash<QString, int> errorsBefore = Engine::getSong()->errors();
+	handle.track->instrument()->loadFile(path);
+	const QString failure = newInstrumentError(errorsBefore);
+	if (!failure.isEmpty()) { controlRestoreDeviceState(handle, previous); }  // the instrument keeps what it had
+	return failure;
+}
+
+ControlResult openFileInDevice(const QJsonObject& args)
 {
 	ControlTarget target;
 	ControlResult error;
 	if (!resolveControlTarget(args.value(QStringLiteral("target")).toString(), &target, &error)) { return error; }
+	const QString pluginId = args.value(QStringLiteral("plugin")).toString(QStringLiteral("inst"));
 	const QString path = args.value(QStringLiteral("path")).toString();
 	// The platform's own rule for "absolute": /dir/x.sfz, C:\dir\x.sfz, C:/dir/x.sfz or \\server\share\x.sfz.
 	if (!QFileInfo(path).isAbsolute() || !QFileInfo(path).isFile())
@@ -261,14 +298,14 @@ ControlResult openFileInInstrument(const QJsonObject& args)
 		return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("'path' must be an absolute path to an existing file"));
 	}
 	ControlDeviceHandle handle;
-	if (!instrumentOpensFile(target, path, &error) || !resolveControlDevice(target, QStringLiteral("inst"), &handle, &error)) { return error; }
+	const bool instrument = pluginId == QLatin1String("inst");
+	if (instrument && !instrumentOpensFile(target, path, &error)) { return error; }
+	if (!resolveControlDevice(target, pluginId, &handle, &error)) { return error; }
+	if (!instrument && !effectOpensFile(handle.effect, pluginId, path, &error)) { return error; }
 
 	const QByteArray previous = controlDeviceStateBytes(handle);
-	const QHash<QString, int> errorsBefore = Engine::getSong()->errors();
-	target.instrumentTrack->instrument()->loadFile(path);
-	if (const QString failure = newInstrumentError(errorsBefore); !failure.isEmpty())
+	if (const QString failure = loadFileInDevice(handle, path, previous); !failure.isEmpty())
 	{
-		controlRestoreDeviceState(handle, previous);  // the instrument keeps what it had
 		return ControlResult::failure(ControlErrorKind::Refused, failure);
 	}
 	Engine::getSong()->setModified();
@@ -276,16 +313,16 @@ ControlResult openFileInInstrument(const QJsonObject& args)
 	const QByteArray loaded = controlDeviceStateBytes(handle);
 	const QString targetId = args.value(QStringLiteral("target")).toString();
 	control::addUndoStep(
-		[targetId, previous]() { controlRestoreCapturedState(targetId, QStringLiteral("inst"), previous); },
-		[targetId, loaded]() { controlRestoreCapturedState(targetId, QStringLiteral("inst"), loaded); });
+		[targetId, pluginId, previous]() { controlRestoreCapturedState(targetId, pluginId, previous); },
+		[targetId, pluginId, loaded]() { controlRestoreCapturedState(targetId, pluginId, loaded); });
 
 	bool truncated = false;
 	QJsonObject snapshot{{QStringLiteral("path"), path}, {QStringLiteral("plugin"), handle.pluginName},
 		{QStringLiteral("state_xml"), boundedState(previous, &truncated)}, {QStringLiteral("state_truncated"), truncated}};
-	QJsonObject result{{QStringLiteral("target"), targetId}, {QStringLiteral("plugin"), QStringLiteral("inst")},
+	QJsonObject result{{QStringLiteral("target"), targetId}, {QStringLiteral("plugin"), pluginId},
 		{QStringLiteral("device_plugin"), handle.pluginName}, {QStringLiteral("path"), path}};
 	result.insert(QStringLiteral("__transaction"), transactionPayload(snapshot, QStringLiteral("control.undo"), {}, true,
-		QStringLiteral("action checkpoint: the recorded undo step restores the instrument's previous state XML (its file and settings)")));
+		QStringLiteral("action checkpoint: the recorded undo step restores the device's previous state XML (its file and settings)")));
 	return ControlResult::success(result);
 }
 
@@ -298,13 +335,17 @@ void registerOpenFile(ControlRegistry& registry)
 	cmd.description = QStringLiteral("Open a file in the instrument a track already carries - what the instrument window's Open button "
 		"does: an .sfz in the SFZ Player, a sample in the Audio File Processor. The instrument must be the one that opens the "
 		"file's extension (browser.load puts a file on a NEW track instead). A file the instrument cannot load is refused and the "
-		"instrument keeps what it had. One control.undo step restores the previous file and settings.");
-	cmd.argsSchema = objectSchema({{QStringLiteral("target"), stringProperty()}, {QStringLiteral("path"), stringProperty()}},
+		"instrument keeps what it had. With `plugin` naming an effect (fx-<n>; default 'inst', the instrument) it is a file that "
+		"effect runs: a .nam model in Neural Amp Modeler, on a channel, a track or a clip. The model is read in the background: "
+		"dsp.get_state's `model_state` goes from loading to loaded or failed, and a failed one keeps the sound there was. "
+		"One control.undo step restores the previous file and settings.");
+	cmd.argsSchema = objectSchema({{QStringLiteral("target"), stringProperty()}, {QStringLiteral("path"), stringProperty()},
+		{QStringLiteral("plugin"), stringProperty()}},
 		{QStringLiteral("target"), QStringLiteral("path")});
 	cmd.resultSchema = objectSchema({{QStringLiteral("target"), stringProperty()}, {QStringLiteral("plugin"), stringProperty()},
 		{QStringLiteral("device_plugin"), stringProperty()}, {QStringLiteral("path"), stringProperty()}});
 	cmd.mutating = true;
-	cmd.handler = [](const QJsonObject& args) { return openFileInInstrument(args); };
+	cmd.handler = [](const QJsonObject& args) { return openFileInDevice(args); };
 	registry.registerCommand(cmd);
 }
 

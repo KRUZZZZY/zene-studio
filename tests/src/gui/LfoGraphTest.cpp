@@ -27,12 +27,16 @@
 #include <QDomDocument>
 #include <QDropEvent>
 #include <QFile>
+#include <QDir>
 #include <QFontMetrics>
 #include <QMimeData>
 #include <QPainter>
 #include <QTemporaryDir>
 
+#include <limits>
+
 #include "Clipboard.h"
+#include "ColorHelper.h"
 #include "Engine.h"
 #include "EnvelopeAndLfoParameters.h"
 #include "EnvelopeAndLfoView.h"
@@ -176,6 +180,84 @@ private slots:
 			"the dropped wave was not published: playback would keep the previous wave");
 		QVERIFY(after != nullptr);
 		QVERIFY(after->size() > 0);
+	}
+
+	// ColorHelper::interpolateInRgb clamps its factor (cluster new-p16-338):
+	// the amount models are [-1, 1], but a NaN reaches the graph because
+	// AutomatableModel::fittedValue() clamps with float comparisons, which
+	// pass NaN through (AutomatableModel.cpp:639). fromRgbF is only valid
+	// with alpha in [0,1], so an unclamped factor past that range — or NaN —
+	// produced an invalid black pen. Out-of-range clamps to the nearer end,
+	// NaN takes the no-amount end.
+	void outOfRangeFactorIsClampedToNearestEnd()
+	{
+		const QColor noAmount(255, 0, 0, 255);
+		const QColor fullAmount(0, 255, 0, 0);
+		QCOMPARE(ColorHelper::interpolateInRgb(noAmount, fullAmount, 2.0f), fullAmount);
+		QCOMPARE(ColorHelper::interpolateInRgb(noAmount, fullAmount, -1.0f), noAmount);
+		QCOMPARE(ColorHelper::interpolateInRgb(noAmount, fullAmount,
+			std::numeric_limits<float>::infinity()), fullAmount);
+		QCOMPARE(ColorHelper::interpolateInRgb(noAmount, fullAmount,
+			-std::numeric_limits<float>::infinity()), noAmount);
+	}
+
+	void nonFiniteFactorYieldsValidColor()
+	{
+		const QColor noAmount(96, 91, 96, 255);
+		const QColor fullAmount(0, 255, 128, 255);
+		const float nan = std::numeric_limits<float>::quiet_NaN();
+		const QColor result = ColorHelper::interpolateInRgb(noAmount, fullAmount, nan);
+		QVERIFY(result.isValid());
+		QCOMPARE(result, noAmount);
+	}
+
+	//! Opt-in visual record (ZENE_LFO_GRAPH_SHOTS): renders the LFO graph with
+	//! a NaN amount, which used to paint an invalid black line, beside the
+	//! same graph at amount 0.5. A plain ctest run writes nothing.
+	void saveNanAmountShot()
+	{
+		const QByteArray directory = qgetenv("ZENE_LFO_GRAPH_SHOTS");
+		if (directory.isEmpty()) { return; }
+		EnvelopeAndLfoParameters params(0.f, nullptr);
+		LfoGraph graph(nullptr);
+		graph.setModel(&params);
+		graph.resize(400, 200);
+		graph.show();
+		params.getLfoAmountModel().setValue(0.5f);
+		graph.update();
+		const QImage before = graph.grab().toImage();
+		params.getLfoAmountModel().setValue(std::numeric_limits<float>::quiet_NaN());
+		graph.update();
+		const QImage after = graph.grab().toImage();
+		QImage pair{before.width() + 8 + after.width(),
+			std::max(before.height(), after.height()) + 24, QImage::Format_ARGB32};
+		pair.fill(QColor{32, 32, 32});
+		QPainter painter(&pair);
+		painter.drawImage(0, 24, before);
+		painter.drawImage(before.width() + 8, 24, after);
+		painter.setPen(Qt::white);
+		painter.drawText(QRect{6, 0, before.width() - 12, 24}, Qt::AlignLeft | Qt::AlignVCenter,
+			QStringLiteral("LFO amount = 0.50"));
+		painter.drawText(QRect{before.width() + 14, 0, after.width() - 12, 24},
+			Qt::AlignLeft | Qt::AlignVCenter, QStringLiteral("LFO amount = NaN (clamped)"));
+		painter.end();
+		QDir dir{QString::fromLocal8Bit(directory)};
+		QVERIFY(dir.mkpath(QStringLiteral(".")));
+		QVERIFY(pair.save(dir.filePath(QStringLiteral("lfo-nan-amount.png"))));
+	}
+
+	void inRangeFactorInterpolatesUnchanged()
+	{
+		const QColor noAmount(255, 0, 0, 255);
+		const QColor fullAmount(0, 255, 0, 255);
+		QCOMPARE(ColorHelper::interpolateInRgb(noAmount, fullAmount, 0.0f), noAmount);
+		QCOMPARE(ColorHelper::interpolateInRgb(noAmount, fullAmount, 1.0f), fullAmount);
+		const QColor halfway = ColorHelper::interpolateInRgb(noAmount, fullAmount, 0.5f);
+		QVERIFY(halfway.isValid());
+		QCOMPARE(halfway.red(), 128);
+		QCOMPARE(halfway.green(), 128);
+		QCOMPARE(halfway.blue(), 0);
+		QCOMPARE(halfway.alpha(), 255);
 	}
 
 private:

@@ -111,6 +111,7 @@ bool captureDevices(const ControlTarget& target, QList<ControlChainPresetDevice>
 		ControlChainPresetDevice device;
 		device.state = controlDeviceStateBytes(handle);
 		if (!controlChainPresetIdentity(&device, error)) { return false; }
+		device.bindings = presetbindings::collect(handle.effect);  // Q050-331: the manifest of what the state carries
 		out->append(device);
 	}
 	return true;
@@ -177,10 +178,11 @@ QJsonObject storeWriteTransaction(const QJsonObject& snapshot, bool existed, con
 {
 	if (existed)
 	{
-		return transactionPayload(snapshot, QStringLiteral("chain.save"),
-			QJsonObject{{QStringLiteral("name"), name},
-				{QStringLiteral("note"), QStringLiteral("re-issue the same capture to rebuild "
-					"this revision")}},
+		// The inverse is the recorded action checkpoint itself (the shape every other
+		// action-checkpoint transaction carries): control.undo takes no arguments and
+		// writes the captured previous bytes back. chain.save could not stand here -
+		// it requires `target`, and re-capturing a chain is not the replaced revision.
+		return transactionPayload(snapshot, QStringLiteral("control.undo"), QJsonObject(),
 			true,
 			QStringLiteral("action checkpoint: the recorded step writes the revision this "
 				"command replaced (before.previous_sha256) back to the preset's own path, so "
@@ -285,7 +287,8 @@ void registerChainSave(ControlRegistry& registry)
 	cmd.verb = QStringLiteral("save");
 	cmd.description = QStringLiteral("Capture a target's effect chain as a named preset: every "
 		"device in the chain's own order, each with the state document plugin.state_save writes "
-		"for it (enabled, wet, autoquit and every parameter). Writes ONE file in the store "
+		"for it (enabled, wet, autoquit and every parameter, with its MIDI controller binding, listed in a per-device "
+		"binding manifest chain.apply reports against). Writes ONE file in the store "
 		"(chainpresets/<name>.zcp), outside the project, so the preset can be applied to a "
 		"track in another project, and so project.save/project.open cannot lose it. An existing "
 		"preset of that name is refused unless \"overwrite\":true. 'target' is a trk-<n> or "

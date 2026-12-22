@@ -29,8 +29,10 @@
 #include "MidiClock.h"
 #include "MidiLearn.h"
 #include "MidiPort.h"
+#include "RenderPeriodClock.h"
 
 #include <cerrno>
+#include <chrono>
 #include <cstring>
 
 #ifdef LMMS_HAVE_ALSA
@@ -174,6 +176,20 @@ MidiAlsaSeq::MidiAlsaSeq() :
 	}
 	snd_seq_queue_tempo_free( tempo );
 
+	// Q050-246: the queue delivers a scheduled event on its timer's tick. The default tick is 1 ms, which put
+	// up to a whole millisecond of jitter on every frame-placed event; ask for 4 kHz (0.25 ms). A sequencer that
+	// refuses keeps its default timer - the events still go out, on the coarser grid.
+	snd_seq_queue_timer_t * queueTimer = nullptr;
+	if( snd_seq_queue_timer_malloc( &queueTimer ) >= 0 )
+	{
+		if( snd_seq_get_queue_timer( m_seqHandle, m_queueID, queueTimer ) >= 0 )
+		{
+			snd_seq_queue_timer_set_resolution( queueTimer, QueueTimerHz );
+			snd_seq_set_queue_timer( m_seqHandle, m_queueID, queueTimer );
+		}
+		snd_seq_queue_timer_free( queueTimer );
+	}
+
 	if( int err = snd_seq_start_queue( m_seqHandle, m_queueID, nullptr ); err < 0 )
 	{
 		qCritical( "MidiAlsaSeq: cannot start queue: %s", snd_strerror( err ) );
@@ -199,6 +215,22 @@ MidiAlsaSeq::MidiAlsaSeq() :
 	if( pipe( m_pipe ) == -1 )
 	{
 		qCritical( "MidiAlsaSeq: pipe failed: %s", strerror( errno ) );
+		// No worker will ever run, so release everything acquired above, like
+		// the other partial-startup failures: stop the port-list timer and the
+		// tempo connection before they can touch the closed handle, then
+		// stop/free the started queue and close the sequencer. The factory
+		// already drops a client that is not running.
+		m_pipe[0] = m_pipe[1] = -1;
+		m_portListUpdateTimer.stop();
+		disconnect( Engine::getSong(), SIGNAL(tempoChanged(lmms::bpm_t)),
+				this, SLOT(changeQueueTempo(lmms::bpm_t)) );
+		snd_seq_stop_queue( m_seqHandle, m_queueID, nullptr );
+		snd_seq_free_queue( m_seqHandle, m_queueID );
+		snd_seq_close( m_seqHandle );
+		m_queueID = -1;
+		m_seqHandle = nullptr;
+		m_readablePorts.clear();
+		m_writablePorts.clear();
 		return;
 	}
 	// Cluster 5129: the write end is written from the audio path (processOutEvent), so it must never block.
@@ -216,7 +248,7 @@ MidiAlsaSeq::MidiAlsaSeq(PipeOnlyForTesting) :
 	m_quit(false),
 	m_portListUpdateTimer(this)
 {
-	if (pipe(m_pipe) == -1) { return; }
+	if (pipe(m_pipe) == -1) { m_pipe[0] = m_pipe[1] = -1; return; }
 	for (const int fd : m_pipe)
 	{
 		fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
@@ -229,24 +261,8 @@ MidiAlsaSeq::MidiAlsaSeq(PipeOnlyForTesting) :
 
 MidiAlsaSeq::~MidiAlsaSeq()
 {
-	if( isRunning() )
-	{
-		m_quit = true;
-		// Join without a deadline. The budget here was EventPollTimeOut*2 (500 ms)
-		// and it is the same defect the engine's own workers had: when the budget
-		// expired the thread was still running, and this object IS a QThread - so
-		// ~QThread destroyed it while its thread ran and Qt answered with
-		//   qFatal("QThread: Destroyed while thread is still running")
-		// i.e. an unconditional SIGABRT during shutdown, blamed on whatever was
-		// closing. Measured: 1 abort in a 3-run suite sweep from
-		// tests/control-shutdown.py under load, with the QFATAL stack naming
-		// Engine::destroy -> ~AudioEngine -> delete m_midiClient -> ~MidiAlsaSeq.
-		// run() leaves its loop within one poll interval of m_quit being set, so
-		// wait() terminates; the trade is the engine workers' trade - a thread
-		// that never returns now blocks the shutdown instead of aborting it.
-		wait();
-
-	}
+	stopWorker();
+	drainOutQueue();
 	if( m_seqHandle != nullptr )
 	{
 		QMutexLocker locker( &m_seqMutex );
@@ -278,6 +294,49 @@ MidiAlsaSeq::~MidiAlsaSeq()
 
 
 
+void MidiAlsaSeq::stopWorker()
+{
+	m_quit = true;
+	if( m_pipe[1] >= 0 )
+	{
+		// The poll set's first entry: the worker returns at once instead of after EventPollTimeOut.
+		// Non-blocking; a full pipe already holds a wake.
+		const char wake = 0;
+		const ssize_t written = ::write( m_pipe[1], &wake, 1 );
+		static_cast<void>( written );
+	}
+	// Join without a deadline. The budget here was EventPollTimeOut*2 (500 ms)
+	// and it is the same defect the engine's own workers had: when the budget
+	// expired the thread was still running, and this object IS a QThread - so
+	// ~QThread destroyed it while its thread ran and Qt answered with
+	//   qFatal("QThread: Destroyed while thread is still running")
+	// i.e. an unconditional SIGABRT during shutdown, blamed on whatever was
+	// closing. Measured: 1 abort in a 3-run suite sweep from
+	// tests/control-shutdown.py under load, with the QFATAL stack naming
+	// Engine::destroy -> ~AudioEngine -> delete m_midiClient -> ~MidiAlsaSeq.
+	// run() leaves its loop within one dispatch of m_quit being set, so
+	// wait() terminates; the trade is the engine workers' trade - a thread
+	// that never returns now blocks the shutdown instead of aborting it.
+	wait();
+	m_workerStopped = true;
+}
+
+
+
+
+void MidiAlsaSeq::drainOutQueue()
+{
+	MidiOutQueue::Command command;
+	ScheduleAnchor anchor;
+	while( m_outQueue.pop( command ) )
+	{
+		processQueuedOutEvent( command, &anchor );
+	}
+}
+
+
+
+
 QString MidiAlsaSeq::probeDevice()
 {
 	QString dev = ConfigManager::inst()->value( "Midialsaseq", "device" );
@@ -297,21 +356,114 @@ QString MidiAlsaSeq::probeDevice()
 
 void MidiAlsaSeq::processOutEvent( const MidiEvent& event, const TimePos& time, const MidiPort* port )
 {
-	// This is called from the audio path. The sequencer thread owns all ALSA
-	// calls and the mutex; enqueueing is bounded, lock-free, and allocation-free.
-	// Cluster 5129: the sequencer thread sleeps in poll() for up to EventPollTimeOut, so the first
-	// push after each drain writes one byte to the wake pipe. One non-blocking write per drain, not per event.
-	if( m_outQueue.pushAndRequestWake( event, time, port ) && m_pipe[1] >= 0 )
-	{
-		const char wake = 0;
-		// A full pipe already holds a pending wake, so a short or refused write loses nothing.
-		const ssize_t written = ::write( m_pipe[1], &wake, 1 );
-		static_cast<void>( written );
-	}
+	enqueueOutEvent( event, time, port, 0 );
 }
 
 
-void MidiAlsaSeq::processQueuedOutEvent(const MidiOutQueue::Command& command)
+
+
+void MidiAlsaSeq::processOutEventAt( const MidiEvent& event, const TimePos& time, const MidiPort* port,
+					f_cnt_t offset )
+{
+	// Q050-246: the event's real-time due point. Inside a render period (the render thread or one of its
+	// workers) that is the period's start plus the frame offset; anywhere else (a test, a control thread) the
+	// offset counts from now. One clock read and integer arithmetic: nothing here allocates, locks or waits.
+	const auto start = RenderPeriodClock::inPeriod() ? RenderPeriodClock::periodStart()
+		: std::chrono::steady_clock::now();
+	const sample_rate_t rate = Engine::audioEngine() != nullptr ? Engine::audioEngine()->outputSampleRate() : 0;
+	const std::int64_t offsetNs = rate > 0
+		? static_cast<std::int64_t>( offset ) * 1000000000LL / static_cast<std::int64_t>( rate ) : 0;
+	const std::int64_t dueNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+		start.time_since_epoch() ).count() + offsetNs;
+	enqueueOutEvent( event, time, port, dueNs > 0 ? dueNs : 1 );
+}
+
+
+
+
+void MidiAlsaSeq::enqueueOutEvent( const MidiEvent& event, const TimePos& time, const MidiPort* port,
+					std::int64_t dueNs )
+{
+	// This is called from the audio path for a note, and from the main thread for a patch change
+	// (MidiPort::sendOutputPatch): both only enqueue, and the queue takes both. The sequencer thread
+	// owns all ALSA calls and the mutex; enqueueing is bounded, lock-free, and allocation-free.
+	// Cluster 5129: the sequencer thread sleeps in poll() for up to EventPollTimeOut, so the first
+	// push after each drain writes one byte to the wake pipe. One non-blocking write per drain, not per event.
+	if( m_outQueue.pushAndRequestWake( event, time, port, dueNs ) )
+	{
+		if( m_pipe[1] >= 0 )
+		{
+			const char wake = 0;
+			// A full pipe already holds a pending wake, so a short or refused write loses nothing.
+			const ssize_t written = ::write( m_pipe[1], &wake, 1 );
+			static_cast<void>( written );
+		}
+		return;
+	}
+	// Q3244: refused. That is the only failure the queue has, and it counts it for
+	// outputQueueOverflowCount(). A note-off no longer lands here for a full queue: the queue keeps
+	// its last Capacity slots for note-offs, so only Capacity pending note-offs can still refuse one.
+	// Nothing here may wait for room or call ALSA (this is the audio thread), so the refusal is left
+	// to that counter - and nothing is left for the sequencer thread to drain, hence no wake.
+}
+
+
+bool MidiAlsaSeq::processNonAudioOutEvent( const MidiEvent& event, const MidiPort* port )
+{
+	// Not m_outQueue (Q050-277): the off-audio stream keeps a queue of its own, with its own refusal count, so a
+	// capture-clock burst cannot take the audio path's room for notes. The caller holds MidiClient's off-audio
+	// mutex, so this queue has one producer; the sequencer thread drains it beside m_outQueue.
+	if( !m_nonAudioQueue.push( event, TimePos(), port, 0 ) ) { return false; }
+	// Off the audio thread, so one wake byte per event is affordable (a full pipe already holds a pending wake).
+	if( m_pipe[1] >= 0 )
+	{
+		const char wakeByte = 0;
+		const ssize_t written = ::write( m_pipe[1], &wakeByte, 1 );
+		static_cast<void>( written );
+	}
+	return true;
+}
+
+
+std::int64_t MidiAlsaSeq::workerNowNs() const
+{
+#ifdef LMMS_TESTING
+	const std::int64_t injected = m_nowNsForTesting.load(std::memory_order_relaxed);
+	if( injected != 0 ) { return injected; }
+#endif
+	return std::chrono::duration_cast<std::chrono::nanoseconds>(
+		std::chrono::steady_clock::now().time_since_epoch() ).count();
+}
+
+
+
+std::int64_t MidiAlsaSeq::anchoredDeliverNs(const MidiOutQueue::Command& command, std::int64_t nowNs,
+						ScheduleAnchor* anchor)
+{
+	// A due point in the future delivers there, as before. A due point already passed - the worker woke
+	// late - delivers now, and the rest of the batch keeps its spacing from that instant instead of
+	// collapsing onto it: deliver = max(due, now, prevDeliver + (due - prevDue)). Timely events are
+	// unaffected (their due point wins), a single late event still goes out at once, and the anchor is
+	// per drain batch, so a shift never propagates into later, on-time batches.
+	std::int64_t deliverNs = command.dueNs > nowNs ? command.dueNs : nowNs;
+	if( anchor != nullptr && anchor->active )
+	{
+		const std::int64_t spacingNs = command.dueNs > anchor->prevDueNs ? command.dueNs - anchor->prevDueNs : 0;
+		const std::int64_t anchoredNs = anchor->prevDeliverNs + spacingNs;
+		if( anchoredNs > deliverNs ) { deliverNs = anchoredNs; }
+	}
+	if( anchor != nullptr )
+	{
+		anchor->active = true;
+		anchor->prevDueNs = command.dueNs;
+		anchor->prevDeliverNs = deliverNs;
+	}
+	return deliverNs;
+}
+
+
+
+void MidiAlsaSeq::processQueuedOutEvent(const MidiOutQueue::Command& command, ScheduleAnchor* anchor)
 {
 	const MidiEvent& event = command.event;
 	const TimePos& time = command.time;
@@ -322,14 +474,26 @@ void MidiAlsaSeq::processQueuedOutEvent(const MidiOutQueue::Command& command)
 	// methods of MIDI-port - it's a mess...
 	auto p = const_cast<MidiPort*>(port);
 
-	int sourcePort = -1;
-	{
-		QMutexLocker locker( &m_seqMutex );
-		const auto it = m_portIDs.constFind( p );
-		if( it == m_portIDs.cend() ) { return; }
-		sourcePort = it.value()[1] != -1 ? it.value()[1] : it.value()[0];
-	}
+	// new-p15-114: the mutex is held from this lookup through
+	// snd_seq_event_output below. removePort() and applyPortMode() delete
+	// the ALSA port under the same mutex, so with the lock dropped in
+	// between a removal could free (and ALSA reuse) the id this event is
+	// then submitted from - losing the event to a dead port, or sending
+	// it from another port altogether. Holding it here serializes the
+	// submission against the deletion: the event leaves from the live
+	// port, or the port is already gone and the event is dropped above.
+	QMutexLocker locker( &m_seqMutex );
+	const auto it = m_portIDs.constFind( p );
+	if( it == m_portIDs.cend() ) { return; }
+	const int sourcePort = it.value()[1] != -1 ? it.value()[1] : it.value()[0];
 	if( sourcePort < 0 ) { return; }
+
+#ifdef LMMS_TESTING
+	if( m_afterPortLookupHookForTesting != nullptr )
+	{
+		m_afterPortLookupHookForTesting();
+	}
+#endif
 
 	snd_seq_event_t ev;
 	snd_seq_ev_clear( &ev );
@@ -346,6 +510,21 @@ void MidiAlsaSeq::processQueuedOutEvent(const MidiOutQueue::Command& command)
 	if( clockMessage != MidiClockMessage::None )
 	{
 		snd_seq_ev_set_direct( &ev );
+	}
+	else if( command.dueNs != 0 )
+	{
+		// Q050-246: scheduled at its own frame inside the period, in real time relative to now. The
+		// integer tick below loses everything under one tick - at 120 BPM a whole 10 ms - so every event of
+		// a period left at the period's drain instead of at its frame. A due point already passed (the
+		// worker woke late) is anchored by anchoredDeliverNs: the batch keeps its spacing from the wake
+		// instant instead of collapsing onto it, on the same queue, which keeps the events' order.
+		const std::int64_t nowNs = workerNowNs();
+		const std::int64_t delayNs = anchoredDeliverNs(command, nowNs, anchor) - nowNs;
+		snd_seq_real_time_t delay;
+		delay.tv_sec = static_cast<unsigned int>( delayNs / 1000000000LL );
+		delay.tv_nsec = static_cast<unsigned int>( delayNs % 1000000000LL );
+		snd_seq_ev_schedule_real( &ev, m_queueID, 1, &delay );
+		ev.queue = m_queueID;
 	}
 	else
 	{
@@ -437,7 +616,7 @@ void MidiAlsaSeq::processQueuedOutEvent(const MidiOutQueue::Command& command)
 			return;
 	}
 
-	QMutexLocker locker( &m_seqMutex );
+	// The mutex taken at the lookup above is still held: see there.
 	if( int err = snd_seq_event_output( m_seqHandle, &ev ); err < 0 )
 	{
 		qCritical( "MidiAlsaSeq: cannot queue outbound MIDI event: %s", snd_strerror( err ) );
@@ -455,6 +634,11 @@ void MidiAlsaSeq::processQueuedOutEvent(const MidiOutQueue::Command& command)
 
 void MidiAlsaSeq::applyPortMode( MidiPort * _port )
 {
+	// After stopInput() nothing else sends the queue, and a queued event of a port whose
+	// sequencer port is gone is dropped: ~MidiPort disables the port's modes before it
+	// removes it, so here and in removePort() a track's last note-offs still leave first.
+	if( m_workerStopped ) { drainOutQueue(); }
+
 	m_seqMutex.lock();
 
 	// determine port-capabilities
@@ -574,6 +758,8 @@ void MidiAlsaSeq::applyPortName( MidiPort * _port )
 
 void MidiAlsaSeq::removePort( MidiPort * _port )
 {
+	if( m_workerStopped ) { drainOutQueue(); }
+
 	QMutexLocker locker( &m_seqMutex );
 	const auto it = m_portIDs.find( _port );
 	if( it != m_portIDs.end() )
@@ -602,6 +788,9 @@ QString MidiAlsaSeq::sourcePortName( const MidiEvent & _event ) const
 	if( _event.sourcePort() )
 	{
 		const auto addr = static_cast<const snd_seq_addr_t*>(_event.sourcePort());
+		// cluster new-p18-53: the lookup uses the shared handle, which every other
+		// user serializes on m_seqMutex; the const method locks the mutable mutex.
+		QMutexLocker locker( &m_seqMutex );
 		return portName( m_seqHandle, addr );
 	}
 	return MidiClient::sourcePortName( _event );
@@ -704,6 +893,60 @@ void MidiAlsaSeq::subscribeWritablePort( MidiPort * _port,
 
 
 
+bool MidiAlsaSeq::subscriptionPresent( MidiPort * _port, bool _readable,
+					const QString & _portName )
+{
+	if( _port == nullptr || !m_portIDs.contains( _port ) )
+	{
+		return true;
+	}
+	const int pid = _readable ? m_portIDs[_port][0] :
+		( m_portIDs[_port][1] < 0 ? m_portIDs[_port][0] : m_portIDs[_port][1] );
+	if( pid < 0 )
+	{
+		return true;
+	}
+
+	m_seqMutex.lock();
+
+	snd_seq_addr_t external;
+	if( snd_seq_parse_address( m_seqHandle, &external,
+			_portName.section( ' ', 0, 0 ).toLatin1().constData() ) )
+	{
+		fprintf( stderr, "error parsing address!\n" );
+		m_seqMutex.unlock();
+		return true;
+	}
+	snd_seq_port_info_t * port_info;
+	snd_seq_port_info_malloc( &port_info );
+	snd_seq_get_port_info( m_seqHandle, pid, port_info );
+	const snd_seq_addr_t * ours = snd_seq_port_info_get_addr( port_info );
+	snd_seq_port_subscribe_t * subs;
+	snd_seq_port_subscribe_malloc( &subs );
+	if( _readable )
+	{
+		snd_seq_port_subscribe_set_sender( subs, &external );
+		snd_seq_port_subscribe_set_dest( subs, ours );
+	}
+	else
+	{
+		snd_seq_port_subscribe_set_sender( subs, ours );
+		snd_seq_port_subscribe_set_dest( subs, &external );
+	}
+	// 0 exactly when the kernel still holds this connection - the test
+	// aconnect applies before subscribing again. A device that cycled
+	// between one-second polls drops it while keeping the same name in
+	// the list, which is the loss reconcile() cannot see from names alone.
+	const bool present = snd_seq_get_port_subscription( m_seqHandle, subs ) == 0;
+	snd_seq_port_subscribe_free( subs );
+	snd_seq_port_info_free( port_info );
+
+	m_seqMutex.unlock();
+	return present;
+}
+
+
+
 /*! The name of the sequencer port \a addr sends from, resolved ONCE per address
  *  (Q050-026). The same device sends every clock pulse, and resolving per pulse
  *  would put two allocations and an ioctl in front of 24 messages a second. The
@@ -711,7 +954,10 @@ void MidiAlsaSeq::subscribeWritablePort( MidiPort * _port,
  *  reader thread, the one thread that may call this - does, which is what makes
  *  an unguarded cache correct here. A cached name therefore survives a device
  *  being renumbered while Zene runs: the follower's lock then drops on its own
- *  after lock_timeout_ms, which is stated in docs/KNOWN-LIMITATIONS.md. */
+ *  after lock_timeout_ms, which is stated in docs/KNOWN-LIMITATIONS.md.
+ *  The caller holds m_seqMutex around the call (cluster new-p18-53): resolving a
+ *  name queries the shared handle, which the port-list timer and the port
+ *  management methods use under that mutex. */
 static QString clockSenderName( snd_seq_t * seq, const snd_seq_addr_t & addr )
 {
 	static thread_local bool resolved = false;
@@ -761,11 +1007,17 @@ static quint32 sequencerClockValue( const snd_seq_event_t* ev, MidiClockMessage 
 void MidiAlsaSeq::run()
 {
 	// watch the pipe and sequencer input events
-	int pollfd_count = snd_seq_poll_descriptors_count( m_seqHandle,
-								POLLIN );
-	auto pollfd_set = new struct pollfd[pollfd_count + 1];
-	snd_seq_poll_descriptors( m_seqHandle, pollfd_set + 1, pollfd_count,
-								POLLIN );
+	// cluster new-p18-53: these queries use the shared handle too, so they take
+	// the same mutex as every other handle user (the port-list timer can be due
+	// while this thread is starting).
+	int pollfd_count;
+	struct pollfd * pollfd_set = nullptr;
+	{
+		QMutexLocker locker( &m_seqMutex );
+		pollfd_count = snd_seq_poll_descriptors_count( m_seqHandle, POLLIN );
+		pollfd_set = new struct pollfd[pollfd_count + 1];
+		snd_seq_poll_descriptors( m_seqHandle, pollfd_set + 1, pollfd_count, POLLIN );
+	}
 	pollfd_set[0].fd = m_pipe[0];
 	pollfd_set[0].events = POLLIN;
 	++pollfd_count;
@@ -775,9 +1027,16 @@ void MidiAlsaSeq::run()
 		// Cluster 5129: acknowledge before draining, so a push that lands after this point asks for a wake.
 		m_outQueue.acknowledgeWake();
 		MidiOutQueue::Command command;
+		ScheduleAnchor anchor;
 		while (m_outQueue.pop(command))
 		{
-			processQueuedOutEvent(command);
+			processQueuedOutEvent(command, &anchor);
+		}
+		// Q050-277: the off-audio queue (the clock's capture sender), drained by this same thread - one consumer.
+		ScheduleAnchor nonAudioAnchor;
+		while (m_nonAudioQueue.pop(command))
+		{
+			processQueuedOutEvent(command, &nonAudioAnchor);
 		}
 
 #ifdef LMMS_TESTING
@@ -816,8 +1075,9 @@ void MidiAlsaSeq::run()
 
 		// Process one input operation per lock scope. Dispatching below may
 		// re-enter port management, and every path (including continue/error)
-		// must release exactly the lock it acquired.
-		while( true )
+		// must release exactly the lock it acquired. A stop ends the batch, so a
+		// device that never stops sending cannot hold the join back (Q050-488).
+		while( !m_quit )
 		{
 			snd_seq_event_t * ev = nullptr;
 			int pending = 0;
@@ -849,9 +1109,18 @@ void MidiAlsaSeq::run()
 				const MidiClockMessage clockMessage = sequencerClockMessage( ev );
 				if( clockMessage != MidiClockMessage::None )
 				{
+					// cluster new-p18-53: resolving the sender queries the shared
+					// handle, so it runs under m_seqMutex like the port-list timer
+					// and port management. The lock is released before the dispatch:
+					// dispatch may re-enter port management (see the batch comment).
+					QString senderName;
+					{
+						QMutexLocker locker( &m_seqMutex );
+						senderName = clockSenderName( m_seqHandle, ev->source );
+					}
 					MidiClock::instance()->handleInputMessage( clockMessage,
 						sequencerClockValue( ev, clockMessage ), MidiClock::nowNs(),
-						clockSenderName( m_seqHandle, ev->source ) );
+						senderName );
 					continue;
 				}
 			}
@@ -880,14 +1149,17 @@ void MidiAlsaSeq::run()
 			// every received event is recorded once, here - above the destination-port
 			// lookup's `continue` below and above the event-type switch - so an event
 			// addressed to a port this client does not know is captured too. The
-			// sequencer's own time stamp is the tick and the resolved source address is
-			// the source port. While nothing is armed this costs one relaxed atomic
-			// load per event: the guard is outside, so the mapping below is not even
-			// evaluated.
+			// sequencer's own time stamp is the tick, and the source is the sender's
+			// whole (client, port) address: ports are numbered per client, so the port
+			// alone named several sources (cluster new-p14-243). While nothing is armed
+			// this costs one relaxed atomic load per event: the guard is outside, so the
+			// mapping below is not even evaluated.
 			if( m_retroCapture.isArmed() )
 			{
 				m_retroCapture.capture( retroCaptureEvent( ev, source ),
-						ev->time.tick, ev->source.port );
+						ev->time.tick, RetroMidiSource{ RetroMidiBackend::AlsaSequencer,
+								static_cast<std::uint16_t>( ev->source.client ),
+								static_cast<std::uint16_t>( ev->source.port ) } );
 			}
 
 			if( dest == nullptr )

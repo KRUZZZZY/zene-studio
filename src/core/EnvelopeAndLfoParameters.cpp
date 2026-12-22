@@ -27,6 +27,8 @@
 #include <QDomElement>
 #include <QFileInfo>
 
+#include <thread>
+
 #include "AudioEngine.h"
 #include "Engine.h"
 #include "Oscillator.h"
@@ -45,23 +47,30 @@ const f_cnt_t minimumFrames = 1;
 
 
 EnvelopeAndLfoParameters::LfoInstances * EnvelopeAndLfoParameters::s_lfoInstances = nullptr;
+std::atomic<std::uint64_t> EnvelopeAndLfoParameters::s_frameCounter { 0 };
+std::atomic<std::uint64_t> EnvelopeAndLfoParameters::s_frameCounterAtReset { 0 };
 
 namespace
 {
-//! The test seams: the publisher calls them while it publishes a snapshot.
+//! The test seams: the publisher calls them while it publishes a snapshot,
+//! the destructor calls the teardown one before it waits for the readers.
 std::function<void()> g_publicationHook;
 std::function<void()> g_publicationStartHook;
+std::function<void( EnvelopeAndLfoParameters::TeardownStage )> g_teardownHook;
+//! The audio path's probe, called by fillLfoLevel() before it uses the cache.
+void ( * s_lfoCacheProbe )() = nullptr;
+//! The claim probe, called by acquireAudioState() between its claim and its load.
+void ( * s_claimProbe )() = nullptr;
 } // namespace
 
 
 void EnvelopeAndLfoParameters::LfoInstances::trigger()
 {
-	QMutexLocker m( &m_lfoListMutex );
-	for (const auto& lfo : m_lfos)
-	{
-		// the LFO phase moved, so the shape cache of that LFO is stale
-		lfo->m_lfoFrame += Engine::audioEngine()->framesPerPeriod();
-	}
+	// The audio thread's per-period advance: one relaxed add of the period's
+	// frames. No lock, no walk over m_lfos and no work that grows with the
+	// number of LFOs - an LFO reads its phase from this counter (lfoFrame()).
+	s_frameCounter.fetch_add( Engine::audioEngine()->framesPerPeriod(),
+		std::memory_order_relaxed );
 }
 
 
@@ -69,11 +78,11 @@ void EnvelopeAndLfoParameters::LfoInstances::trigger()
 
 void EnvelopeAndLfoParameters::LfoInstances::reset()
 {
-	QMutexLocker m( &m_lfoListMutex );
-	for (const auto& lfo : m_lfos)
-	{
-		lfo->m_lfoFrame = 0;
-	}
+	// Also on the audio thread (Song's scheduling at the start of the song):
+	// the reset marks the moment, and every LFO's phase is measured from it
+	// until an LFO starts later, which measures from its own construction.
+	s_frameCounterAtReset.store( s_frameCounter.load( std::memory_order_relaxed ),
+		std::memory_order_relaxed );
 }
 
 
@@ -116,10 +125,13 @@ EnvelopeAndLfoParameters::EnvelopeAndLfoParameters(
 				SECS_PER_LFO_OSCILLATION * 1000.f, this,
 							tr("LFO frequency")),
 	m_lfoAmountModel(0.f, -1.f, 1.f, 0.005f, this, tr("LFO mod amount")),
-	m_lfoWaveModel( static_cast<int>(LfoShape::SineWave), 0, NumLfoShapes, this, tr( "LFO wave shape" ) ),
+	// The shapes are numbered from zero, so the last waveform is Count - 1.
+	// Count itself is a sentinel, not a waveform: the model must not accept it.
+	m_lfoWaveModel( static_cast<int>(LfoShape::SineWave), 0,
+			static_cast<int>(NumLfoShapes) - 1, this, tr( "LFO wave shape" ) ),
 	m_x100Model( false, this, tr( "LFO frequency x 100" ) ),
 	m_controlEnvAmountModel( false, this, tr( "Modulate env amount" ) ),
-	m_lfoFrame( 0 ),
+	m_frameCounterOrigin( s_frameCounter.load( std::memory_order_relaxed ) ),
 	m_lfoShapeData(nullptr),
 	m_lfoShapeDataVersion( 0 ),
 	m_lfoShapeDataFrame( 0 ),
@@ -181,6 +193,23 @@ EnvelopeAndLfoParameters::EnvelopeAndLfoParameters(
 
 EnvelopeAndLfoParameters::~EnvelopeAndLfoParameters()
 {
+	// The teardown closes the snapshot first - from here on no reader can claim
+	// one - and waits for the readers that still hold one before anything they
+	// use is freed: the published snapshot, the retired ones, the LFO shape
+	// cache that fillLfoLevel() reads and rebuilds, and the models. A reader is
+	// inside fillLevel() for one period at most and gives its claim back on its
+	// own, so the wait is bounded by that period and not by a writer.
+	closeAudioState();
+	AudioState * const published = m_audioState.exchange( nullptr );
+	drainAudioStateReaders();
+	delete published;
+	for (AudioState* state : m_retiredAudioStates)
+	{
+		delete state;
+	}
+	m_retiredAudioStates.clear();
+	if( g_teardownHook ) { g_teardownHook( TeardownStage::SnapshotsFreed ); }
+
 	m_predelayModel.disconnect( this );
 	m_attackModel.disconnect( this );
 	m_holdModel.disconnect( this );
@@ -196,15 +225,7 @@ EnvelopeAndLfoParameters::~EnvelopeAndLfoParameters()
 	m_x100Model.disconnect( this );
 
 	delete[] m_lfoShapeData;
-
-	// The published snapshots: the current one and the retired ones a reader
-	// may still hold. The object is going away, so no reader may hold them.
-	delete m_audioState.exchange(nullptr);
-	for (AudioState* state : m_retiredAudioStates)
-	{
-		delete state;
-	}
-	m_retiredAudioStates.clear();
+	if( g_teardownHook ) { g_teardownHook( TeardownStage::CacheFreed ); }
 
 	instances()->remove( this );
 
@@ -261,10 +282,26 @@ inline sample_t EnvelopeAndLfoParameters::lfoShapeSample( f_cnt_t _frame_offset,
 
 
 
+f_cnt_t EnvelopeAndLfoParameters::lfoFrame() const
+{
+	// The origin is this LFO's construction or the last reset, whichever came
+	// later: an LFO that starts after a reset counts from its own first frame,
+	// exactly as it did when each period added to its own frame counter, and a
+	// reset puts every older LFO back to frame zero.
+	const std::uint64_t origin = m_frameCounterOrigin.load( std::memory_order_relaxed );
+	const std::uint64_t reset = s_frameCounterAtReset.load( std::memory_order_relaxed );
+	const std::uint64_t start = origin > reset ? origin : reset;
+	const std::uint64_t counter = s_frameCounter.load( std::memory_order_relaxed );
+	return static_cast<f_cnt_t>( counter > start ? counter - start : 0 );
+}
+
+
+
+
 void EnvelopeAndLfoParameters::updateLfoShapeData( const AudioState & _state )
 {
 	const f_cnt_t frames = Engine::audioEngine()->framesPerPeriod();
-	const f_cnt_t lfoFrame = m_lfoFrame.load(std::memory_order_relaxed);
+	const f_cnt_t lfoFrame = this->lfoFrame();
 	for( f_cnt_t offset = 0; offset < frames; ++offset )
 	{
 		m_lfoShapeData[offset] = lfoShapeSample( offset, _state, lfoFrame );
@@ -304,12 +341,14 @@ inline void EnvelopeAndLfoParameters::fillLfoLevel( float * _buf,
 	}
 	_frame -= _state.lfoPredelayFrames;
 
+	// The test seam pins the audio path here, just before it uses the cache.
+	if( s_lfoCacheProbe != nullptr ) { s_lfoCacheProbe(); }
+
 	// The cached shape data is used only for the snapshot it was built from
 	// and for the phase it was built at: a snapshot that was published while
 	// this one was held cannot be answered with this cache.
 	if( m_lfoShapeDataVersion.load(std::memory_order_acquire) != _state.version ||
-		m_lfoShapeDataFrame.load(std::memory_order_acquire) !=
-			m_lfoFrame.load(std::memory_order_relaxed) )
+		m_lfoShapeDataFrame.load(std::memory_order_acquire) != lfoFrame() )
 	{
 		updateLfoShapeData( _state );
 	}
@@ -336,6 +375,20 @@ void EnvelopeAndLfoParameters::fillLevel( float * _buf, f_cnt_t _frame,
 	// The audio path takes no lock and waits for nothing: it reads the
 	// published parameter snapshot, which the writer hands over atomically.
 	const AudioState * const state = acquireAudioState();
+
+	// The teardown closes the snapshot before the object is gone, so a late
+	// audio-path call can find none. Such a call holds no claim - the claim and
+	// the snapshot are taken together - so it gives none back; it still fills
+	// the whole period with a defined level, so the caller's buffer is never
+	// left unwritten.
+	if( state == nullptr )
+	{
+		for( f_cnt_t offset = 0; offset < _frames; ++offset )
+		{
+			_buf[offset] = 0.0f;
+		}
+		return;
+	}
 
 	fillLfoLevel( _buf, _frame, _frames, *state );
 
@@ -378,6 +431,24 @@ void EnvelopeAndLfoParameters::fillLevel( float * _buf, f_cnt_t _frame,
 
 
 
+
+NamedModels EnvelopeAndLfoParameters::namedModels()
+{
+	return {{QStringLiteral("predelay"), &m_predelayModel},
+		{QStringLiteral("attack"), &m_attackModel},
+		{QStringLiteral("hold"), &m_holdModel},
+		{QStringLiteral("decay"), &m_decayModel},
+		{QStringLiteral("sustain"), &m_sustainModel},
+		{QStringLiteral("release"), &m_releaseModel},
+		{QStringLiteral("amount"), &m_amountModel},
+		{QStringLiteral("lfo.predelay"), &m_lfoPredelayModel},
+		{QStringLiteral("lfo.attack"), &m_lfoAttackModel},
+		{QStringLiteral("lfo.speed"), &m_lfoSpeedModel},
+		{QStringLiteral("lfo.amount"), &m_lfoAmountModel},
+		{QStringLiteral("lfo.wave"), &m_lfoWaveModel},
+		{QStringLiteral("lfo.x100"), &m_x100Model},
+		{QStringLiteral("lfo.env_amount"), &m_controlEnvAmountModel}};
+}
 
 void EnvelopeAndLfoParameters::saveSettings( QDomDocument & _doc,
 							QDomElement & _parent )
@@ -598,6 +669,30 @@ void EnvelopeAndLfoParameters::setPublicationStartHook( PublicationHook _hook )
 
 
 
+void EnvelopeAndLfoParameters::setTeardownHook( TeardownHook _hook )
+{
+	g_teardownHook = std::move( _hook );
+}
+
+
+
+
+void EnvelopeAndLfoParameters::setLfoCacheProbe( void ( * _probe )() )
+{
+	s_lfoCacheProbe = _probe;
+}
+
+
+
+
+void EnvelopeAndLfoParameters::setClaimProbe( void ( * _probe )() )
+{
+	s_claimProbe = _probe;
+}
+
+
+
+
 void EnvelopeAndLfoParameters::publishAudioState( std::unique_ptr<AudioState> _state )
 {
 	_state->version = m_publicationCounter.fetch_add( 1, std::memory_order_relaxed ) + 1;
@@ -644,6 +739,38 @@ void EnvelopeAndLfoParameters::reclaimRetiredAudioStates()
 
 
 
+// The teardown refuses new claims before it waits. Without that, a reader
+// could raise the count after the wait saw zero, and the snapshot would be
+// freed underneath it.
+void EnvelopeAndLfoParameters::closeAudioState()
+{
+	m_audioStateReaders.fetch_or( ClosedBit, std::memory_order_seq_cst );
+}
+
+
+
+
+// A reader holds a snapshot for the length of one fillLevel() call, so the
+// claim that is still out comes back on its own; the wait is for that one
+// period and not for an unbounded writer. The destructor runs on the thread
+// that destroys the parameters, never on the audio path, so it may yield -
+// and it allocates, locks and logs nothing while it waits.
+void EnvelopeAndLfoParameters::drainAudioStateReaders()
+{
+	// the test seam sees the wait before it starts, so a test can hold a claim
+	// and decide on the order of events instead of on a clock.
+	if( g_teardownHook ) { g_teardownHook( TeardownStage::WaitingForReaders ); }
+	while( ( m_audioStateReaders.load( std::memory_order_seq_cst ) & ~ClosedBit ) != 0 )
+	{
+		// the seam sees every turn of the loop that finds a claim still out
+		if( g_teardownHook ) { g_teardownHook( TeardownStage::ReaderStillHeld ); }
+		std::this_thread::yield();
+	}
+}
+
+
+
+
 std::vector<sample_t> EnvelopeAndLfoParameters::takeEnvBuffer( std::size_t _samples )
 {
 	for( auto it = m_envBufferPool.begin(); it != m_envBufferPool.end(); ++it )
@@ -667,13 +794,34 @@ std::vector<sample_t> EnvelopeAndLfoParameters::takeEnvBuffer( std::size_t _samp
 // the writer from freeing a snapshot that is still in use.
 const EnvelopeAndLfoParameters::AudioState* EnvelopeAndLfoParameters::acquireAudioState() const noexcept
 {
-	// The claim of the published snapshot is a fixed number of atomic
-	// operations: it never waits for the publisher, it never retries and it
-	// never allocates. The reader count is raised before the snapshot is read,
-	// so the publisher cannot free a snapshot that this reader is about to
-	// use: it either sees the count, or this reader reads the new snapshot.
-	m_audioStateReaders.fetch_add( 1, std::memory_order_seq_cst );
-	return m_audioState.load( std::memory_order_seq_cst );
+	// The claim of the published snapshot is a bounded number of atomic
+	// operations: it never waits for the publisher, it never retries on a
+	// snapshot and it never allocates. The reader count is raised before the
+	// snapshot is read, so the publisher cannot free a snapshot that this
+	// reader is about to use: it either sees the count, or this reader reads
+	// the new snapshot.
+	//
+	// The count is only raised while the teardown has not begun: a claim taken
+	// after it began could not be told apart from one the teardown is waiting
+	// for. A reader that arrives then gets no snapshot - and no claim, so it
+	// has nothing to give back.
+	int count = m_audioStateReaders.load( std::memory_order_seq_cst );
+	while( ( count & ClosedBit ) == 0 )
+	{
+		if( m_audioStateReaders.compare_exchange_weak( count, count + 1,
+					std::memory_order_seq_cst, std::memory_order_seq_cst ) )
+		{
+			// the test seam holds the reader here, between claim and load
+			if( s_claimProbe != nullptr ) { s_claimProbe(); }
+			const AudioState * const state = m_audioState.load( std::memory_order_seq_cst );
+			if( state != nullptr ) { return state; }
+			// no snapshot published: the claim is given back here, so a caller
+			// that sees null holds no claim and gives none back
+			releaseAudioState();
+			return nullptr;
+		}
+	}
+	return nullptr;
 }
 
 
@@ -700,11 +848,30 @@ bool EnvelopeAndLfoParameters::holdAudioState()
 
 void EnvelopeAndLfoParameters::releaseHeldAudioState()
 {
-	if( m_heldAudioState != nullptr )
+	// The claim is given back last: the teardown that sees the count drop to
+	// zero may free the object, so nothing of the holder may come after it.
+	const AudioState * const held = m_heldAudioState;
+	m_heldAudioState = nullptr;
+	if( held != nullptr ) { releaseAudioState(); }
+}
+
+
+
+
+// The published snapshot and the retired ones are taken away the way the
+// destructor takes them - the pointer is exchanged to null first - so a test
+// can drive the audio path when no snapshot is published. Unlike the
+// destructor this seam neither closes the snapshot nor waits for a reader: a
+// late claim finds null and gives its claim back in acquireAudioState(), and
+// the seam is only used where no claim is out.
+void EnvelopeAndLfoParameters::detachAudioState()
+{
+	delete m_audioState.exchange( nullptr );
+	for( AudioState * state : m_retiredAudioStates )
 	{
-		releaseAudioState();
-		m_heldAudioState = nullptr;
+		delete state;
 	}
+	m_retiredAudioStates.clear();
 }
 
 

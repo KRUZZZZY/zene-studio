@@ -74,6 +74,17 @@ int createReturn(const QString& name)
 	return index;
 }
 
+//! The "drives" of each entry of window.mixer_view's "faders", in channel order.
+QStringList drivesOf(const ControlResult& state)
+{
+	QStringList drives;
+	for (const QJsonValue& entry : state.result.value(QStringLiteral("faders")).toArray())
+	{
+		drives.append(entry.toObject().value(QStringLiteral("drives")).toString());
+	}
+	return drives;
+}
+
 } // namespace
 
 class MixerSendsOnFadersTest : public QObject
@@ -166,6 +177,42 @@ private slots:
 		QVERIFY(!mixer->channelView(m_sender)->fader()->isEnabled());
 	}
 
+	// Regression (new-p17-103): the picker signature must not mistake different channel lists
+	// for the same list. With a flat "id=name;id=name;" signature, renaming the first return to
+	// "<name1>;<secondId>=<name2>" and un-bussing the second yields a byte-identical signature,
+	// so the rebuild was skipped and the picker still offered the second channel.
+	void thePickerSignatureDoesNotConfuseDifferentChannelLists()
+	{
+		const int first = createReturn(QStringLiteral("Alpha"));
+		const int second = createReturn(QStringLiteral("Beta"));
+		QVERIFY(first > 0);
+		QVERIFY(second > 0);
+		const QString firstName = Engine::mixer()->mixerChannel(first)->m_name;
+		const QString secondName = Engine::mixer()->mixerChannel(second)->m_name;
+		QVERIFY(run(QStringLiteral("window.mixer_view"), {{QStringLiteral("sends_on_faders"), ch(first)}}).ok);
+		sync();
+		MixerView* mixer = getGUI()->mixerView();
+		QComboBox* picker = mixer->sendsBanner()->picker();
+		const int countBefore = picker->count();
+		QVERIFY(picker->findData(ch(second)) >= 0);
+
+		const QString collisionName = QStringLiteral("%1;%2=%3").arg(firstName, ch(second), secondName);
+		Engine::mixer()->mixerChannel(first)->m_name = collisionName;
+		Engine::mixer()->mixerChannel(second)->setIsBus(false);
+		sync();
+
+		QCOMPARE(picker->count(), countBefore - 1);
+		QCOMPARE(picker->findData(ch(second)), -1);
+		QCOMPARE(picker->itemText(picker->findData(ch(first))), collisionName);
+
+		Engine::mixer()->mixerChannel(first)->m_name = firstName;
+		Engine::mixer()->mixerChannel(second)->m_name = secondName;
+		Engine::mixer()->mixerChannel(second)->setIsBus(true);
+		sync();
+		QCOMPARE(picker->count(), countBefore);
+		QVERIFY(picker->findData(ch(second)) >= 0);
+	}
+
 	// A return's strip carries a bus-specific tooltip ("(return - sends into it are
 	// pre-fader)"). Renaming the strip rebuilds the tooltip from the name alone, so a
 	// renamed bus stopped reading as a return until the mixer was rebuilt.
@@ -243,6 +290,69 @@ private slots:
 			QVERIFY(view->fader()->graphicsEffect() == nullptr);
 			QVERIFY(!view->faderTarget()->isVisibleTo(mixer));
 		}
+	}
+
+	// Guard, not a regression: faderRoles() (ControlCommandsMixerView.cpp) indexes its role names by faderRole(i). The
+	// enum has three values and roleOf() returns only those, so every entry must name one of the three roles.
+	void theFaderAnswerNamesWhatEveryFaderDrives()
+	{
+		const QStringList roles{QStringLiteral("volume"), QStringLiteral("send"), QStringLiteral("no_send")};
+		const int channels = static_cast<int>(Engine::mixer()->numChannels());
+
+		const ControlResult sends = run(QStringLiteral("window.mixer_view"), {{QStringLiteral("sends_on_faders"), ch(m_return)}});
+		QVERIFY(sends.ok);
+		const QStringList drives = drivesOf(sends);
+		QCOMPARE(drives.size(), static_cast<qsizetype>(channels));
+		for (const QString& drive : drives) { QVERIFY(roles.contains(drive)); }
+		QCOMPARE(drives.at(m_sender), QStringLiteral("send"));
+		QCOMPARE(drives.at(m_silent), QStringLiteral("no_send"));
+		QCOMPARE(drives.at(m_return), QStringLiteral("volume"));
+		QCOMPARE(drives.at(0), QStringLiteral("volume"));
+
+		// Back on the channel faders (an empty sends_on_faders) every entry is the level.
+		const QStringList faders = drivesOf(run(QStringLiteral("window.mixer_view"), {{QStringLiteral("sends_on_faders"), QString()}}));
+		// QStringList(count, value) is a Qt 6 alias for QList's count/value constructor; Qt 5.15's QStringList has no
+		// such constructor (the linux-arm64 job builds with Qt 5), so fill the expected list portably.
+		QStringList expected;
+		for (int i = 0; i < channels; ++i) { expected.append(QStringLiteral("volume")); }
+		QVERIFY(faders == expected);
+	}
+
+	// The master is not a return: MixerModeBar::fillFaders and MixerSendsBanner::fillPicker both start
+	// past index 0, so neither offers it, and roleOf() keeps the master's own strip on its level. An agent
+	// naming it through window.mixer_view used to put the mixer in a sends mode whose target no menu entry
+	// was checked for and whose picker showed nothing; it now means the channel faders, as an index no
+	// channel has does.
+	void theMasterIsNotASendsTarget()
+	{
+		// The mode is reachable first, so the check below is about the master and not a mode already off.
+		mixeroverlays::setSendsOnFaders(m_return);
+		QCOMPARE(mixeroverlays::sendsOnFaders(), m_return);
+
+		mixeroverlays::setSendsOnFaders(0);
+		QCOMPARE(mixeroverlays::sendsOnFaders(), -1);
+		mixeroverlays::setSendsOnFaders(static_cast<int>(Engine::mixer()->numChannels()));
+		QCOMPARE(mixeroverlays::sendsOnFaders(), -1);  // the out-of-range case stays the channel faders
+
+		// The same through the command the banner, its picker and the mode bar run.
+		QVERIFY(run(QStringLiteral("window.mixer_view"), {{QStringLiteral("sends_on_faders"), ch(m_return)}}).ok);
+		const ControlResult back = run(QStringLiteral("window.mixer_view"), {{QStringLiteral("sends_on_faders"), ch(0)}});
+		QVERIFY(back.ok);
+		QCOMPARE(back.result.value(QStringLiteral("sends_on_faders")).toString(), QString());
+		QCOMPARE(back.result.value(QStringLiteral("sends_on_faders_name")).toString(), QString());
+		const QStringList drives = drivesOf(back);
+		QCOMPARE(drives.size(), static_cast<qsizetype>(Engine::mixer()->numChannels()));
+		for (const QString& drive : drives) { QCOMPARE(drive, QStringLiteral("volume")); }
+
+		sync();
+		MixerView* mixer = getGUI()->mixerView();
+		QVERIFY(!mixer->sendsBanner()->isVisibleTo(mixer));
+		for (int i = 0; i < static_cast<int>(Engine::mixer()->numChannels()); ++i)
+		{
+			QCOMPARE(mixeroverlays::faderRole(i), mixeroverlays::FaderRole::Volume);
+		}
+		QCOMPARE(mixer->channelView(m_return)->fader()->model(), &Engine::mixer()->mixerChannel(m_return)->m_volumeModel);
+		QCOMPARE(mixer->channelView(0)->fader()->model(), &Engine::mixer()->mixerChannel(0)->m_volumeModel);
 	}
 
 private:

@@ -31,6 +31,8 @@
 
 #include <array>
 #include <atomic>
+#include <cmath>
+#include <limits>
 
 #include "AllocationProbe.h"
 #include "InputMeter.h"
@@ -49,6 +51,25 @@ std::array<SampleFrame, Frames> period(float left, float right)
 	std::array<SampleFrame, Frames> frames{};
 	for (auto& frame : frames) { frame = SampleFrame(left * 0.5f, right * 0.5f); }
 	frames[Frames / 2] = SampleFrame(-left, -right);
+	return frames;
+}
+
+//! A period that is not finite on any frame: an infinite left, a NaN right (an over-range capture, a broken
+//!  driver or plugin). cluster new-p16-82.
+std::array<SampleFrame, Frames> nonFinitePeriod()
+{
+	std::array<SampleFrame, Frames> frames{};
+	const auto infinity = std::numeric_limits<float>::infinity();
+	const auto notANumber = std::numeric_limits<float>::quiet_NaN();
+	for (auto& frame : frames) { frame = SampleFrame(infinity, notANumber); }
+	return frames;
+}
+
+//! The same period with one finite frame: the period's finite peak is what the meter should hold.
+std::array<SampleFrame, Frames> nonFinitePeriodWithOneFiniteFrame(float left, float right)
+{
+	auto frames = nonFinitePeriod();
+	frames[Frames / 2] = SampleFrame(left, right);
 	return frames;
 }
 
@@ -72,6 +93,7 @@ private slots:
 		float right = 0.f;
 		inputmeter::take(&left, &right);  // a clean start for both readers
 		inputmeter::live(&left, &right);
+		inputmeter::watch(&left, &right);
 	}
 
 	//! Every period counts: a transient between two polls is still read, once.
@@ -114,6 +136,27 @@ private slots:
 		QCOMPARE(left, 0.125f);
 	}
 
+	//! Q050-100: the peak watch has its own read; it neither steals meter.input nor the live meter's peaks.
+	void theWatcherHasItsOwnIndependentPeakRead()
+	{
+		const auto loud = period(0.5f, 0.25f);
+		inputmeter::measure(loud.data(), Frames);
+		float left = 0.f;
+		float right = 0.f;
+		inputmeter::watch(&left, &right);
+		QCOMPARE(left, 0.5f);
+		QCOMPARE(right, 0.25f);
+		inputmeter::watch(&left, &right);
+		QCOMPARE(left, 0.f);
+		QCOMPARE(right, 0.f);
+		inputmeter::take(&left, &right);
+		QCOMPARE(left, 0.5f);
+		QCOMPARE(right, 0.25f);
+		inputmeter::live(&left, &right);
+		QCOMPARE(left, 0.5f);
+		QCOMPARE(right, 0.25f);
+	}
+
 	void aPeriodWithNoInputReadsSilence()
 	{
 		inputmeter::measure(nullptr, 0);  // no capture device: the engine's input bus has no frames
@@ -144,6 +187,88 @@ private slots:
 		inputmeter::live(&liveLeft, &liveRight);
 		QCOMPARE(liveLeft, 0.5f);
 		QCOMPARE(liveRight, 0.5f);
+	}
+
+	//! cluster new-p16-82: a capture sample that is not finite is not a level. Held as a peak, infinity never
+	//!  falls back - the live meter divides its level by the fall-off every tick, and infinity stays infinity -
+	//!  so the bar would sit at full scale and the dB reading at infinity for good. Every reader gets a finite
+	//!  level instead, and the period's finite samples are what the meter keeps.
+	void aNonFiniteSampleIsNotAPeak()
+	{
+		const auto mixed = nonFinitePeriodWithOneFiniteFrame(0.5f, 0.25f);
+		const auto unusable = nonFinitePeriod();
+		inputmeter::measure(mixed.data(), Frames);
+		float left = -1.f;
+		float right = -1.f;
+		inputmeter::live(&left, &right);  // what the live meter's poll reads
+		QVERIFY(std::isfinite(left));
+		QVERIFY(std::isfinite(right));
+		QCOMPARE(left, 0.5f);
+		QCOMPARE(right, 0.25f);
+		inputmeter::take(&left, &right);
+		QCOMPARE(left, 0.5f);
+		QCOMPARE(right, 0.25f);
+		inputmeter::watch(&left, &right);
+		QCOMPARE(left, 0.5f);
+		QCOMPARE(right, 0.25f);
+		// A period of nothing but non-finite samples reads silence, not full scale.
+		inputmeter::measure(unusable.data(), Frames);
+		inputmeter::live(&left, &right);
+		QCOMPARE(left, 0.f);
+		QCOMPARE(right, 0.f);
+		inputmeter::take(&left, &right);
+		QCOMPARE(left, 0.f);
+		inputmeter::watch(&left, &right);
+		QCOMPARE(left, 0.f);
+		// The wide capture path and the stereo bus as channels are measured the same way (Large Meters' readers).
+		std::array<float, 2 * static_cast<std::size_t>(Frames)> interleaved{};
+		interleaved.fill(std::numeric_limits<float>::infinity());
+		inputmeter::measureChannels(interleaved.data(), 2, Frames);
+		std::array<float, 2> peaks{};
+		inputmeter::takeChannels(inputmeter::Reader::Interface, peaks.data(), 2);
+		QVERIFY(std::isfinite(peaks[0]));
+		QVERIFY(std::isfinite(peaks[1]));
+		QCOMPARE(peaks[0], 0.f);
+		QCOMPARE(peaks[1], 0.f);
+		inputmeter::measureStereoChannels(unusable.data(), Frames);
+		inputmeter::takeChannels(inputmeter::Reader::Interface, peaks.data(), 2);
+		QVERIFY(std::isfinite(peaks[0]));
+		QVERIFY(std::isfinite(peaks[1]));
+		QCOMPARE(peaks[0], 0.f);
+		QCOMPARE(peaks[1], 0.f);
+	}
+
+	//! A reader with a null output asks for the other side only: the null side is not read, so its peak is held
+	//!  for the next reader, and a call with both outputs null reads nothing (cluster new-p21-190).
+	void aNullOutputSkipsItsSideOfTheTake()
+	{
+		const auto loud = period(0.5f, 0.25f);
+		inputmeter::measure(loud.data(), Frames);
+		float right = -1.f;
+		inputmeter::take(nullptr, &right);
+		QCOMPARE(right, 0.25f);
+		inputmeter::take(nullptr, nullptr);
+		float left = -1.f;
+		float rightAgain = -1.f;
+		inputmeter::take(&left, &rightAgain);
+		QCOMPARE(left, 0.5f);  // the left peak was never taken, so it is still held
+		QCOMPARE(rightAgain, 0.f);
+	}
+
+	//! The same for the live read: a null side is skipped and its peak stays for the live reader's next read.
+	void aNullOutputSkipsItsSideOfTheLiveRead()
+	{
+		const auto loud = period(0.5f, 0.25f);
+		inputmeter::measure(loud.data(), Frames);
+		float right = -1.f;
+		inputmeter::live(nullptr, &right);
+		QCOMPARE(right, 0.25f);
+		inputmeter::live(nullptr, nullptr);
+		float left = -1.f;
+		float rightAgain = -1.f;
+		inputmeter::live(&left, &rightAgain);
+		QCOMPARE(left, 0.5f);
+		QCOMPARE(rightAgain, 0.f);
 	}
 
 	//! The audio thread's half allocates nothing (realtime rule).

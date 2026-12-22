@@ -86,7 +86,8 @@ struct ControlCommand
 	QString group;
 	QString verb;
 	QString description;
-	//! subset of {"display","device","human"}; empty means headless-safe (SPEC A13).
+	//! subset of {"display","device","human","interface"}; empty means headless-safe (SPEC A13). "interface": the Qt
+	//! main window (absent in serve mode, `zene --engine`; ControlInterfaceRequirement.h).
 	//! "requires" is a C++20 keyword, so the field is named requiresDecl on the
 	//! C++ side; it is serialised as "requires" on the wire.
 	QStringList requiresDecl;
@@ -150,11 +151,40 @@ public:
 	//! Validate, check \c requires and the engine state, then run the handler on
 	//! the UI thread.
 	ControlResult invoke(const QString& id, const QJsonObject& args = QJsonObject());
+	/*! The application's own window running a command in this process (Q050-059.1): the same validation,
+	 *  handler, collaboration tap, journal step, coalescing and transaction record as invoke(), but an
+	 *  engine command needs only the engine to exist. The readiness flag (setReady) belongs to the opt-in
+	 *  agent socket and is never set when the program runs without one, so an edit made in a window must
+	 *  not depend on it. A refusal leaves the project as it was, exactly as it does for invoke(). */
+	ControlResult invokeInProcess(const QString& id, const QJsonObject& args = QJsonObject()) { return dispatch(id, args, true); }
 	//! The class an aggregate record of several mutating children carries: the weakest of their classes
 	//! ("irreversible" < "snapshot" < "true_inverse"), or "" when a child has no row or is not mutating.
 	static QString aggregateClassOf(const QStringList& childClasses);
 
 	//! Queue \p fn onto the UI thread and wait for its result.
+	//! How many handlers are running right now (0 with no registry): tells an edit a command makes from one the
+	//! interface makes directly (Q050-334.1).
+	static int runningHandlers() { return s_instance != nullptr ? s_instance->m_depth : 0; }
+
+	/*! Cluster 997: an internal undo-replay scope. control.undo dispatches a
+	 *  recorded inverse command through invoke(), so a handler cannot tell a
+	 *  replay from a direct call by its arguments (the args schema forbids an
+	 *  extra marker). While a replay is in flight, undoReplayActive() is true
+	 *  and a store-only inverse (a browser tag/category edit) may address its
+	 *  file by path alone - the tag store never reads the audio file, so the
+	 *  edit restores even after the file was deleted outside the app. Direct
+	 *  calls keep the existence check. Handlers all run on the UI thread
+	 *  (runOnUiThread), so the counter is only touched there; it is a count,
+	 *  not a bool, so nested replays compose. */
+	struct UndoReplayScope
+	{
+		UndoReplayScope();
+		~UndoReplayScope();
+		UndoReplayScope(const UndoReplayScope&) = delete;
+		UndoReplayScope& operator=(const UndoReplayScope&) = delete;
+	};
+	static bool undoReplayActive();
+
 	static ControlResult runOnUiThread(const std::function<ControlResult()>& fn);
 
 	//! Empty string when \p args satisfies \p schema, else a human-readable reason.
@@ -163,9 +193,14 @@ public:
 	//! Payload of control.commands_list.
 	QJsonObject describeAll() const;
 
-	//! True when no display is available (offscreen/minimal/vnc platform).
+	//! True when nobody can answer a dialog: an agent instance, or no display (offscreen/minimal/vnc platform).
 	bool isHeadless() const { return m_headless; }
-	void setHeadless(bool headless) { m_headless = headless; }
+	//! Sets both flags: headless means no display here (a test's way to be on, or off, a display).
+	void setHeadless(bool headless) { m_headless = headless; m_displayAvailable = !headless; }
+	//! True when a window can be shown: what `requires: display` checks. Unlike isHeadless() it stays true in an
+	//! agent instance on a real display, so a non-modal window command (app.help) runs there.
+	bool isDisplayAvailable() const { return m_displayAvailable; }
+	void setDisplayAvailable(bool available) { m_displayAvailable = available; }
 
 	//! True once the GUI is fully constructed and the initial project exists.
 	//! Commands return the typed 'busy' refusal until then, so a client cannot
@@ -243,6 +278,19 @@ public:
 	//! Record a journal edit whose asynchronous command completed after invoke() returned.
 	void recordCompletedEdit(const QString& commandId, const QJsonObject& args, const QJsonObject& before,
 		const QJsonObject& report, quint64 step);
+	/*! An ASYNCHRONOUS command's journal step arrived after its record was written
+	 *  (`mastering.run` answers with an ACK and pushes the run's ACTION checkpoint when the
+	 *  render child finishes). The record that declared `applies: "journal_later"` and had no
+	 *  step takes \a step, and becomes the NEWEST record: the step it describes is the
+	 *  journal's top, and control.undo reads the newest record to decide which step it is
+	 *  unwinding - a record left below a command that ran in the meantime makes control.undo
+	 *  report the run's own step as an "unrecorded edit" (cluster 3052).
+	 *
+	 *  False when no such deferred record for \a commandId is retained (nothing to adopt), or
+	 *  \a step is 0 (the command left no step after all): a record whose step never arrived
+	 *  keeps the honest shape the ACK gave it.
+	 */
+	bool adoptDeferredStep(const QString& commandId, quint64 step);
 	QJsonArray transactions() const;
 
 	//! The coalescing window in force, milliseconds (0 = grouping disabled),
@@ -252,7 +300,8 @@ public:
 	//! the caller reports as a typed refusal.
 	bool setCoalesceWindowMs(int ms) { return m_coalescer.setWindowMs(ms); }
 	//! control.transactions' payload: the records plus the bounds they live
-	//! within (count/bytes caps, retained bytes, evicted count, `capped`).
+	//! within (count/bytes caps, retained bytes, evicted count, `capped`, and
+	//! `refused` - records that could not be made to fit and were not retained).
 	QJsonObject transactionsReport() const;
 	/*! The most recent transaction, or nullptr when there is none.
 	 *
@@ -260,6 +309,22 @@ public:
 	 * refuse, typed" - never "silently undo an older one".
 	 */
 	const Transaction* lastTransaction() const;
+	/*! Q050-520: the newest record whose journal step is \a step (a step's ORIGIN serial,
+	 *  ProjectJournal::topStepOrigin), or nullptr. control.undo names the step it unwinds by it when the
+	 *  newest record's own step was already undone, instead of calling a recorded edit "unrecorded". */
+	const Transaction* transactionForStep(quint64 step) const;
+	/*! The record \a depth places below the newest - 0 is lastTransaction(), 1 the one
+	 *  before it - or nullptr past the oldest.
+	 *
+	 * control.history_jump's record walk reads this (ControlHistoryWalk.h): a step it
+	 * dispatches may append a record of its own, and the next step must not mistake
+	 * that record for the one the caller asked for. A pointer into m_transactions is
+	 * only valid until the next append - read what you need (step, commands) first, as
+	 * control.undo does, or copy the record.
+	 */
+	const Transaction* transactionBelow(int depth) const;
+	//! How many records are retained right now: what a walk measures its own appends against.
+	int transactionCount() const { return static_cast<int>(m_transactions.size()); }
 	//! Retained records evicted by the two-sided cap since the last clear.
 	int evictedCount() const { return m_evicted; }
 	//! Serialised bytes the retained records currently occupy.
@@ -289,6 +354,8 @@ public:
 private:
 	explicit ControlRegistry(QObject* parent = nullptr);
 	QString checkRequires(const ControlCommand& command) const;
+	//! invoke() and invokeInProcess(): they differ only in what makes an engine command addressable.
+	ControlResult dispatch(const QString& id, const QJsonObject& args, bool inProcess);
 	/*! Runs one handler with everything that has to happen around it: the
 	 *  one-command-one-step merge, the coalescing rule and the transaction
 	 *  record. Split out of invoke() so neither function carries the dispatch
@@ -298,7 +365,14 @@ private:
 	//! ED-056: the observer hears a command that changed something, when no other command is running it.
 	void notifyObserver(const QString& commandId, const QJsonObject& args, bool mutating, bool ok) const
 	{
-		if (m_observer && mutating && ok && m_depth == 0) { m_observer(commandId, args); }
+		if (m_observer && mutating && ok && m_depth == 0)
+		{
+			// Cluster new-p20-31: the edit is already recorded before this call, and the observer is a
+			// best-effort recorder. Its failure must not rewrite the committed reply or skip the
+			// collab/event notifications that follow, so an exception from it is swallowed here.
+			try { m_observer(commandId, args); }
+			catch (...) { }
+		}
 	}
 	CommandObserver m_observer;
 	int m_depth = 0;  //!< how many handlers are running (UI thread)
@@ -340,7 +414,14 @@ private:
 	void recordTransactionOf(const QString& commandId, ControlResult* result,
 		bool coalesced, quint64 step);
 	//! Drops the oldest records until both record caps hold. One definition,
-	//! called by the append path and by a coalesced run's re-measurement.
+	//! called by the append path, by a coalesced run's re-measurement and by a
+	//! merged step's extension. Every record is BOUNDED before it is retained
+	//! (boundRecord, ControlTransactions.cpp): its prose is counted in the budget,
+	//! its inverse is kept whole when it fits and marked otherwise, and its
+	//! before-state is truncated to what remains. The newest record is never
+	//! dropped, so this function only has to hold the invariant it asserts - and a
+	//! record that cannot be made to fit at all is refused, never retained over the
+	//! cap (cluster 5020).
 	void trimTransactions();
 	/*! Applies the coalescing rule to the command that just ran (SPEC A16's
 	 *  "undo depth and drag coalescing", task #623): merges its step into the
@@ -365,6 +446,8 @@ private:
 	static bool s_quitPending;
 	static QuitPromptAnswer s_quitAnswer;
 	static QTimer* s_quitGuard;
+	//! Undo-replay scopes in flight (cluster 997); UI thread only.
+	static int s_undoReplayDepth;
 
 	QHash<QString, ControlCommand> m_commands;
 	QVector<Transaction> m_transactions;
@@ -373,7 +456,11 @@ private:
 	control::UndoCoalescer m_coalescer;
 	int m_recordedBytes = 0;
 	int m_evicted = 0;
+	//! Records that could not be made to fit the byte cap at all and were therefore not
+	//! retained (cluster 5020): the cap is a cap, not a target.
+	int m_refused = 0;
 	bool m_headless;
+	bool m_displayAvailable = true;
 };
 
 //! Register every command of the first control-surface slice (SPEC A12/A16).
@@ -440,8 +527,11 @@ LMMS_EXPORT void registerTelemetryCommands(ControlRegistry& registry);
  *  telemetry.consent via the dynamic property "controlCommand") and that
  *  command's registry handler. SPEC A11: one action, one implementation.
  *
- *  Refuses, typed, in an unattended run (include/UnattendedRun.h): the screen
- *  is modal, and a dialog nobody can answer is a hang, not a consent.
+ *  Refuses, typed, only where no person can answer it: a platform with no
+ *  display ("requires: display", include/UnattendedRun.h). An agent instance
+ *  (--control-socket) on a visible display must open it from the menu - the
+ *  person clicked - while socket callers are refused in the registry
+ *  (`requires: human`) before this handler runs, so consent stays a human act.
  */
 LMMS_EXPORT ControlResult openTelemetryConsentScreen();
 
@@ -462,11 +552,14 @@ LMMS_EXPORT void registerPluginEditorCommands(ControlRegistry& registry);
 LMMS_EXPORT void registerClipTrimCommands(ControlRegistry& registry);
 //! note.probability_set - the MIDI-depth probability verb (docs/MIDI-DEPTH.md).
 LMMS_EXPORT void registerNoteProbabilityCommands(ControlRegistry& registry);
+//! note.step_get_state / note.step_set - the melodic step grid view of a MIDI clip (Q050-294.1).
+LMMS_EXPORT void registerNoteStepCommands(ControlRegistry& registry);
 //! note.edit - several notes' position/key/length/velocity/pan/probability as one edit and
 //! one undo step (the 0.5.0 note editor's gestures; docs/NOTE-EDITOR.md).
 LMMS_EXPORT void registerNoteEditCommands(ControlRegistry& registry);
 //! track.set_mixer_channel - which mixer channel a track plays into (0.5.0 L01).
 LMMS_EXPORT void registerTrackChannelCommands(ControlRegistry& registry);
+LMMS_EXPORT void registerTrackRoutingCommands(ControlRegistry& registry);
 //! project.collect_media - a project's media copied beside it, references made relative (L01 E28).
 LMMS_EXPORT void registerCollectMediaCommand(ControlRegistry& registry);
 //! bounce.land - a track rendered onto a new audio track, the source muted (L01).

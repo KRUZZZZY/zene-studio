@@ -40,6 +40,7 @@ namespace lmms
 class Clip;
 class MidiClip;
 class Note;
+class SampleClip;
 class TrackContainer;
 struct ControlResult;
 
@@ -102,11 +103,24 @@ QVector<ClipRef> enumerateClips();
 
 //! Resolve "trk-<n>"; nullptr with \p error filled when it does not exist.
 Track* resolveTrack(const QString& id, ControlResult* error);
+//! resolveTrack, and when the song has no such track, the Pattern Editor's own tracks (the PatternStore) as well: the
+//! ids pattern.get_state lists. For the commands that act on the track OBJECT alone (its mute, solo, name, state); a
+//! command that moves, removes or restructures a track keeps resolveTrack, whose refusal names the Pattern Editor.
+//! \p inPatternEditor, when given, says which container the track is in.
+Track* resolveSongOrPatternTrack(const QString& id, ControlResult* error, bool* inPatternEditor = nullptr);
+//! One of a track's own knobs, by the name track.param_list gives it; nullptr with @a error filled when there is none.
+AutomatableModel* trackKnob(const QString& track, const QString& name, ControlResult* error);
+//! The other way round: the name of \p track's own knob \p model; empty when it is none of them.
+QString trackKnobName(Track* track, const AutomatableModel* model);
 //! Resolve "clip-<n>"; false with \p error filled when it does not exist.
 bool resolveClip(const QString& id, ClipRef* ref, ControlResult* error);
 //! Resolve a clip that carries notes. Refused (typed) when the clip's track is
 //! not an instrument track, i.e. when there is no MidiClip to edit.
 MidiClip* resolveMidiClip(const QString& id, ClipRef* ref, ControlResult* error);
+//! resolveMidiClip, and when the song has no such clip, the Pattern Editor's own tracks (the PatternStore) as well:
+//! their clips are what a pattern plays, and pattern.get_state names them. For the commands that read or edit a
+//! clip's NOTES only; \p ref->trackIndex is -1 for a PatternStore clip, whose track is not a song track.
+MidiClip* resolveNoteClip(const QString& id, ClipRef* ref, ControlResult* error);
 //! Resolve "note-<n>" inside \p clip; \p index receives the note's index.
 Note* resolveNote(MidiClip* clip, const QString& id, int* index, ControlResult* error);
 
@@ -155,6 +169,8 @@ LMMS_EXPORT void removeTrack(Track* track);
 
 //! 0.5.0 L03 (WF-074): whether @a track's record route is armed (track.set_arm), for the header's arm button.
 LMMS_EXPORT bool trackRecordArmed(const Track* track);
+//! The input channel the route @a track armed records, or -1 when the track is not record-armed.
+LMMS_EXPORT int trackRecordInputChannel(const Track* track);
 
 //! Captures \a track's own serialized state as XML, for the inverse of
 //! track.remove. False when the XML would exceed \a maxChars: a TRUNCATED
@@ -167,6 +183,36 @@ LMMS_EXPORT bool captureTrackXml(const Track* track, QString* xml, int maxChars)
 //! XML does not parse or names no track element.
 LMMS_EXPORT Track* restoreTrackFromXml(const QString& xml, TrackContainer* container);
 
+//! Rune W2: a fade shape as a schema enum (the names fadeShapeName() writes), not only in description text.
+LMMS_EXPORT QJsonObject fadeShapeProperty();
+
+//! Rune W2: a clip's lock (its own and its track's) and its content loop, the fields clipState() and clip.list
+//! report: locked, track_locked, loop_ticks, loop_start_frame, loop_frames, loop_offset_frames.
+LMMS_EXPORT void insertClipLockAndLoop(QJsonObject* entry, const Clip* clip, const Track* track);
+
+/*! Empty when \a clip's own journal state can put its SOURCE back - what a command
+ *  that REPLACES that source needs from the Clip checkpoint it takes; otherwise the
+ *  refusal sentence saying why it cannot.
+ *
+ *  A Clip checkpoint restores the clip by re-reading what SampleClip::saveSettings
+ *  wrote: the `src` path of a file-backed clip, or the `data` Base64 of an embedded
+ *  one. SampleBuffer::toBase64() answers an EMPTY string for frames past what the
+ *  container can hold (Qt 5: INT_MAX / 4 * 3 bytes, near 1.6 GiB of stereo float;
+ *  Qt 6: 3/16 of qsizetype), and SampleClip::loadSettings then builds an empty
+ *  buffer - so the edit would restore silence while its transaction said reversible.
+ *  A compressed file imported from the temporary folder becomes an EMBEDDED clip
+ *  (its path would dangle), which is how a buffer that large reaches a clip at all.
+ *  A file-backed clip's `src` carries no such bound and is never refused.
+ *
+ *  Callers check this BEFORE taking the checkpoint (SPEC A11: a refused call has
+ *  written nothing), which is also what keeps the one-step rule honest. */
+LMMS_EXPORT QString sourceCheckpointRefusal(const SampleClip& clip);
+
+/*! TEST SEAM. While set, sourceCheckpointRefusal() reports that the source cannot be
+ *  captured, exactly as it does for one past the container bound - a buffer no test
+ *  build can allocate. A production path never sets it. */
+LMMS_EXPORT void setSourceCheckpointCaptureFailsForTest(bool fails);
+
 // ---------------------------------------------------------------------------
 // SPEC A16 transactions
 // ---------------------------------------------------------------------------
@@ -177,6 +223,17 @@ void assignTakeLane(Clip* clip, int lane);
 //! records it and strips it from the wire result.
 QJsonObject transactionPayload(const QJsonObject& before, const QString& inverseOp,
 	const QJsonObject& inverseArgs, bool reversible, const QString& mechanism);
+
+//! Q050-521: clip.move's `track` - moves the clip in \p ref to \p destination (a DIFFERENT track) at
+//! \p target, keeping its id and state; refused typed, writing nothing, for a track of another type
+//! or a locked clip the overlap mode would trim. \p ref's clip is deleted: do not use it afterwards.
+//! Defined in ControlCommandsClipState.cpp.
+ControlResult moveClipToTrack(const ClipRef& ref, Track* destination, tick_t target);
+
+//! Q050-521: the solo-aware mute fields every track report carries beside `muted`/`soloed`:
+//! `muted_by_solo` and `muted_own` (include/ControlRuneLinkRules.h, soloReport). Defined in
+//! ControlEditSupport.cpp.
+LMMS_EXPORT void insertSoloFields(QJsonObject* entry, const Track* track);
 
 } // namespace control
 

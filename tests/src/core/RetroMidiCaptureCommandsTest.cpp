@@ -25,7 +25,9 @@
 
 #include <QtTest>
 
+#include <cmath>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 #include "AudioEngine.h"
@@ -77,7 +79,6 @@ RetroMidiEvent element(std::uint8_t type, std::uint32_t tick, std::uint8_t param
 {
 	RetroMidiEvent event{};
 	event.tick = tick;
-	event.source = 0;
 	event.type = type;
 	event.channel = channel;
 	event.param1 = param1;
@@ -93,6 +94,32 @@ MidiEvent noteOn(int channel, int key, int velocity)
 MidiEvent noteOff(int channel, int key)
 {
 	return MidiEvent(MidiNoteOff, channel, key, 0);
+}
+
+//! Tag an element with the ALSA client and port it was received from.
+/*!
+ * Written against the identity the snapshot carries: an ALSA source is a
+ * (client, port) address (`snd_seq_addr_t`, /usr/include/alsa/seq_event.h), and
+ * ports are numbered per client, so two clients both use port 0. A snapshot that
+ * has only a port (cluster new-p14-243) keeps the port and loses the client -
+ * which is exactly the defect, and is what lets this same test source be rebuilt
+ * against the reverted product to show that the test fails on it.
+ *
+ * A file-scope helper rather than a member: moc rejects a template function
+ * inside a QObject.
+ */
+template <typename Event>
+void tagSource(Event& event, std::uint16_t client, std::uint16_t port)
+{
+	if constexpr (requires { event.source.client; })
+	{
+		event.source.client = client;
+		event.source.port = port;
+	}
+	else
+	{
+		event.source = port;
+	}
 }
 
 } // namespace
@@ -238,13 +265,21 @@ private slots:
 		QCOMPARE(notes[2].length, 15);
 	}
 
+	//! element() with the ALSA client AND port set, for the tests that need two
+	//! distinct input sources.
+	RetroMidiEvent fromSource(std::uint16_t client, std::uint16_t port, std::uint8_t type,
+		std::uint32_t tick, std::uint8_t param1, std::uint8_t param2, std::uint8_t channel = 0)
+	{
+		RetroMidiEvent event = element(type, tick, param1, param2, channel);
+		tagSource(event, client, port);
+		return event;
+	}
+
 	//! element() with the ALSA source port set, for the tests that need two ports.
 	RetroMidiEvent fromPort(std::uint16_t source, std::uint8_t type, std::uint32_t tick,
 		std::uint8_t param1, std::uint8_t param2, std::uint8_t channel = 0)
 	{
-		RetroMidiEvent event = element(type, tick, param1, param2, channel);
-		event.source = source;
-		return event;
+		return fromSource(0, source, type, tick, param1, param2, channel);
 	}
 
 	//! TWO PORTS playing the SAME channel and key do not cross-match: the
@@ -280,6 +315,58 @@ private slots:
 		QCOMPARE(notes[1].length, 10);
 	}
 
+	//! The three notes the two-client window must produce, by position and
+	//! length. Split out of the test so each function stays well inside the
+	//! complexity gate's limit.
+	void verifyTwoClientsNotes(const std::vector<WrittenNote>& notes)
+	{
+		QCOMPARE(static_cast<int>(notes.size()), 3);
+		QCOMPARE(notes[0].position, 0);
+		QCOMPARE(notes[0].length, 40);
+		QCOMPARE(notes[1].position, 10);
+		QCOMPARE(notes[1].length, 10);
+		QCOMPARE(notes[2].position, 25);
+		QCOMPARE(notes[2].length, 5);
+	}
+
+	//! cluster new-p14-243: TWO ALSA CLIENTS WHOSE PORTS CARRY THE SAME NUMBER
+	//! are two input sources, not one. An ALSA address is a (client, port) pair
+	//! and ports are numbered per client (`snd_seq_addr_t`, alsa/seq_event.h), so
+	//! client 20 port 0 and client 24 port 0 are as different as ports 0 and 1.
+	//! The snapshot stored the port alone, so a release from one client closed
+	//! the other client's older note and every note came out the wrong length.
+	//!
+	//! Measured with a port-only identity: 20, 20 and 15 ticks. Measured with the
+	//! (client, port) identity: 40, 10 and 5, and no note lost in either world -
+	//! one merged port still pairs each release with some open note, so the loss
+	//! is in the lengths, not in the counts.
+	void twoClientsOnTheSamePortDoNotCrossMatch()
+	{
+		QString trackId;
+		QString clipId;
+		makeInstrumentClip(&trackId, &clipId);
+		MidiClip* clip = resolvedClip(clipId);
+		QVERIFY(clip != nullptr);
+
+		const RetroMidiEvent window[] = {
+			fromSource(20, 0, MidiNoteOn, 0, 60, 100),    // client 20: 0..40
+			fromSource(24, 0, MidiNoteOn, 10, 60, 100),   // client 24: 10..20
+			fromSource(24, 0, MidiNoteOff, 20, 60, 0),    // closes client 24's note
+			fromSource(24, 0, MidiNoteOn, 25, 60, 90),    // client 24 again: 25..30
+			fromSource(24, 0, MidiNoteOff, 30, 60, 0),    // closes it
+			fromSource(20, 0, MidiNoteOff, 40, 60, 0),    // closes client 20's note
+		};
+		const RetroMidiClipWrite written = writeWindowToClip(clip, window, 6, 0);
+
+		QCOMPARE(written.notes, 3);
+		// Every strike is still matched with a release in both worlds; these pin
+		// that the fix costs no pair, it only stops the pairs from crossing.
+		QCOMPARE(written.unmatchedOns, 0);
+		QCOMPARE(written.unmatchedOffs, 0);
+		QCOMPARE(written.windowEnd, 40);
+		verifyTwoClientsNotes(notesOf(clip));
+	}
+
 	//! An unmatched note-on is closed at the window's end (one tick minimum)
 	//! AND counted, so the caller can see the capture was cut off.
 	void unmatchedNoteOnIsClosedAtTheWindowEnd()
@@ -305,6 +392,30 @@ private slots:
 		QCOMPARE(static_cast<int>(notes.size()), 2);
 		QCOMPARE(notes[0].length, 40);
 		QCOMPARE(notes[1].length, 1);  // closed at the end, clamped to one tick
+	}
+
+	//! An omitted edge uses the latest note tick even when that tick is negative;
+	//! -1 is a valid tick and cannot double as the default-edge sentinel.
+	void omittedWindowEndAtNegativeTickUsesLatestEvent()
+	{
+		QString trackId;
+		QString clipId;
+		makeInstrumentClip(&trackId, &clipId);
+		MidiClip* clip = resolvedClip(clipId);
+		QVERIFY(clip != nullptr);
+
+		RetroMidiEvent event = element(MidiNoteOn, 0, 60, 100);
+		event.tick = -10;
+		const RetroMidiClipWrite written = writeWindowToClip(clip, &event, 1, -10);
+
+		QCOMPARE(written.notes, 1);
+		QCOMPARE(written.unmatchedOns, 1);
+		QCOMPARE(written.windowStart, -10);
+		QCOMPARE(written.windowEnd, -10);
+		const std::vector<WrittenNote> notes = notesOf(clip);
+		QCOMPARE(static_cast<int>(notes.size()), 1);
+		QCOMPARE(notes[0].position, 0);
+		QCOMPARE(notes[0].length, 1);
 	}
 
 	//! A release with no note-on before it (the capture started mid-note) is
@@ -706,6 +817,110 @@ private slots:
 
 		registry->invoke(QStringLiteral("midi.retro_capture_arm"),
 			QJsonObject{{QStringLiteral("armed"), false}});
+	}
+
+	//! A window stamped past the end of the timeline does not wrap the bar
+	//! rounding into a short clip. The stamp is not always a song position: the
+	//! ALSA sequencer records its own queue tick (`ev->time.tick`,
+	//! src/core/midi/MidiAlsaSeq.cpp:1003), which no schema and no song-length
+	//! check bounds, so a window can reach the top of tick_t.
+	//!
+	//! `span + bar - 1` overflowed signed tick_t there. With a span of
+	//! INT32_MAX - 16 and a 192-tick bar the sum wrapped negative, the division
+	//! and the multiplication stayed negative, the one-bar minimum won and the
+	//! clip came out ONE BAR long - every tick of the window dropped. The
+	//! rounding is 64-bit now and the length is capped at MaxSongLength, the
+	//! largest length this command's own resultSchema (and clip.add's `length`
+	//! argument) admits.
+	//!
+	//! The window holds controller events only, so the note matcher writes no
+	//! note: the writer bounds its reported `window_end` by the NOTE events,
+	//! and a note at the far tick would put that reply field outside the
+	//! command's schema and hide the length under a schema refusal.
+	void aWindowStampedPastTheTimelineClampsItsLengthInsteadOfWrapping()
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+		RetroMidiCapture& capture = Engine::audioEngine()->midiClient()->retroCapture();
+		QVERIFY(registry->invoke(QStringLiteral("midi.retro_capture_arm"),
+			QJsonObject{{QStringLiteral("armed"), true}}).ok);
+		const tick_t bar = Engine::getSong()->ticksPerBar();
+		QVERIFY(bar > 0);
+
+		QString trackId;
+		QString unusedClipId;
+		makeInstrumentClip(&trackId, &unusedClipId);
+
+		// The far edge: span + bar - 1 is past INT32_MAX from tick 0, so the
+		// 32-bit rounding used to wrap.
+		constexpr tick_t pastTheTimeline = INT32_MAX - 16;
+		QVERIFY(pastTheTimeline > MaxSongLength);
+		for (std::size_t i = 0; i < capture.ring().capacity(); ++i)
+		{
+			capture.capture(MidiEvent(MidiControlChange, 0, 7, 100), 0);
+		}
+		capture.capture(MidiEvent(MidiControlChange, 0, 7, 100), 0);
+		capture.capture(MidiEvent(MidiControlChange, 0, 7, 100), pastTheTimeline);
+		// The capture edge, made deterministic: a stale published tick from
+		// another case could stretch the window further.
+		const tick_t previousPublishedTick = RetroMidiCapture::publishedTick();
+		RetroMidiCapture::publishTick(0);
+		const ControlResult captured = registry->invoke(
+			QStringLiteral("midi.retro_capture_to_clip"),
+			QJsonObject{{QStringLiteral("track"), trackId}});
+		RetroMidiCapture::publishTick(previousPublishedTick);
+
+		QVERIFY2(captured.ok, qPrintable(captured.errorMessage));
+		QCOMPARE(captured.result.value(QStringLiteral("position")).toInt(), 0);
+		QCOMPARE(captured.result.value(QStringLiteral("length")).toInt(),
+			static_cast<int>(MaxSongLength));
+		MidiClip* clip = resolvedClip(captured.result.value(QStringLiteral("clip")).toString());
+		QVERIFY(clip != nullptr);
+		QCOMPARE(clip->length().getTicks(), MaxSongLength);
+
+		QVERIFY(registry->invoke(QStringLiteral("control.undo")).ok);
+		registry->invoke(QStringLiteral("midi.retro_capture_arm"),
+			QJsonObject{{QStringLiteral("armed"), false}});
+	}
+
+	//! The status span across opposite tick_t extremes does not wrap negative.
+	//! `newest - oldest` in tick_t (int32) overflows signed when the window
+	//! holds INT32_MIN and INT32_MAX - a retained window can, after a
+	//! transport jump, since the ring keeps the most recent events at
+	//! whatever tick the producer stamped them. The span is computed in
+	//! 64 bits: ticks_span saturates at MaxSongLength (its declared
+	//! resultSchema maximum, the same cap clipLengthFor applies), and
+	//! seconds_span is derived from the full 64-bit span, so it stays
+	//! positive and correct instead of going negative with the wrap.
+	void statusSpanAcrossExtremeTicksDoesNotWrapNegative()
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+		RetroMidiCapture& capture = Engine::audioEngine()->midiClient()->retroCapture();
+		QVERIFY(registry->invoke(QStringLiteral("midi.retro_capture_arm"),
+			QJsonObject{{QStringLiteral("armed"), true}}).ok);
+		for (std::size_t i = 0; i < capture.ring().capacity(); ++i)
+		{
+			capture.capture(MidiEvent(MidiControlChange, 0, 7, 100),
+				std::numeric_limits<tick_t>::min());
+		}
+		capture.capture(MidiEvent(MidiControlChange, 0, 7, 100),
+			std::numeric_limits<tick_t>::max());
+
+		const ControlResult status = registry->invoke(QStringLiteral("midi.retro_capture_status"));
+		registry->invoke(QStringLiteral("midi.retro_capture_arm"),
+			QJsonObject{{QStringLiteral("armed"), false}});
+
+		QVERIFY2(status.ok, qPrintable(status.errorMessage));
+		QCOMPARE(status.result.value(QStringLiteral("ticks_span")).toInt(),
+			static_cast<int>(MaxSongLength));
+		const double spanTicks = static_cast<double>(
+			static_cast<std::int64_t>(std::numeric_limits<tick_t>::max())
+			- static_cast<std::int64_t>(std::numeric_limits<tick_t>::min()));
+		const double expectedSeconds = TimePos::ticksToMilliseconds(
+			spanTicks, Engine::getSong()->getTempo()) / 1000.0;
+		const double actualSeconds = status.result.value(QStringLiteral("seconds_span")).toDouble();
+		QVERIFY2(actualSeconds > 0.0, "seconds_span went negative with the wrapped span");
+		QVERIFY2(std::abs(actualSeconds - expectedSeconds) < 0.01,
+			"seconds_span does not match the full 64-bit tick span");
 	}
 
 	//! An unmatched note remains held through the capture edge, even when no

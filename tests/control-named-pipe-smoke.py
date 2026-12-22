@@ -30,7 +30,10 @@ built instance and checks exactly that over the wire:
      POSIX comes from listen() and here from listenWin32() through the same
      reporter;
   8. `control.quit` answers, the instance exits inside a bound, and the control
-     path is gone afterwards.
+     path is gone afterwards;
+  9. project-change events (Q050-334.1) arrive on a subscribed connection while it
+     is parked in its read, in order, and stop after events.unsubscribe - the
+     Windows transport pushes through its own outbox, so it needs its own proof.
 
 A hang is a failure: every wait below is bounded, and the bound expiring is a
 failure (exit 1), never a skip.
@@ -364,8 +367,16 @@ def check_refusals(client, transcript):
        "POSIX path sends" % MAX_REQUEST_LINE_BYTES)
 
 
-def check_startup_refusal(binary):
-    """Check 7: what a LAUNCHER sees for a path that is not a pipe name."""
+def check_startup_refusal(binary, socket_path):
+    """Check 7: what a LAUNCHER sees for a path that is not a pipe name.
+
+    The bare namespace `\\\\.\\pipe\\` (empty pipe-name component) is the
+    cluster-4083 case: it passed the prefix and length checks, listen()
+    returned success, and CreateNamedPipeW failed later on the accept
+    thread. It is a pipe-shaped path, so it is checked only on Windows;
+    on a POSIX host `./zene --control-socket \\\\.\\pipe\\` would be an
+    ordinary relative AF_UNIX path and is not this check's business.
+    """
     bad = Instance(binary, "not-a-pipe-name")
     try:
         bad.spawn()
@@ -383,6 +394,50 @@ def check_startup_refusal(binary):
            "line (exit %s)" % code)
     finally:
         bad.close()
+
+    if os.name != "nt":
+        return
+    empty = Instance(binary, "\\\\.\\pipe\\")
+    try:
+        empty.spawn()
+        exited, code = empty.wait_for_exit(EXIT_BOUND)
+        if not exited:
+            raise Failure("an empty pipe name (\\\\.\\pipe\\) did not make the instance "
+                          "exit; the instance instead reported listening and kept "
+                          "running; log:\n%s" % empty.log()[-2000:])
+        if code == 0:
+            raise Failure("an empty pipe name (\\\\.\\pipe\\) exited 0")
+        stderr = empty.log()
+        if '"kind":"invalid_args"' not in stderr.replace(" ", ""):
+            raise Failure("the empty pipe-name refusal is not the protocol's typed line "
+                          "(\\\"kind\\\":\\\"invalid_args\\\"); output:\n%s" % stderr[-2000:])
+        ok("an empty pipe name (\\\\.\\pipe\\) is refused at start-up with the typed "
+           "line (exit %s)" % code)
+    finally:
+        empty.close()
+
+
+def check_project_events(socket_path, editor):
+    """Check 9: one edit reaches a subscriber's connection unasked; unsubscribe ends that."""
+    deadline = time.time() + START_BOUND
+    while editor.ok_call("control.ping").get("engine_ready") is not True:
+        if time.time() > deadline:
+            raise Failure("the engine never became ready for the event check")
+        time.sleep(0.2)
+    subscriber = Client(make_client(socket_path, CONNECT_BOUND))
+    subscribed = subscriber.ok_call("events.subscribe")
+    editor.ok_call("track.add", {"type": "instrument", "name": "event"})
+    event = json.loads(subscriber.transport.read_line(REPLY_BOUND))
+    if event.get("event") != "project_changed" or event.get("seq") != subscribed["seq"] + 1 \
+            or event.get("command") != "track.add":
+        raise Failure("the event for track.add is not the expected one: %s" % json.dumps(event)[:300])
+    ok("an edit reaches the subscribed connection as an ordered event line")
+    subscriber.ok_call("events.unsubscribe", {"subscription": subscribed["subscription"]})
+    editor.ok_call("track.add", {"type": "instrument", "name": "after unsubscribe"})
+    if subscriber.ok_call("control.ping").get("pong") is not True:
+        raise Failure("after events.unsubscribe the next line was not the ping's reply")
+    ok("after events.unsubscribe no event line arrives")
+    subscriber.transport.close()
 
 
 def run(binary, socket_path, problems):
@@ -420,7 +475,9 @@ def run(binary, socket_path, problems):
             raise Failure("a connection after an over-cap refusal could not ping")
         ok("the listener survives an over-cap connection: a fresh one pings")
 
-        check_startup_refusal(binary)
+        check_project_events(socket_path, survivor)
+
+        check_startup_refusal(binary, socket_path)
 
         reply = survivor.call("control.quit", request_id=900)
         if reply.get("ok") is not True:

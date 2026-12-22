@@ -29,6 +29,9 @@
  *  tool of its own. The video lane takes room only while a video is attached, tiles thumbnails from the tick the video
  *  starts at to where it ends, and a click on the strip moves the play position there. */
 
+#include <cmath>
+#include <limits>
+
 #include <QtTest>
 
 #include <QJsonObject>
@@ -40,6 +43,7 @@
 #include "ArrangerRulerLanes.h"
 #include "ArrangerZoom.h"
 #include "ClipView.h"
+#include "ComboBoxModel.h"
 #include "DesignTokens.h"
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
@@ -68,6 +72,51 @@ constexpr tick_t Bar = 192;
 ControlResult run(const QString& id, const QJsonObject& args = {})
 {
 	return ControlRegistry::instance()->invoke(id, args);
+}
+
+//! Counts the paint events a widget is sent: a repaint loop shows as a count that keeps growing.
+class PaintCounter : public QObject
+{
+protected:
+	bool eventFilter(QObject*, QEvent* event) override
+	{
+		if (event->type() == QEvent::Paint) { ++paints; }
+		return false;
+	}
+
+public:
+	int paints = 0;
+};
+
+//! Runs @a passes rounds of the event loop, with no timers waited on: each round delivers what is queued.
+void pumpEvents(int passes)
+{
+	for (int i = 0; i < passes; ++i) { QCoreApplication::processEvents(); }
+}
+
+//! A clip whose saved dimensions are @a width x @a height, at a file no decoder reads: every tile stays the plain
+//! block, so the 1 px ground line between two tiles can be counted without any thumbnail.
+VideoAttachment savedAspect(int width, int height)
+{
+	VideoAttachment attachment;
+	attachment.path = QStringLiteral("/nowhere/aspect.mkv");
+	attachment.offset = 2 * Bar;
+	attachment.fps = 25.0;
+	attachment.duration = 8.0;
+	attachment.width = width;
+	attachment.height = height;
+	return attachment;
+}
+
+//! The x of every ground-coloured 1 px line between the tiles of the strip in @a image, inside @a span.
+QVector<int> tileGaps(const QImage& image, QPair<int, int> span, const QColor& ground)
+{
+	QVector<int> gaps;
+	for (int x = span.first + 1; x + 1 < span.second; ++x)
+	{
+		if (image.pixelColor(x, VideoLane::LaneHeight / 2) == ground) { gaps.append(x); }
+	}
+	return gaps;
 }
 
 } // namespace
@@ -112,6 +161,9 @@ private slots:
 		}
 		QVERIFY(run(QStringLiteral("arrangement.zoom"), {{QStringLiteral("pixels_per_bar"), 40}, {QStringLiteral("anchor"), QStringLiteral("start")}}).ok);
 		QVERIFY(run(QStringLiteral("arrangement.scroll"), {{QStringLiteral("position"), 0}}).ok);
+		// The snap size is a setting the tools read: every test starts from the fresh-config default, so a test
+		// that snaps coarser cannot decide what the next one snaps to.
+		m_editor->snappingModel()->setValue(m_editor->snappingModel()->findText(QStringLiteral("1/4 Bar")));
 		QCoreApplication::processEvents();
 	}
 
@@ -175,6 +227,80 @@ private slots:
 		QVERIFY(!range.active());
 	}
 
+	/*! BUG 13 (cluster new-p16-288): the range gesture reads a tick off a viewport x by rounding a double, and the
+	 *  rounding can step past the last tick a `tick_t` holds once the arranger's left edge (SongEditor::scrolled,
+	 *  the slot its scroll bar drives) is at the top of the tick range. A floating to integer conversion out of range
+	 *  is undefined, so the rounded value stopped at the tick domain's ends before it is converted: the gesture's
+	 *  mapping answers the last tick, and the range.set it dispatches (a tick cannot be negative, tickProperty) takes
+	 *  it. Wrapped, the right edge came back negative and the drag selected no range at all. */
+	void aRangeDraggedPastTheLastTickStopsAtIt()
+	{
+		const tick_t last = std::numeric_limits<tick_t>::max();
+		// The left clamp is unchanged: far off the left edge the mapping is tick 0.
+		QCOMPARE(m_overlay->tickAt(-1000000), tick_t{0});
+		QCOMPARE(m_overlay->tickAt(xAt(2 * Bar)), 2 * Bar);
+		const int contentLeft = m_editor->trackViews().first()->getTrackContentWidget()->mapTo(m_overlay->parentWidget(), QPoint(0, 0)).x();
+		const int right = m_overlay->width() - 1;
+		const double ticksPerPixel = static_cast<double>(TimePos::ticksPerBar()) / m_editor->pixelsPerBar();
+		const tick_t span = static_cast<tick_t>(std::lround((right - contentLeft) * ticksPerPixel));
+		const tick_t snap = std::max<tick_t>(1, std::lround(m_editor->getSnapSize() * TimePos::ticksPerBar()));
+		QVERIFY2(span > 4 * snap, qPrintable(QStringLiteral("the drag spans %1 ticks, too few for a %2 tick snap").arg(span).arg(snap)));
+		// The view's left edge a hair under the ceiling, so the press is inside the tick range and the release alone
+		// rounds past it: half the drag is more than a snap, which the span check above keeps true.
+		m_editor->scrolled(static_cast<int>(last - 1 - span / 2));
+		QVERIFY(m_overlay->tickAt(0) < last);
+		m_overlay->setTool(ArrangerRangeOverlay::Tool::Range);
+		const QPoint inside(0, rowY(0));
+		const QPoint past(right, rowY(0));
+		QTest::mousePress(m_overlay, Qt::LeftButton, Qt::NoModifier, inside);
+		QTest::mouseMove(m_overlay, past);
+		QTest::mouseRelease(m_overlay, Qt::LeftButton, Qt::NoModifier, past);
+		const ArrangerRange& range = ArrangerRange::instance();
+		QVERIFY2(range.active(), "the drag past the last tick selected no range");
+		QCOMPARE(range.end(), last);
+		QVERIFY(range.start() < range.end());
+		QVERIFY2(!m_overlay->rangeRect().isEmpty(), "the range drawn past the last tick has no row");
+		QCOMPARE(m_overlay->tickAt(right), last);
+		ArrangerRange::instance().clear();
+		// Back through the same slot: with no clips the project's scroll bar has no range, so its own value never
+		// moves and init() could not bring the view back for the cases after this one.
+		m_editor->scrolled(0);
+	}
+
+	void anIdleRangeOverlayStopsRepaintingItself()
+	{
+		// The overlay is a transparent child of the viewport it watches, and repainting a transparent child
+		// paints that viewport again. A viewport Paint must schedule the overlay only when the rows it draws moved;
+		// an unconditional update() there feeds itself, and the main thread never sleeps (BUGS stress-5).
+		QVERIFY(!ArrangerRange::instance().active());
+		PaintCounter counter;
+		m_overlay->installEventFilter(&counter);
+		m_overlay->update();
+		pumpEvents(30);
+		m_overlay->removeEventFilter(&counter);
+		QVERIFY2(counter.paints <= 2, qPrintable(QStringLiteral("an idle overlay was painted %1 times in 30 event passes")
+			.arg(counter.paints)));
+	}
+
+	void theRangeOverlayRepaintsWhenItsRowsMove()
+	{
+		// The guard for the fix: with a range shown, scrolling moves the rows under the overlay, and it must repaint.
+		// An empty project has no horizontal scroll range, so the rows are moved by zooming (the rows are placed by
+		// pixels per bar); the overlay must repaint once they have moved.
+		ArrangerRange::instance().set(2 * Bar, 5 * Bar, {}, true);
+		pumpEvents(3);
+		const QRect before = m_overlay->rangeRect();
+		QVERIFY(!before.isEmpty());
+		PaintCounter counter;
+		m_overlay->installEventFilter(&counter);
+		QVERIFY(run(QStringLiteral("arrangement.zoom"), {{QStringLiteral("pixels_per_bar"), 200}, {QStringLiteral("anchor"), QStringLiteral("start")}}).ok);
+		pumpEvents(10);
+		m_overlay->removeEventFilter(&counter);
+		QVERIFY(m_overlay->rangeRect() != before);
+		QVERIFY2(counter.paints >= 1, "the range overlay did not repaint after its rows moved");
+		ArrangerRange::instance().clear();
+	}
+
 	void theAuditionToolSilencesTheOtherTracksWhileTheButtonIsHeld()
 	{
 		m_overlay->setTool(ArrangerRangeOverlay::Tool::Audition);
@@ -231,6 +357,39 @@ private slots:
 		QTest::mouseRelease(m_overlay, Qt::LeftButton, Qt::NoModifier, QPoint(xAt(4 * Bar), rowY(0)));  // right to left is the same span
 		QVERIFY2(std::abs(visibleTicks() - 4 * Bar) < Bar / 2, qPrintable(QString::number(visibleTicks())));
 		QVERIFY(std::abs(static_cast<int>(m_editor->currentPosition().getTicks()) - 4 * Bar) < Bar / 2);
+	}
+
+	void theZoomToolKeepsTheSpanSnappingWouldCollapse()
+	{
+		// BUG 4 (new-p12-308): a zoom gesture is a view change, not an edit, so the grid must not quantise it.
+		// With snapping at 8 bars, a drag wholly inside one snap interval snapped both ends onto the same
+		// grid line, so the command got a zero-width span and showed another view than the one dragged.
+		QVERIFY(m_editor->snappingModel()->findText(QStringLiteral("8 Bars")) >= 0);
+		m_editor->snappingModel()->setValue(m_editor->snappingModel()->findText(QStringLiteral("8 Bars")));
+		QCOMPARE(m_editor->getSnapSize(), 8.f);
+		Clip* far = m_tracks.at(0)->createClip(TimePos(60 * Bar));
+		far->changeLength(TimePos(2 * Bar));
+		QCoreApplication::processEvents();
+		// Both ends of the gesture snap onto the one grid line, which is what collapsed the zoom's span.
+		QCOMPARE(m_overlay->tickAt(xAt(5 * Bar)), 8 * Bar);
+		QCOMPARE(m_overlay->tickAt(xAt(11 * Bar)), 8 * Bar);
+
+		// A range gesture over the same grid still snaps: it is an edit, and names the two grid lines it spans.
+		m_overlay->setTool(ArrangerRangeOverlay::Tool::Range);
+		QTest::mousePress(m_overlay, Qt::LeftButton, Qt::NoModifier, QPoint(xAt(5 * Bar), rowY(0)));
+		QTest::mouseRelease(m_overlay, Qt::LeftButton, Qt::NoModifier, QPoint(xAt(13 * Bar), rowY(0)));
+		QCOMPARE(ArrangerRange::instance().start(), 8 * Bar);
+		QCOMPARE(ArrangerRange::instance().end(), 16 * Bar);
+		ArrangerRange::instance().clear();
+
+		// The zoom gesture keeps the ticks under the pointer, so the view fills with the six bars dragged - and
+		// starts where the drag started, not on the grid line both its ends snap onto.
+		m_overlay->setTool(ArrangerRangeOverlay::Tool::Zoom);
+		QTest::mousePress(m_overlay, Qt::LeftButton, Qt::NoModifier, QPoint(xAt(5 * Bar), rowY(0)));
+		QTest::mouseRelease(m_overlay, Qt::LeftButton, Qt::NoModifier, QPoint(xAt(11 * Bar), rowY(0)));
+		QCOMPARE(static_cast<int>(m_editor->currentPosition().getTicks()), 5 * Bar);
+		QVERIFY2(std::abs(visibleTicks() - 6 * Bar) <= Bar / 4,
+			qPrintable(QStringLiteral("the zoom shows %1 ticks, not the %2 dragged").arg(visibleTicks()).arg(6 * Bar)));
 	}
 
 	void theSmartToolTakesTheDragFromAClipsUpperHalf()
@@ -343,6 +502,30 @@ private slots:
 		QCOMPARE(lane->height(), 0);
 	}
 
+	void theStripOfExtremeSavedDimensionsIsNotCutIntoSlivers()
+	{
+		auto* lane = m_editor->findChild<VideoLane*>();
+		QVERIFY(lane != nullptr);
+		const int stripHeight = VideoLane::LaneHeight - 2;  // the lane less its 1 px top and bottom border
+		// The ordinary case is untouched: 160 x 90 is a 49 px tile at the 28 px strip, its ground line 48 px in.
+		const QVector<int> ordinary = gapsForSavedAspect(lane, 160, 90);
+		QVERIFY2(!ordinary.isEmpty(), "the 160 x 90 strip drew no tile at all");
+		QCOMPARE(ordinary.first(), lane->drawnSpan().first + stripHeight * 160 / 90 - 1);
+		// Saved dimensions come from the project file, so they are not bounded: width 920350135 with height 1
+		// overflowed the int product (28 * 920350135 wraps to 4) and the strip came out as 8 px slivers. Widened
+		// and clamped, one tile covers the whole strip, so no ground line is left inside it.
+		for (const int width : {920350135, 460175067, 153391689})
+		{
+			const QVector<int> gaps = gapsForSavedAspect(lane, width, 1);
+			QVERIFY2(gaps.isEmpty(), qPrintable(QStringLiteral("saved %1 x 1: %2 ground lines inside the strip, the first at x=%3")
+				.arg(width).arg(gaps.size()).arg(gaps.value(0))));
+		}
+		// The bound is generous: 3:1 is a real aspect ratio and keeps its own 84 px tile.
+		const QVector<int> wide = gapsForSavedAspect(lane, 3, 1);
+		QVERIFY2(!wide.isEmpty(), "the 3:1 strip drew no tile at all");
+		QCOMPARE(wide.first(), lane->drawnSpan().first + stripHeight * 3 - 1);
+	}
+
 #ifdef ZENE_HAVE_FFMPEG
 	void theThumbnailsArriveOneAtATimeFromARealVideo()
 	{
@@ -381,6 +564,16 @@ private:
 	tick_t visibleTicks() const
 	{
 		return arrangerzoom::visibleTicks(m_editor);
+	}
+
+	//! Attaches a clip saved as @a width x @a height, repaints the lane from the song start and returns the ground
+	//! lines the strip's tiles left inside the span it drew.
+	QVector<int> gapsForSavedAspect(VideoLane* lane, int width, int height)
+	{
+		VideoReference::instance().set(savedAspect(width, height));
+		Engine::getSong()->setPlayPos(0);
+		pumpEvents(2);
+		return tileGaps(lane->grab().toImage(), lane->drawnSpan(), tokens::palette().panel);
 	}
 
 	QTemporaryDir m_home;

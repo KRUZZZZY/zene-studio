@@ -46,6 +46,7 @@
 #include "AudioDevice.h"
 #include "AudioEngine.h"
 #include "AutomationClip.h"
+#include "EffectChain.h"
 #include "Engine.h"
 #include "Mixer.h"
 #include "MixerPostInserts.h"
@@ -67,6 +68,16 @@ ControlResult run(const QString& id, const QJsonObject& args = {})
 MixerChannel* channel(int index) { return Engine::mixer()->mixerChannel(index); }
 
 QString ch(int index) { return control::channelIdOf(channel(index)); }
+
+QDomElement mixerWithMaster(QDomDocument& doc)
+{
+	QDomElement root = doc.createElement(QStringLiteral("mixer"));
+	doc.appendChild(root);
+	QDomElement master = doc.createElement(QStringLiteral("mixerchannel"));
+	master.setAttribute(QStringLiteral("num"), 0);
+	root.appendChild(master);
+	return root;
+}
 
 void verifyLastUndoTransaction(const QString& command)
 {
@@ -338,6 +349,18 @@ private slots:
 		channel(2)->m_muteModel.setValue(false);
 	}
 
+	//! The owner's path with two audible channels (exclusive solo): solo the first, the second is silenced and the
+	//! first stays audible; unsolo restores both pre-solo states. Each channel starts clean, so order does not matter.
+	void soloIsolatesTwoAudibleChannels()
+	{
+		QVERIFY(!mixerstrip::additiveSolo());
+		for (int i = 1; i < Engine::mixer()->numChannels(); ++i) { channel(i)->m_soloModel.setValue(false); channel(i)->m_muteModel.setValue(false); }
+		channel(1)->m_soloModel.setValue(true);
+		QVERIFY2(!channel(1)->m_muteModel.value() && channel(2)->m_muteModel.value(), "solo: the soloed channel is heard, the other is silenced");
+		channel(1)->m_soloModel.setValue(false);
+		QVERIFY2(!channel(1)->m_muteModel.value() && !channel(2)->m_muteModel.value(), "unsolo restores both pre-solo states");
+	}
+
 	//! Additive solo: deleting the channel the engine names as its last solo keeps the other soloed channel heard
 	//! and the unsoloed ones muted (applyAdditiveSolo runs again on the new layout).
 	void deletingAnAdditiveSoloKeepsTheOthers()
@@ -454,12 +477,7 @@ private slots:
 	void nonFiniteMixerSettingsAreIgnored()
 	{
 		QDomDocument doc;
-		QDomElement root = doc.createElement(QStringLiteral("mixer"));
-		doc.appendChild(root);
-
-		QDomElement master = doc.createElement(QStringLiteral("mixerchannel"));
-		master.setAttribute(QStringLiteral("num"), 0);
-		root.appendChild(master);
+		QDomElement root = mixerWithMaster(doc);
 
 		QDomElement element = doc.createElement(QStringLiteral("mixerchannel"));
 		element.setAttribute(QStringLiteral("num"), 1);
@@ -495,11 +513,7 @@ private slots:
 	void nonFiniteMixerSettingsWithMismatchedNodeNameAreIgnored()
 	{
 		QDomDocument doc;
-		QDomElement root = doc.createElement(QStringLiteral("mixer"));
-		doc.appendChild(root);
-		QDomElement master = doc.createElement(QStringLiteral("mixerchannel"));
-		master.setAttribute(QStringLiteral("num"), 0);
-		root.appendChild(master);
+		QDomElement root = mixerWithMaster(doc);
 		QDomElement mixerChannel = doc.createElement(QStringLiteral("mixerchannel"));
 		mixerChannel.setAttribute(QStringLiteral("num"), 1);
 		QDomElement volume = doc.createElement(QStringLiteral("volume"));
@@ -522,8 +536,7 @@ private slots:
 		clip->clear();
 
 		QDomDocument doc;
-		QDomElement root = doc.createElement(QStringLiteral("mixer"));
-		doc.appendChild(root);
+		QDomElement root = mixerWithMaster(doc);
 		QDomElement mixerChannel = doc.createElement(QStringLiteral("mixerchannel"));
 		mixerChannel.setAttribute(QStringLiteral("num"), 1);
 		QDomElement automation = doc.createElement(AutomationClip::classNodeName());
@@ -546,7 +559,9 @@ private slots:
 
 		mixer->loadSettings(root);
 
+		QCOMPARE(mixer->numChannels(), 2);
 		AutomationClip* loadedClip = AutomationClip::globalAutomationClip(&channel(1)->m_volumeModel);
+		QVERIFY(!loadedClip->getTimeMap().contains(100));
 		QVERIFY(std::isfinite(loadedClip->valueAt(TimePos(50))));
 		QVERIFY(std::isfinite(channel(1)->m_volumeModel.value()));
 	}
@@ -563,6 +578,36 @@ private slots:
 		QVERIFY2(unmuted.ok, qPrintable(unmuted.errorMessage));
 		QCOMPARE(unmuted.result.value(QStringLiteral("count")).toInt(), 0);
 		QCOMPARE(run(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt(), depthBefore);
+	}
+
+	//! cluster new-p21-143: removing an effect takes it off its chain (effectChain() is nullptr and the chain no
+	//! longer lists it); appending it to another chain then attaches it to that chain only.
+	void removedEffectIsDetachedFromItsChain()
+	{
+		EffectChain chain{nullptr};
+		EffectChain next{nullptr};
+		auto* effect = new partd::FixedGainEffect(&chain, 1.f, 1.f);
+		chain.appendEffect(effect);
+		chain.removeEffect(effect);
+		QVERIFY2(effect->effectChain() == nullptr, "a removed effect still names the chain it was taken off");
+		QVERIFY(chain.effects().empty());
+		next.appendEffect(effect);
+		QCOMPARE(effect->effectChain(), &next);
+		next.removeEffect(effect);
+		delete effect;
+	}
+
+	//! cluster new-p21-143: removing an effect from a chain that does not hold it changes nothing; the owner keeps it.
+	void removeFromWrongChainLeavesOwnerIntact()
+	{
+		EffectChain owner{nullptr};
+		EffectChain other{nullptr};
+		auto* effect = new partd::FixedGainEffect(&owner, 1.f, 1.f);
+		owner.appendEffect(effect);
+		other.removeEffect(effect);
+		QCOMPARE(effect->effectChain(), &owner);
+		owner.removeEffect(effect);
+		delete effect;
 	}
 };
 

@@ -53,15 +53,18 @@ public:
 		: ItemListSource(parent)
 		, m_editor(editor)
 	{
-		connect(editor, &NoteEditor::clipChanged, this, [this] { follow(); });
-		connect(editor, &NoteEditor::stateChanged, this, &ItemListSource::changed);
+		if (editor != nullptr)
+		{
+			connect(editor, &NoteEditor::clipChanged, this, [this] { follow(); });
+			connect(editor, &NoteEditor::stateChanged, this, &ItemListSource::changed);
+		}
 		follow();
 	}
 
 protected:
 	MidiClip* clip() const { return m_editor != nullptr ? m_editor->clip() : nullptr; }
-	QString clipId() const { return m_editor->clipId(); }
-	int grid() const { return std::max(1, m_editor->state().gridTicks); }
+	QString clipId() const { return m_editor != nullptr ? m_editor->clipId() : QString(); }
+	int grid() const { return m_editor != nullptr ? std::max(1, m_editor->state().gridTicks) : 1; }
 
 private:
 	void follow()
@@ -128,7 +131,7 @@ public:
 
 	bool setValue(int row, int column, int value) override
 	{
-		if (clip() == nullptr || row >= rowCount()) { return false; }
+		if (clip() == nullptr || row < 0 || row >= rowCount()) { return false; }
 		const QList<ItemColumn> all = columns();
 		if (column >= all.size()) { return false; }
 		const ItemColumn& c = all.at(column);
@@ -150,7 +153,11 @@ public:
 		if (clip() == nullptr) { refuse(tr("no clip is open")); return false; }
 		const NoteEditorState& state = m_editor->state();
 		const Note* after = row >= 0 && row < rowCount() ? note(row) : nullptr;
-		const int start = after != nullptr ? static_cast<int>(after->pos().getTicks() + after->length().getTicks()) : 0;
+		// The note above's end, summed wide and range-checked like the canvas's Insert (notekeys::tickAfter): in tick_t
+		// the sum overflowed and note.add was handed a wrapped position it could only refuse, with no word to the user.
+		const qint64 end = after != nullptr ? notekeys::tickAfter(*after) : 0;
+		if (end < 0) { refuse(tr("no room after that note")); return false; }
+		const auto start = static_cast<int>(end);
 		const QJsonObject args{{QStringLiteral("clip"), clipId()}, {QStringLiteral("key"), after != nullptr ? after->key() : DefaultKey},
 			{QStringLiteral("position"), start}, {QStringLiteral("length"), state.lastLength}, {QStringLiteral("velocity"), state.lastVelocity}};
 		const ControlResult added = ControlRegistry::instance()->invoke(QStringLiteral("note.add"), args);
@@ -238,7 +245,7 @@ public:
 	bool setValue(int row, int column, int value) override
 	{
 		std::vector<ControllerPoint> all = points();
-		if (row >= static_cast<int>(all.size())) { return false; }
+		if (row < 0 || row >= static_cast<int>(all.size())) { return false; }
 		ControllerPoint& point = all[static_cast<std::size_t>(row)];
 		if (column == 0)
 		{

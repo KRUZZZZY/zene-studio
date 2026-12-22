@@ -52,7 +52,6 @@
 #include "RackMacros.h"
 #include "RackZones.h"
 
-#include <cmath>
 #include <limits>
 
 namespace lmms
@@ -62,22 +61,6 @@ using namespace control;  // the shared vocabulary lives in ControlVocabulary.h
 
 namespace
 {
-
-//! Read a schema-validated chain as an int without narrowing an out-of-range double.
-bool chainArg(const QJsonObject& args, int& index)
-{
-	const QJsonValue value = args.value(QStringLiteral("chain"));
-	if (!value.isDouble()) { return false; }
-	const double number = value.toDouble();
-	if (!std::isfinite(number) || std::floor(number) != number ||
-		number < static_cast<double>(std::numeric_limits<int>::lowest()) ||
-		number > static_cast<double>(std::numeric_limits<int>::max()))
-	{
-		return false;
-	}
-	index = static_cast<int>(number);
-	return true;
-}
 
 /*! The chain's own state as XML, or empty when it is larger than the bounded
  * snapshot size (SPEC A16's fallback is a *bounded* record, so an oversized one
@@ -121,9 +104,11 @@ void registerRackGetState(ControlRegistry& registry)
 	cmd.id = QStringLiteral("rack.get_state");
 	cmd.group = QStringLiteral("rack");
 	cmd.verb = QStringLiteral("get_state");
-	cmd.description = QStringLiteral("One mixer channel's rack: every chain with its device count, "
-		"the chain selector, and every macro and key/velocity zone with its targets. 'channel' is "
-		"a ch-<n> id.");
+	cmd.description = QStringLiteral("One mixer channel's rack: every chain with its device count "
+		"(`devices`) and the devices themselves in slot order (`device_list`: the rows dsp.get_state "
+		"reports - fx-<n> id, plug-in, names, enabled, wet, parameters and their values; chain 0 is the "
+		"channel's own chain), the chain selector, and every macro and key/velocity zone with its "
+		"targets. 'channel' is a ch-<n> id.");
 	cmd.argsSchema = objectSchema({
 		{QStringLiteral("channel"), stringProperty()},
 	}, {QStringLiteral("channel")});
@@ -181,22 +166,29 @@ void registerRackAddChain(ControlRegistry& registry)
 		// OPERATION (SPEC A16 deliverable 5) - one action step, through the same
 		// Rack::removeChain the remove command uses. A fresh chain carries no
 		// effects, so removing it restores the rack exactly.
-		const int mark = before;
+		const int index = rack.addChain();
+
+		// The step carries the chain's IDENTITY, not its index: a chain added
+		// after this call is the rack's newest one, and removing a chain below
+		// this one moves it, so "the last chain" and "the index it was created
+		// at" are both the wrong chain to take back (cluster new-p21-53).
+		// Redo preserves the identity for later removal journal entries.
+		const quint64 created = rack.chainToken(index);
 		addUndoStep(
-			[channelIdText, mark]() {
+			[channelIdText, created]() {
 				ControlResult ignored;
 				Rack* current = resolveRack(channelIdText, &ignored);
 				if (current == nullptr) { return; }
-				if (current->chainCount() <= mark) { return; }
-				current->removeChain(current->chainCount() - 1);
+				const int at = current->chainWithToken(created);
+				if (at < 1) { return; }  // already gone: nothing of this step's is left to take back
+				current->removeChain(at);
 			},
-			[channelIdText]() {
+			[channelIdText, created]() {
 				ControlResult ignored;
 				Rack* current = resolveRack(channelIdText, &ignored);
-				if (current != nullptr) { current->addChain(); }
+				if (current == nullptr) { return; }
+				current->addChain(created);
 			});
-
-		const int index = rack.addChain();
 
 		QJsonObject result;
 		result.insert(QStringLiteral("channel"), channelIdText);

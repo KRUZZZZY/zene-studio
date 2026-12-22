@@ -35,9 +35,12 @@ namespace lmms::crashreporter
 // What this is
 // ---------------------------------------------------------------------------
 // The smallest honest crash reporter: a POSIX signal handler writes ONE
-// bounded text file next to the user's working directory and the process then
-// dies exactly as it would have without us.  The next launch notices the file
-// and offers it to the user, who can attach it to a bug report by hand.
+// bounded text file next to the user's working directory, forwards the crash
+// to the handler that was there before install() (if that was a real handler
+// - SIG_DFL/SIG_IGN have nothing to forward to), and the process then dies
+// exactly as it would have without us when that handler returns.  The next
+// launch notices the file and offers it to the user, who can attach it to a
+// bug report by hand.
 //
 // There is no upload, no socket, no DNS, no telemetry and no network code of
 // any kind in this translation unit.  If it ever needs a network, that is a
@@ -50,9 +53,30 @@ namespace lmms::crashreporter
 // arbitrary state is corrupt.  It therefore calls ONLY functions on POSIX's
 // async-signal-safe list:
 //
-//     openat(), write(), close(), raise(), sigaction(), sigemptyset(),
-//     getpid(), time()
-// plus the raw syscall gettid(), which allocates nothing and takes no lock.
+//     openat(), mkdirat(), unlinkat(), write(), close(), raise(), sigaction(),
+//     sigemptyset(), sigprocmask(), getpid(), time()
+// plus two calls that are NOT on that list and are named here rather than
+// glossed over:
+//
+//   * the raw syscall gettid(), which allocates nothing and takes no lock;
+//     on Darwin the same value comes from the thread's Mach port
+//     (mach_thread_self()/mach_port_deallocate(), two direct traps - NOT the
+//     lock-taking pthread_mach_thread_np(), which is not signal-safe);
+//   * the raw frame-pointer walk (Q050-224.2).  It dereferences only the
+//     crashing thread's saved frame pointers inside stack bounds recorded
+//     OUTSIDE the signal, and writes the addresses raw - no unwinder, so no
+//     loader object lookup, no unwind-table query, no allocation, no lock and
+//     no I/O.  The first version called _Unwind_Backtrace() here; that was the
+//     defect this pass removes (the unwinder's work is not bounded by its frame
+//     budget).  Bounds are the recorded stack region, a strictly increasing
+//     frame-pointer chain and kMaxCrashFrames.  A build that omits frame
+//     pointers, or a thread that never registered a stack, yields fewer
+//     callers (the faulting PC is always frame 0) - fewer frames, never a
+//     different contract. Windows installs no handler, so it captures none.
+//   * the module rows (Q050-224.3): integer compares of the frames against a
+//     table recorded OUTSIDE the signal (include/CrashReporterModules.h), and the
+//     matching rows copied into the report. No loader call, allocation or lock;
+//     the names are worked out by the next process, never here.
 //
 // There is no malloc, no C++ object construction, no stdio, no mutex, no Qt
 // call and no unbounded loop in the handler path.  The report is assembled in
@@ -121,6 +145,14 @@ constexpr unsigned long kMaxReportBytes = 4096;
 // Hard cap on the "currently open project" hint kept for the handler.
 constexpr unsigned long kMaxProjectPathBytes = 512;
 
+// Hard cap on the raw frame addresses one report carries (Q050-224.2).  The
+// frame-pointer walk stops at this budget, which - with the recorded stack
+// bounds and the strictly-increasing chain - keeps a corrupt or cyclic chain
+// bounded: 24 lines of at most 29 bytes fit kMaxReportBytes with every other
+// field at its widest, so the byte cap stays reachable only in principle.
+// Proven by CrashReporterFramesTest::frames_are_capped_on_a_deep_crash.
+constexpr int kMaxCrashFrames = 24;
+
 // POD snapshot of a crash.  Trivially copyable on purpose: it is filled in
 // inside the handler and passed by const reference.
 struct CrashInfo
@@ -131,6 +163,15 @@ struct CrashInfo
 	// Instruction pointer from the signal ucontext where the architecture
 	// exposes it (x86_64, aarch64); 0 elsewhere.
 	unsigned long long programCounter = 0;
+	// Raw instruction addresses, nearest frame first, captured in the handler
+	// with NO symbol or module resolution (that belongs to whoever reads the
+	// report, off the crashing process).  frame[0] is the faulting instruction
+	// itself where the architecture exposes one, so the sequence always starts
+	// at the crash site; the rest are the saved frame chain's return addresses,
+	// and a recursive chain repeats one address per depth on purpose.  Kept
+	// addresses are never 0.
+	unsigned long long frames[kMaxCrashFrames] = {};
+	int frameCount = 0;
 	unsigned long long threadId = 0;
 	unsigned long long processId = 0;
 	unsigned long long unixTime = 0;
@@ -139,8 +180,14 @@ struct CrashInfo
 // Install the handlers.  `workingDirectory` must already exist (the reporter
 // never creates it, so it cannot pre-empt the first-run "create the working
 // directory?" prompt); an fd to it is kept open for the handler.  Safe to call
-// again (re-points the fd).  Returns false if the directory cannot be opened,
-// in which case nothing at all is installed or created.
+// again (re-points the fd; the dispositions saved by the first install are
+// kept, never overwritten with our own handler).  The disposition each
+// signal carried beforehand - a sanitizer's handler, SIG_IGN, SIG_DFL - is
+// saved: the handler forwards crashes to a real prior handler while armed,
+// and uninstall() puts the saved dispositions back.  Returns false if the
+// directory cannot be opened, in which case nothing at all is installed or
+// created; a sigaction() failure part-way rolls the signals already claimed
+// back to their saved dispositions.
 // No-op on Windows.
 bool install(const std::string& workingDirectory);
 
@@ -153,13 +200,21 @@ bool install(const std::string& workingDirectory);
 bool installAlternateStackForCurrentThread();
 
 // --- arming and disarming (crash.enable / crash.disable, board task #643) ---
-// install() is the ARM half and this is its inverse.  It restores the default
-// disposition for exactly the signals install() claimed (one shared list in the
-// .cpp, so the two directions cannot drift), drops the report-directory fd, and
-// leaves s_installed false.  It does NOT delete anything and does NOT touch the
-// remembered directory - so crash.enable can re-arm to the same place with no
-// arguments.  The handler's alternate stack stays registered and is inert once
-// no handler is installed with SA_ONSTACK.
+// install() is the ARM half and this is its inverse.  It restores, for exactly
+// the signals install() claimed (one shared list in the .cpp, so the two
+// directions cannot drift), the disposition install() saved - so a handler
+// the host process had installed before us (a sanitizer's, say) is back in
+// place, not discarded for SIG_DFL, and its mask/flags come back with it.
+// A signal somebody else has since replaced ours on is left alone:
+// uninstall() removes only what install() put there.  It drops the
+// report-directory fd and leaves s_installed false.  It does NOT delete
+// anything and does NOT touch the remembered directory - so crash.enable
+// can re-arm to the same place with no arguments (re-saving the restored
+// dispositions as the new prior ones).  The handler's alternate stack stays
+// registered and is inert once no handler is installed with SA_ONSTACK.
+// While armed, a crash is forwarded to the saved handler after the report
+// is written (see the top of this header); a saved SIG_DFL/SIG_IGN has no
+// handler to forward to, and the reporter then dies by the signal as before.
 //
 // Returns false when the reporter was not installed: that is not a state
 // change, and the caller says so rather than reporting a success.

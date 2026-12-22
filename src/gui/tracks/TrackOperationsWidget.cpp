@@ -24,6 +24,8 @@
 
 #include "TrackOperationsWidget.h"
 
+#include <algorithm>
+
 #include <QCheckBox>
 #include <QHBoxLayout>
 #include <QMenu>
@@ -45,6 +47,7 @@
 #include "ControlRegistry.h"
 #include "ControlStructuralSupport.h"
 #include "ControlVocabulary.h"
+#include "DesignTokens.h"
 #include "embed.h"
 #include "Engine.h"
 #include "GuiApplication.h"
@@ -60,6 +63,7 @@
 #include "TakeLanesPanel.h"
 #include "Track.h"
 #include "TrackFolderMenu.h"
+#include "TrackRoleMenu.h"
 #include "TrackRenderMenu.h"
 #include "ChainPresetMenu.h"
 #include "TrackContainerView.h"
@@ -68,6 +72,21 @@
 
 namespace lmms::gui
 {
+
+namespace
+{
+
+//! Runs @a box modally and says whether OK was chosen. Whatever the answer, keyboard focus goes back
+//! to @a owner's window afterwards: a closed modal box leaves no active window, and the
+//! application-wide Ctrl+Z (Undo) only fires when one of the application's windows is active.
+bool answeredOk(QMessageBox& box, QWidget* owner)
+{
+	const bool ok = box.exec() == QMessageBox::Ok;
+	owner->window()->activateWindow();
+	return ok;
+}
+
+} // namespace
 
 /*! \brief Create a new trackOperationsWidget
  *
@@ -104,6 +123,11 @@ TrackOperationsWidget::TrackOperationsWidget( TrackView * parent ) :
 	operationsLayout->setSpacing(2);
 
 	m_trackOps = new QPushButton(operationsWidget);
+	// The theme styles this header's square buttons BY NAME (zene.qss's #btn-track-ops and its
+	// friends): a rule scoped by this widget's class also caught every button in a window the
+	// header owns - the command form the Actions menu opens is parented to this widget - and drew
+	// its Run and Cancel 20 px wide (gui-1129-session-c-track-delay-offset-v03).
+	m_trackOps->setObjectName(QStringLiteral("btn-track-ops"));
 	m_trackOps->setFocusPolicy( Qt::NoFocus );
 	m_trackOps->setMenu( toMenu );
 	m_trackOps->setToolTip(tr("Actions"));
@@ -178,6 +202,27 @@ TrackOperationsWidget::TrackOperationsWidget( TrackView * parent ) :
 	});
 	operationsLayout->addWidget(m_lanesBtn);
 
+	// 0.5.0 Q050-141: in the touch-first layout every operation is a 44 px target, a touch gap
+	// apart, and the grip is wide enough to grab as well.
+	if (tokens::accessibleMode())
+	{
+		const int target = tokens::targetSize();
+		operationsLayout->setContentsMargins(0, 0, 0, 0);
+		operationsLayout->setSpacing(tokens::targetSpacing(2));
+		m_trackGrip->setFixedWidth(std::max(m_trackGrip->width(), target));
+		const QString metrics = QStringLiteral("min-width: %1px; max-width: %1px; min-height: %1px; max-height: %1px; padding: 0;")
+			.arg(target).arg(target).arg(target).arg(target);
+		for (QWidget* control : {static_cast<QWidget*>(m_trackOps), static_cast<QWidget*>(m_muteBtn),
+				static_cast<QWidget*>(m_soloBtn), static_cast<QWidget*>(m_armBtn),
+				static_cast<QWidget*>(m_lanesBtn)})
+		{
+			if (control == nullptr) { continue; }
+			// The track header's inherited 14 px button rule would otherwise shrink these targets.
+			control->setStyleSheet(metrics);
+			control->setFixedSize(target, target);
+		}
+	}
+
 	layout->addWidget(operationsWidget, 0, Qt::AlignTop | Qt::AlignLeading);
 
 	// The removal is deferred to the container's next event-loop turn. The row is held in a QPointer, and it is
@@ -241,8 +286,8 @@ bool TrackOperationsWidget::confirmRemoval()
 	bool needConfirm = ConfigManager::inst()->value("ui", "trackdeletionwarning", "1").toInt();
 	if (!needConfirm){ return true; }
 	
-	QString messageRemoveTrack = tr("After removing a track, it can not "
-					"be recovered. Are you sure you want to remove track \"%1\"?")
+	QString messageRemoveTrack = tr("Are you sure you want to remove track \"%1\"? "
+					"Undo (Ctrl+Z) brings it back.")
 					.arg(m_trackView->getTrack()->name());
 	QString messageTitleRemoveTrack = tr("Confirm removal");
 	QString askAgainText = tr("Don't ask again");
@@ -258,7 +303,7 @@ bool TrackOperationsWidget::confirmRemoval()
 	connect(askAgainCheckBox, &QCheckBox::stateChanged, onCheckedStateChanged);
 #endif
 
-	QMessageBox mb;
+	QMessageBox mb(window());
 	mb.setText(messageRemoveTrack);
 	mb.setWindowTitle(messageTitleRemoveTrack);
 	mb.setIcon(QMessageBox::Warning);
@@ -267,7 +312,26 @@ bool TrackOperationsWidget::confirmRemoval()
 	mb.setCheckBox(askAgainCheckBox);
 	mb.setDefaultButton(QMessageBox::Cancel);
 
-	return mb.exec() == QMessageBox::Ok;
+	return answeredOk(mb, this);
+}
+
+/*! \brief Ask whether to remove a track although no undo step could be recorded for it.
+ *
+ *  Asked even when "Don't ask again" silenced the ordinary confirmation: that one
+ *  promises nothing about undo, this one reports that Ctrl+Z will not bring the
+ *  track (and its automation lanes) back. Cancel is the default. */
+bool TrackOperationsWidget::confirmUnrecoverableRemoval()
+{
+	QMessageBox mb(window());
+	mb.setText(tr("Undo could not be recorded for track \"%1\" and its automation lanes, "
+					"so Ctrl+Z will not bring them back. Remove them anyway?")
+					.arg(m_trackView->getTrack()->name()));
+	mb.setWindowTitle(tr("Confirm removal"));
+	mb.setIcon(QMessageBox::Warning);
+	mb.addButton(QMessageBox::Cancel);
+	mb.addButton(QMessageBox::Ok);
+	mb.setDefaultButton(QMessageBox::Cancel);
+	return answeredOk(mb, this);
 }
 
 /*! \brief Clone this track
@@ -328,8 +392,15 @@ void TrackOperationsWidget::removeTrack()
 		// leave a row following a track that is gone.
 		Track* track = m_trackView->getTrack();
 		const std::vector<Track*> lanes = track->automationLaneChildren();
-		if (lanes.empty()) { control::journalTrackRemoval(track); }
-		else { control::journalTrackRemovalWithLanes(track); }
+		// A person deleting their own track is not held to the control surface's
+		// document bound: a big track must still come back with Ctrl+Z. The capture
+		// stays fallible (a journal that is not recording): when no inverse was
+		// recorded the user is told and decides rather than losing the track silently.
+		const int limit = control::UserRemovalSnapshotLimit;
+		const bool recorded = lanes.empty()
+			? control::journalTrackRemoval(track, limit)
+			: control::journalTrackRemovalWithLanes(track, limit);
+		if (!recorded && !confirmUnrecoverableRemoval()) { return; }
 
 		TrackContainerView* container = m_trackView->trackContainerView();
 		for (Track* lane : lanes)
@@ -394,6 +465,12 @@ void TrackOperationsWidget::resetClipColors()
  *  on all Clips (same should be added for sample tracks when
  *  sampletrack recording is implemented)
  */
+void TrackOperationsWidget::showActionsMenu(const QPoint& global)
+{
+	updateMenu();
+	if (QMenu* menu = m_trackOps->menu()) { menu->popup(global); }
+}
+
 void TrackOperationsWidget::updateMenu()
 {
 	QMenu * toMenu = m_trackOps->menu();
@@ -435,15 +512,16 @@ void TrackOperationsWidget::updateMenu()
 		toMenu->addSeparator();
 		toMenu->addMenu(trackView->midiMenu());
 	}
-	// M3 item 6: a sample track's take lanes, audition and consolidate - a registry-first
-	// panel (TakeLanesPanel) in a sub-window of its own.
-	if (dynamic_cast<SampleTrackView*>(m_trackView) != nullptr)
+	// M3 item 6: sample and instrument tracks get the take lanes panel (MIDI takes, Q050-054.2),
+	// a registry-first panel (TakeLanesPanel) in a sub-window of its own.
+	if (dynamic_cast<SampleTrackView*>(m_trackView) != nullptr || dynamic_cast<InstrumentTrackView*>(m_trackView) != nullptr)
 	{
 		QAction* lanes = toMenu->addAction(tr("Take lanes..."), this, [this] {
 			auto* panel = new TakeLanesPanel(control::trackIdOf(m_trackView->getTrack()));
 			panel->setAttribute(Qt::WA_DeleteOnClose);
 			getGUI()->mainWindow()->addWindowedWidget(panel)->show();
 		});
+		lanes->setObjectName(QStringLiteral("takeLanes"));
 		lanes->setProperty("controlCommand", QStringLiteral("comp.get_state"));
 	}
 	if( dynamic_cast<AutomationTrackView *>( m_trackView ) )
@@ -454,6 +532,8 @@ void TrackOperationsWidget::updateMenu()
 	// 0.5.0 W1: recording, takes and rendering - the same menu as the Inspector's (registry commands).
 	ShellCommandMenus::populateTrack(toMenu->addMenu(tr("More")), m_trackView->getTrack());
 
+	// Q050-283.2: a neutral row's "Assign instrument", an instrument track's "Make neutral" (track.set_role).
+	addTrackRoleMenu(toMenu, m_trackView->getTrack());
 	// Folder membership, and on a folder its collapse/pin/routing, through the track.* commands.
 	addTrackFolderMenu(toMenu, m_trackView->getTrack());
 	// Freeze / Unfreeze and Bounce in place (freeze.* / bounce.in_place).

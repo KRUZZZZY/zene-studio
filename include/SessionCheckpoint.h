@@ -24,6 +24,7 @@
 #ifndef LMMS_SESSION_CHECKPOINT_H
 #define LMMS_SESSION_CHECKPOINT_H
 
+#include <functional>
 #include <memory>
 
 #include <QByteArray>
@@ -37,6 +38,9 @@ namespace lmms
 {
 namespace control
 {
+
+//! The journal's undo and redo history as it was before an action (defined in SessionCheckpoint.cpp).
+struct SessionJournal;
 
 /*! The two operations that replace or rewrite more of the session than the
  *  registry can describe - project.open (the whole session is replaced) and
@@ -67,8 +71,16 @@ struct SessionCheckpoint
 	qint64 limit = 0;          //!< the byte budget it was measured against
 	QString fileBefore;        //!< the project file name the session had
 	QStringList skippedBefore; //!< sections omitted from a partial session before the action
+	//! The container format each captured session had: a restore keeps the format of the session it
+	//! replaces, so the format of a restored snapshot has to travel with the checkpoint.
+	bool containerV2Before = false; //!< the pre-action session was a v2 container
+	bool containerV2After = false;  //!< the post-action session was a v2 container (the redo state)
 	QString note;              //!< the plain-words reason when not Taken
 	bool pushed = false;       //!< the undo step is on the journal
+	//! The undo and redo history as it was before the action. The action's own commands clear the redo
+	//! steps and can evict older undo steps; a refused action puts this back whole, and a completed one
+	//! pushes its one step onto it, so neither loses history the action did not replace.
+	std::shared_ptr<const SessionJournal> journalBefore;
 
 	bool taken() const { return state == State::Taken; }
 	bool refused() const { return state == State::TooLarge; }
@@ -88,11 +100,35 @@ LMMS_EXPORT SessionCheckpoint takeSessionCheckpoint(const QString& action, bool 
 LMMS_EXPORT bool loadProjectWithCheckpoint(const QString& path, const QStringList& skipSections,
 	SessionCheckpoint* checkpoint, QString* refusal);
 
+/*! The file half of an action that also reloads the session from that file (a revision
+ *  restore): the one undo step the reload leaves undoes the file change AND puts the
+ *  displaced session back, so the person gets one honest step, not two. */
+struct SessionFileStep
+{
+	//! Changes the file, after the session is captured and before it is loaded. False (with the
+	//! reason) means nothing was changed and the whole action is refused.
+	std::function<bool(QString*)> prepare;
+	std::function<void()> undo; //!< puts the file back; runs before the displaced session is restored
+	std::function<void()> redo; //!< changes the file again; runs after the loaded session is restored
+};
+
+/*! A restore that reloads: capture the session (always, saved or not - the file it was saved to is
+ *  about to change), run \a step.prepare, load \a path and push ONE undo step that puts the file
+ *  and the displaced session back. False, with \a note set and NOTHING changed, when the
+ *  capture does not fit the undo budget or \a step.prepare refuses. True once the file was
+ *  changed: \a checkpoint->pushed says whether the session was reloaded with its step; when it
+ *  was not (no journal to hold a step, a file this build refuses to load, a snapshot pair over the
+ *  budget) \a note says why, the session is as it was, and the caller records the file's own
+ *  undo step. */
+LMMS_EXPORT bool reloadProjectWithFileStep(const QString& path, const SessionFileStep& step,
+	SessionCheckpoint* checkpoint, QString* note);
+
 /*! After a script ran: when the project differs from \a checkpoint, replace the
  *  finer journal steps the script pushed (everything newer than
- *  \a serialBefore) with the ONE step that restores the checkpoint. Sets
- *  \a changed to whether the project differs; if the snapshot pair does not fit,
- *  it restores the checkpoint and sets \a refusal. */
+ *  \a serialBefore) with the ONE step that restores the checkpoint, on top of
+ *  the history as it was before the script. Sets \a changed to whether the
+ *  project differs; if the snapshot pair does not fit, it restores the
+ *  checkpoint and that history, and sets \a refusal. */
 LMMS_EXPORT void finishScriptCheckpoint(SessionCheckpoint* checkpoint, quint64 serialBefore,
 	bool* changed, QString* refusal);
 

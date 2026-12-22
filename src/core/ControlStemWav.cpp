@@ -38,8 +38,11 @@
 
 #include <QCryptographicHash>
 #include <QDataStream>
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QSaveFile>
+#include <QTemporaryDir>
 
 #include "SampleBuffer.h"
 #include "SampleFrame.h"
@@ -74,8 +77,21 @@ bool stemWriteWavFile(const QString& path, const SampleBuffer& buffer, int sampl
 	static_assert(sizeof(SampleFrame) == 2 * sizeof(float),
 		"a stem is written as the buffer's raw interleaved stereo float32 stream");
 
+	const quint64 bytesPerFrame = kWavChannels * (kWavBits / 8);
+	// The byte rate is a 32-bit header field computed from the sample rate, so the rate is
+	// checked before any arithmetic on it: zero or below is no rate, and a rate whose byte
+	// rate does not fit 32 bits would be written as a header that lies. Both are refused
+	// before anything is written, so an existing stem at the path is kept.
+	if (sampleRate <= 0 || static_cast<quint64>(sampleRate) * bytesPerFrame > std::numeric_limits<quint32>::max())
+	{
+		*error = QStringLiteral("cannot write %1: sample rate %2 is not one a WAV header can describe")
+			.arg(path).arg(sampleRate);
+		return false;
+	}
+	const quint64 byteRate = static_cast<quint64>(sampleRate) * bytesPerFrame;
+
 	const quint64 frames = static_cast<quint64>(buffer.size());
-	const quint64 dataBytes = frames * kWavChannels * (kWavBits / 8);
+	const quint64 dataBytes = frames * bytesPerFrame;
 	// Classic RIFF sizes are 32-bit: past that the header would wrap and lie about
 	// the payload, so the stem is refused before anything is written.
 	if (36 + dataBytes > std::numeric_limits<quint32>::max())
@@ -101,7 +117,7 @@ bool stemWriteWavFile(const QString& path, const SampleBuffer& buffer, int sampl
 	out.writeRawData("WAVEfmt ", 8);
 	out << static_cast<quint32>(16) << static_cast<quint16>(3) << static_cast<quint16>(kWavChannels)
 		<< static_cast<quint32>(sampleRate)
-		<< static_cast<quint32>(sampleRate * kWavChannels * (kWavBits / 8))
+		<< static_cast<quint32>(byteRate)
 		<< static_cast<quint16>(kWavChannels * (kWavBits / 8)) << static_cast<quint16>(kWavBits);
 	out.writeRawData("data", 4);
 	out << static_cast<quint32>(dataBytes);
@@ -128,6 +144,159 @@ bool stemWriteWavFile(const QString& path, const SampleBuffer& buffer, int sampl
 		return false;
 	}
 	return true;
+}
+
+
+namespace
+{
+
+StemSetFileOps g_fileOps;
+
+bool renameFile(const QString& from, const QString& to)
+{
+	return g_fileOps.rename != nullptr ? g_fileOps.rename(from, to) : QFile::rename(from, to);
+}
+
+bool writeStem(const QString& path, const SampleBuffer& buffer, int sampleRate, QString* error)
+{
+	return g_fileOps.write != nullptr ? g_fileOps.write(path, buffer, sampleRate, error)
+									  : stemWriteWavFile(path, buffer, sampleRate, error);
+}
+
+//! Staging and backup files belong to this export's private directory.
+struct Slot
+{
+	QString path;
+	QString staging;
+	QString backup;
+	bool backedUp = false;
+	bool published = false;
+};
+
+bool occupied(const QString& path)
+{
+	const QFileInfo info(path);
+	return info.exists() || info.isSymLink();
+}
+
+//! Validate all destinations before staging any audio.
+bool prepareSlots(const StemSet& stems, const QDir& output, const QTemporaryDir& work,
+	QList<Slot>* parts, QString* error)
+{
+	for (int i = 0; i < NumStems; ++i)
+	{
+		const QString name = QString::fromLatin1(stemName(static_cast<Stem>(i)));
+		if (stems[static_cast<size_t>(i)] == nullptr)
+		{
+			*error = QStringLiteral("no '%1' stem to write").arg(name);
+			return false;
+		}
+		const QString filename = name + QStringLiteral(".wav");
+		Slot slot;
+		slot.path = output.filePath(filename);
+		if (QFileInfo(slot.path).isDir())
+		{
+			*error = QStringLiteral("cannot write %1: a directory is in the way").arg(slot.path);
+			return false;
+		}
+		slot.staging = work.filePath(filename);
+		slot.backup = slot.staging + QStringLiteral(".previous");
+		parts->append(slot);
+	}
+	return true;
+}
+
+bool stageSet(const StemSet& stems, int sampleRate, const QList<Slot>& parts, QString* error)
+{
+	for (int i = 0; i < NumStems; ++i)
+	{
+		if (!writeStem(parts[i].staging, *stems[static_cast<size_t>(i)], sampleRate, error))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+//! Undo completed operations in reverse order and keep any backup that cannot be restored.
+void rollBack(const QList<Slot>& parts, QTemporaryDir& work, QString* error)
+{
+	for (auto it = parts.crbegin(); it != parts.crend(); ++it)
+	{
+		const Slot& slot = *it;
+		if (slot.published && !QFile::remove(slot.path) && occupied(slot.path))
+		{
+			*error += QStringLiteral(" (cannot remove the new %1)").arg(slot.path);
+		}
+		if (slot.backedUp && (occupied(slot.path) || !renameFile(slot.backup, slot.path)))
+		{
+			work.setAutoRemove(false);
+			*error += QStringLiteral(" (the previous %1 is kept as %2)").arg(slot.path, slot.backup);
+		}
+		// Clean up staged audio even if the directory has to be kept for recovery.
+		if (!slot.published) { QFile::remove(slot.staging); }
+	}
+}
+
+//! Moves a slot's staged file over its final name, keeping a file already there as a backup.
+bool publishOne(Slot* slot, QString* error)
+{
+	if (occupied(slot->path))
+	{
+		// A directory may have appeared since the destination was validated.
+		if (QFileInfo(slot->path).isDir() || !renameFile(slot->path, slot->backup))
+		{
+			*error = QStringLiteral("cannot replace %1").arg(slot->path);
+			return false;
+		}
+		slot->backedUp = true;
+	}
+	if (!renameFile(slot->staging, slot->path))
+	{
+		*error = QStringLiteral("cannot publish %1").arg(slot->path);
+		return false;
+	}
+	slot->published = true;
+	return true;
+}
+
+bool publishSet(QList<Slot>* parts, QTemporaryDir& work, QString* error)
+{
+	for (Slot& slot : *parts)
+	{
+		if (!publishOne(&slot, error))
+		{
+			rollBack(*parts, work, error);
+			return false;
+		}
+	}
+	return true;
+}
+
+} // namespace
+
+StemSetFileOps stemSetFileOpsForTest(const StemSetFileOps& ops)
+{
+	const StemSetFileOps previous = g_fileOps;
+	g_fileOps = ops;
+	return previous;
+}
+
+bool stemWriteStemSet(const StemSet& stems, int sampleRate, const QString& directory, QString* error)
+{
+	const QDir output(directory);
+	QTemporaryDir work(output.absoluteFilePath(QStringLiteral(".zene-stems-XXXXXX")));
+	if (!work.isValid())
+	{
+		*error = QStringLiteral("cannot stage stems in %1: %2").arg(directory, work.errorString());
+		return false;
+	}
+	QList<Slot> parts;
+	if (!prepareSlots(stems, output, work, &parts, error) || !stageSet(stems, sampleRate, parts, error))
+	{
+		return false;
+	}
+	return publishSet(&parts, work, error);
 }
 
 

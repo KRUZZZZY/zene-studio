@@ -52,6 +52,7 @@
 #include "Mixer.h"
 #include "MixerChannelLcdSpinBox.h"
 #include "MixerView.h"
+#include "DesignTokens.h"
 #include "TrackLabelButton.h"
 
 
@@ -65,7 +66,7 @@ InstrumentTrackView::InstrumentTrackView( InstrumentTrack * _it, TrackContainerV
 	m_lastPos( -1, -1 )
 {
 	setAcceptDrops( true );
-	setFixedHeight( 32 );
+	setFixedHeight(trackLaneHeight());
 
 	m_tlb = new TrackLabelButton( this, getTrackSettingsWidget() );
 	m_tlb->setCheckable( true );
@@ -101,10 +102,18 @@ InstrumentTrackView::InstrumentTrackView( InstrumentTrack * _it, TrackContainerV
 	// sequenced MIDI?
 	if( !Engine::audioEngine()->midiClient()->isRaw() )
 	{
-		_it->m_midiPort.m_readablePortsMenu = new MidiPortMenu(
+		// cluster new-p15-80: create the menus only if the port does not already carry them, so an
+		// existing menu is adopted (and captured below) instead of being overwritten and leaked.
+		if( _it->m_midiPort.m_readablePortsMenu == nullptr )
+		{
+			_it->m_midiPort.m_readablePortsMenu = new MidiPortMenu(
 							MidiPort::Mode::Input );
-		_it->m_midiPort.m_writablePortsMenu = new MidiPortMenu(
+		}
+		if( _it->m_midiPort.m_writablePortsMenu == nullptr )
+		{
+			_it->m_midiPort.m_writablePortsMenu = new MidiPortMenu(
 							MidiPort::Mode::Output );
+		}
 		_it->m_midiPort.m_readablePortsMenu->setModel(
 							&_it->m_midiPort );
 		_it->m_midiPort.m_writablePortsMenu->setModel(
@@ -128,6 +137,11 @@ InstrumentTrackView::InstrumentTrackView( InstrumentTrack * _it, TrackContainerV
 				this, SLOT(midiConfigChanged()));
 	}
 
+	// cluster new-p15-80: hold the port menus independently of the model, so the destructor can delete
+	// them whichever of the view and its track dies first (see the members in the header).
+	m_readablePortsMenu = _it->m_midiPort.m_readablePortsMenu;
+	m_writablePortsMenu = _it->m_midiPort.m_writablePortsMenu;
+
 	m_midiInputAction->setText( tr( "Input" ) );
 	m_midiOutputAction->setText( tr( "Output" ) );
 
@@ -137,8 +151,10 @@ InstrumentTrackView::InstrumentTrackView( InstrumentTrack * _it, TrackContainerV
 		this, SLOT(toggleMidiCCRack()));
 
 	m_activityIndicator = new FadeButton(getTrackSettingsWidget());
-	m_activityIndicator->setFixedSize(8, 28);
+	m_activityIndicator->setFixedSize(tokens::accessibleMode() ? tokens::targetSize() : 8,
+		tokens::accessibleMode() ? tokens::targetSize() : 28);
 	m_activityIndicator->show();
+	if (tokens::accessibleMode()) { m_mixerChannelNumber->setMinimumSize(tokens::targetSize(), tokens::targetSize()); }
 	const InstrumentTrack::NoteActivitySnapshot initialActivity = _it->noteActivitySnapshot();
 	m_activityIndicator->syncNoteActivity(initialActivity.activeNotes, initialActivity.noteOnGeneration);
 
@@ -148,7 +164,7 @@ InstrumentTrackView::InstrumentTrackView( InstrumentTrack * _it, TrackContainerV
 	// 0.5.0 (docs/UI-SHELL.md §1): a gap between the header's controls, so the knobs' captions
 	// no longer run together ("VOLPAN") and the row reads as separate controls.
 	layout->setContentsMargins(0, 0, 4, 0);
-	layout->setSpacing(4);
+	layout->setSpacing(tokens::targetSpacing(4));
 	layout->addWidget(m_tlb);
 	layout->addWidget(m_mixerChannelNumber);
 	layout->addWidget(m_activityIndicator);
@@ -177,8 +193,31 @@ InstrumentTrackView::~InstrumentTrackView()
 	delete m_window;
 	m_window = nullptr;
 
-	delete model()->m_midiPort.m_readablePortsMenu;
-	delete model()->m_midiPort.m_writablePortsMenu;
+	// Q050-317.1 / cluster new-p15-80: the view outlives its TRACK when the track dies first. A closed
+	// view (WA_DeleteOnClose, scheduled by Track::destroyedTrack) reaches this destructor after a
+	// document replacement has already deleted the track - model() is then null because ModelView
+	// holds it in a QPointer, and dereferencing it here was a SIGSEGV measured right after
+	// project.new_document answered. The two MIDI port menus are this view's to delete in both
+	// orders: QMenu::addMenu(QMenu*) does not take ownership of a submenu (they stay parentless, so
+	// no QObject tree deletes them) and ~MidiPort() does not delete them either, so reaching them
+	// only through the model both crashed when the model was gone and, once guarded, leaked them.
+	// Delete them through the view's own QPointer members instead; when the track is still alive,
+	// clear its pointers first so it never holds a dangling menu.
+	MidiPortMenu* readablePortsMenu = m_readablePortsMenu.data();
+	MidiPortMenu* writablePortsMenu = m_writablePortsMenu.data();
+	if (InstrumentTrack* track = model())
+	{
+		if (track->m_midiPort.m_readablePortsMenu == readablePortsMenu)
+		{
+			track->m_midiPort.m_readablePortsMenu = nullptr;
+		}
+		if (track->m_midiPort.m_writablePortsMenu == writablePortsMenu)
+		{
+			track->m_midiPort.m_writablePortsMenu = nullptr;
+		}
+	}
+	delete readablePortsMenu;
+	delete writablePortsMenu;
 }
 
 

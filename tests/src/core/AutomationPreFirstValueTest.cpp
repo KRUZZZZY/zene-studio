@@ -44,15 +44,20 @@
 #include <QtTest>
 
 #include <cmath>
+#include <limits>
 
 #include <QFile>
 #include <QTemporaryDir>
 
 #include "AutomationClip.h"
+#include "AutomationLatency.h"
 #include "AutomationRamp.h"
 #include "AutomationTrack.h"
 #include "AutomatableModel.h"
+#include "EffectChain.h"
 #include "Engine.h"
+#include "Mixer.h"
+#include "PhaseDMixerTestSupport.h"
 #include "Song.h"
 #include "TimePos.h"
 #include "Track.h"
@@ -65,6 +70,15 @@ namespace
 constexpr float kParamInit = 0.72f;   // the authored initial value of every model here
 constexpr float kCurveStart = 0.1f;   // the first node's value, at tick 50
 constexpr float kCurveEnd = 0.9f;     // the second node's value, at tick 200
+partd::LatentDelayEffect* g_projectLoadEffect = nullptr;
+
+void injectProjectLoadLatency(Mixer* mixer)
+{
+	if (g_projectLoadEffect != nullptr) { return; }
+	EffectChain& chain = mixer->mixerChannel(0)->m_fxChain;
+	g_projectLoadEffect = new partd::LatentDelayEffect(&chain, 64);
+	chain.appendEffect(g_projectLoadEffect);
+}
 
 //! Builds a clip whose curve BEGINS at tick 50: the tick-0 node
 //! AutomationClip::addObject seeds is removed, so the pre-first region is real.
@@ -122,6 +136,53 @@ private slots:
 	}
 
 	void cleanupTestCase() { Engine::destroy(); }
+
+	void loadedProjectPublishesPdcBeforeAutomationIsStamped()
+	{
+		Song* song = Engine::getSong();
+		song->clearProject();
+		AutomationLatency& latency = AutomationLatency::instance();
+		latency.setEnabled(false);
+		auto* track = Track::create(Track::Type::Automation, song);
+		auto* clip = dynamic_cast<AutomationClip*>(track->createClip(TimePos(0)));
+		clip->addObject(&Engine::mixer()->mixerChannel(0)->m_volumeModel);
+		latency.setEnabled(true);
+		const QString project = m_dir.filePath(QStringLiteral("loaded-latency.mmp"));
+		const bool saved = song->saveProjectFile(project);
+
+		Mixer::setLatencyUpdateProbeForTest(injectProjectLoadLatency);
+		if (saved) { song->loadProject(project); }
+		Mixer::setLatencyUpdateProbeForTest(nullptr);
+
+		bool loadedTarget = false;
+		int stampedFrames = 0;
+		for (Track* songTrack : song->tracks())
+		{
+			for (Clip* songClip : songTrack->getClips())
+			{
+				auto* automation = dynamic_cast<AutomationClip*>(songClip);
+				if (automation == nullptr) { continue; }
+				const auto targets = automation->objectsSnapshot();
+				loadedTarget = !targets.empty()
+					&& targets.front() == &Engine::mixer()->mixerChannel(0)->m_volumeModel;
+				if (loadedTarget) { stampedFrames = automation->latencyFrames(); }
+			}
+		}
+
+		if (g_projectLoadEffect != nullptr)
+		{
+			EffectChain& chain = Engine::mixer()->mixerChannel(0)->m_fxChain;
+			chain.removeEffect(g_projectLoadEffect);
+			delete g_projectLoadEffect;
+			g_projectLoadEffect = nullptr;
+		}
+		latency.setEnabled(false);
+		song->clearProject();
+
+		QVERIFY(saved);
+		QVERIFY(loadedTarget);
+		QCOMPARE(stampedFrames, 64);
+	}
 
 	//! Acceptance 1 (the default, no explicit start point): times before the
 	//! first node read the authored parameter's initial value, not zero - and
@@ -460,6 +521,41 @@ private slots:
 		QCOMPARE(reloaded->valueAt(TimePos(50)), atNodeBefore);
 		QCOMPARE(reloaded->valueAt(TimePos(125)), interpolatedBefore);
 		QCOMPARE(reloaded->valueAt(TimePos(300)), heldBefore);
+	}
+
+	//! BUG 19 (new-p10-510): writeBlockRamp() must never build knots from a
+	//! non-finite framesPerTick. It used to reject only "<= 0", so a NaN got
+	//! through: every comparison with NaN is false, the tick loop never reached
+	//! its break, and the int conversions of the NaN positions were undefined.
+	//! Both non-finite values now build no ramp at all, while a finite tick still
+	//! builds the block's knots (the positive control, so the empty result is not
+	//! just a clip without automation).
+	void aNonFiniteFramesPerTickBuildsNoRamp_data()
+	{
+		QTest::addColumn<double>("framesPerTick");
+		QTest::newRow("infinite") << std::numeric_limits<double>::infinity();
+		QTest::newRow("nan") << std::numeric_limits<double>::quiet_NaN();
+	}
+
+	void aNonFiniteFramesPerTickBuildsNoRamp()
+	{
+		QFETCH(double, framesPerTick);
+		Song* song = Engine::getSong();
+		const f_cnt_t frames = Engine::audioEngine()->framesPerPeriod();
+		FloatModel model{kParamInit, 0.0f, 1.0f, 0.001f};
+		AutomationTrack track(song);
+		AutomationClip* clip = laterFirstNodeClip(track, model);
+		QVERIFY(firstNodeIsAtTick50(clip));
+
+		AutomationRamp finite;
+		clip->writeBlockRamp(finite, clip->startPosition(), frames,
+			static_cast<double>(Engine::framesPerTick()), 0);
+		QVERIFY(finite.knotCount() > 0);
+
+		AutomationRamp ramp;
+		clip->writeBlockRamp(ramp, clip->startPosition(), frames, framesPerTick, 0, &model);
+		QCOMPARE(ramp.knotCount(), 0);
+		QCOMPARE(ramp.refusals(), std::uint32_t{0});
 	}
 
 private:

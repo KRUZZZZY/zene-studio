@@ -71,7 +71,9 @@ const QSet<QString>& localIds()
 		QStringLiteral("plugin.preset_rename"), QStringLiteral("project.save"), QStringLiteral("project.save_version"),
 		QStringLiteral("project.save_as_template"), QStringLiteral("project.export_midi"), QStringLiteral("chain.save"),
 		QStringLiteral("chain.remove"), QStringLiteral("chain.rename"), QStringLiteral("scale.define"),
+		// Q050-217.1: the controller's bindings are the machine's, like the launcher's.
 		QStringLiteral("session.bind"), QStringLiteral("session.unbind"), QStringLiteral("session.setlist"),
+		QStringLiteral("session.bind_command"), QStringLiteral("session.unbind_command"),
 		QStringLiteral("controller.template_save"), QStringLiteral("controller.template_delete"),
 		QStringLiteral("track.preset_save"), QStringLiteral("meter.arm"), QStringLiteral("record.journal_begin"),
 		QStringLiteral("record.journal_update"), QStringLiteral("record.journal_finish")};
@@ -136,9 +138,12 @@ bool arrayPathLike(const QJsonArray& array, int depth)
 
 bool pathLike(const QJsonValue& value, int depth)
 {
-	// Bounded: a hostile peer's deeply nested arguments cost at most four levels here, and the
-	// registry's own schema check refuses what the command does not declare.
-	if (depth > 4) { return false; }
+	// Bounded, and fail closed: a hostile peer's deeply nested arguments cost at most four
+	// levels of inspection here, and anything deeper is treated as path-like rather than
+	// waved through - the registry validates each command's own schema, but a wrapper
+	// command may forward nested arguments to a subcommand that reads a file, and only
+	// this walk stands between that and the host.
+	if (depth > 4) { return true; }
 	if (value.isArray()) { return arrayPathLike(value.toArray(), depth); }
 	if (!value.isObject()) { return false; }
 	const QJsonObject object = value.toObject();

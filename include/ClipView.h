@@ -27,6 +27,7 @@
 
 #include <optional>
 
+#include <QHash>
 #include <QVector>
 
 #include "ModelView.h"
@@ -165,6 +166,7 @@ protected:
 	void contextMenuAction( ContextMenuAction action );
 	void dragEnterEvent( QDragEnterEvent * dee ) override;
 	void dropEvent( QDropEvent * de ) override;
+	bool event( QEvent * event ) override;
 	void mousePressEvent( QMouseEvent * me ) override;
 	void mouseMoveEvent( QMouseEvent * me ) override;
 	void mouseReleaseEvent( QMouseEvent * me ) override;
@@ -212,7 +214,9 @@ private:
 	Action m_action;
 	QPoint m_initialMousePos;
 	QPoint m_initialMouseGlobalPos;
-	QVector<TimePos> m_initialOffsets;
+	//! Offsets from the grabbed clip, keyed by clip: the selection may hold other
+	//! selectableObjects, so a positional index need not name the same clip here.
+	QHash<Clip *, TimePos> m_initialOffsets;
 
 	TextFloat * m_hint;
 

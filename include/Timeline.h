@@ -26,6 +26,10 @@
 
 #include <QObject>
 
+#include <atomic>
+#include <cstdint>
+#include <cstring>
+
 #include "AudioEngine.h"
 #include "Engine.h"
 #include "JournallingObject.h"
@@ -49,27 +53,58 @@ public:
 
 	auto ticks() const -> tick_t { return m_pos.getTicks(); }
 
-	//! Forcefully sets the current ticks, resets the frame offset, and sets the elapsed seconds based on the global position (ignoring potential mid-song tempo changes)
+	//! Forcefully sets the current ticks, resets the frame offset, and sets the elapsed seconds from the tempo
+	//! map's tick-to-seconds conversion - the time the map's own integration gives at that tick, not one
+	//! frame-per-tick rate over the whole song. Without an active map that conversion is the single global
+	//! rate this class has always used.
 	//! Unless `jumped` is passed as false, this function will emit the `positionJumped` signal to allow other widgets to update accordingly.
 	void setTicks(tick_t ticks, bool jumped = true)
 	{
 		m_pos.setTicks(ticks);
 		m_frameOffset = 0;
-		m_elapsedSeconds = ticks * Engine::framesPerTick() / Engine::audioEngine()->outputSampleRate();
+		publishPlayHead();
+		m_elapsedSeconds = elapsedSecondsFor(ticks);
 		if (jumped) { emit positionJumped(); }
 		emit positionChanged();
 	}
 
-	//! Advances the current timeline position by a certain number of ticks, in addition to updating the elapsed time based on the current tempo.
+	//! Advances the current timeline position by a certain number of ticks, integrating the tempo map: with an
+	//! ACTIVE map the elapsed time becomes the map's own value at the tick reached, so a tempo change crossed
+	//! by this advance (one block's worth of ticks, Song::process) is integrated instead of being applied at the
+	//! rate the block started with. Without an active map the elapsed time grows by this advance at the single
+	//! global rate, exactly as it always has.
+	//!
+	//! The frame offset still belongs to the tick left behind, so playHead() keeps the pair published before this
+	//! call until setFrameOffset() gives the new tick its offset (Song::processNextBuffer does, on the next line).
 	void incrementTicks(tick_t increment)
 	{
 		m_pos.setTicks(ticks() + increment);
-		m_elapsedSeconds += increment * Engine::framesPerTick() / Engine::audioEngine()->outputSampleRate();
+		m_elapsedSeconds = advancedElapsedSeconds(increment);
 		emit positionChanged();
 	}
 
 	auto frameOffset() const -> float { return m_frameOffset; }
-	void setFrameOffset(const float frame) { m_frameOffset = frame; }
+	void setFrameOffset(const float frame) { m_frameOffset = frame; publishPlayHead(); }
+
+	//! The tick and the frame offset inside it, as they were published TOGETHER.
+	struct PlayHead
+	{
+		tick_t ticks = 0;
+		float frameOffset = 0;
+	};
+	/*! The play head for a reader on another thread (the control surface's telemetry). ticks() and frameOffset()
+	 *  are two fields the audio thread writes one after the other: a reader between the two writes paired the
+	 *  NEW tick with the offset the OLD tick had reached - up to a whole tick ahead - and its next read went
+	 *  backwards. This is one atomic word, so the pair is always one the engine really was at. */
+	auto playHead() const noexcept -> PlayHead
+	{
+		const std::uint64_t word = m_playHead.load(std::memory_order_relaxed);
+		const auto offsetBits = static_cast<std::uint32_t>(word);
+		PlayHead head;
+		head.ticks = static_cast<tick_t>(static_cast<std::uint32_t>(word >> 32));
+		std::memcpy(&head.frameOffset, &offsetBits, sizeof(offsetBits));
+		return head;
+	}
 
 	auto loopBegin() const -> TimePos { return m_loopBegin; }
 	auto loopEnd() const -> TimePos { return m_loopEnd; }
@@ -107,9 +142,20 @@ public:
 	//! True when the region is worth writing: armed, or holding a non-empty
 	//! range. False for a timeline that has never punched, which is what keeps
 	//! such a project's saved bytes identical to what it has always had.
+	//!
+	//! "Never punched" is the pristine default and ONLY that: disarmed, with
+	//! both endpoints on the origin. tick_t is signed (LmmsTypes.h) and both
+	//! writers install whatever range they are handed - setPunchRange from the
+	//! GUI or a command, loadSettings verbatim from the file - so asking `> 0`
+	//! per endpoint answered "default" for a region that lies at or before the
+	//! origin ([-10, 0), the range a file carrying punch0pos="-10" produces).
+	//! saveSettings then dropped a region the timeline still held, and
+	//! clearPunch() - whose early return is correct only for the pristine
+	//! default - left it in place, so such a region neither round-tripped nor
+	//! could be taken back off (BUGS new-p8-245).
 	bool shouldPersistPunch() const
 	{
-		return m_punchEnabled || m_punchBegin > 0 || m_punchEnd > 0;
+		return m_punchEnabled || m_punchBegin != 0 || m_punchEnd != 0;
 	}
 	//! Sets the range (normalised, as setLoopPoints is), keeping the arm flag.
 	void setPunchRange(tick_t begin, tick_t end);
@@ -140,6 +186,22 @@ protected:
 	void loadSettings(const QDomElement& element) override;
 
 private:
+	/*! Seconds from tick 0 to \a ticks for setTicks(): the tempo map's own
+	 *  integration when the song carries an ACTIVE map, and this class's single
+	 *  global rate - byte for byte the arithmetic setTicks() has always used -
+	 *  when it does not. Defined in src/core/Timeline.cpp, where the map behind
+	 *  the song is reachable. Allocation-free, lock-free and bounded: setTicks()
+	 *  is reached from the render thread (Song::enforceLoop wraps the loop there). */
+	double elapsedSecondsFor(tick_t ticks) const;
+
+	/*! The same, one advance later: seconds at the tick just reached, from the map
+	 *  when it is active (so a change crossed by \a increment is integrated), and
+	 *  otherwise this class's own accumulation - `m_elapsedSeconds` plus
+	 *  \a increment at the single global rate, unchanged. Called from
+	 *  incrementTicks(), which Song::process runs on the RENDER thread once per
+	 *  block that completes a tick, so it obeys the same rules as above. */
+	double advancedElapsedSeconds(tick_t increment) const;
+
 	TimePos m_loopBegin = TimePos{0};
 	TimePos m_loopEnd = TimePos{DefaultTicksPerBar};
 	bool m_loopEnabled = false;
@@ -151,6 +213,16 @@ private:
 	TimePos m_pos = TimePos{0};
 
 	float m_frameOffset = 0;
+	//! (ticks << 32) | the frame offset's bits: playHead(). One relaxed store, no lock (the realtime rule).
+	std::atomic<std::uint64_t> m_playHead{0};
+
+	void publishPlayHead() noexcept
+	{
+		std::uint32_t offsetBits = 0;
+		std::memcpy(&offsetBits, &m_frameOffset, sizeof(offsetBits));
+		m_playHead.store((static_cast<std::uint64_t>(static_cast<std::uint32_t>(m_pos.getTicks())) << 32) | offsetBits,
+			std::memory_order_relaxed);
+	}
 
 	double m_elapsedSeconds = 0;
 

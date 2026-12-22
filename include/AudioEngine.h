@@ -44,18 +44,22 @@
 #include "LmmsTypes.h"
 #include "SampleFrame.h"
 #include "LocklessList.h"
+#include "MpscQueue.h"
 #include "AudioEngineProfiler.h"
 #include "MasterLoudnessTap.h"
 #include "PunchWindow.h"
+#include "RenderDiagnostics.h"
 #include "PlayHandle.h"
 #include "AudioWideInputStage.h"
 #include "HardwareOutputBus.h"
 #include "MultiTrackRecorder.h"
 #include "RetroAudioCapture.h"
+#include "SamplerTakeRecorder.h"
 #include "SampleFrameRingBuffer.h"
 
 #ifdef LMMS_TESTING
 class AudioBusPlayHandleQueueTest;
+class AudioBusEditRefusalTest;
 class ArrangeToolsTest;
 #endif
 
@@ -69,6 +73,7 @@ class SampleBuffer;
 class SamplePlayHandle;
 class Track;
 class AutomatableModel;
+class Song;
 
 constexpr f_cnt_t MINIMUM_BUFFER_SIZE = 32;
 constexpr f_cnt_t DEFAULT_BUFFER_SIZE = 256;
@@ -216,9 +221,66 @@ public:
 
 
 	// audio-bus-handle-stuff
+	//! Registers a bus with the engine.
+	//!
+	//! REALTIME-SAFE (cluster new-p15-253). The registration takes the model lock and grows
+	//! the bus list, and neither may happen on the audio path. A bus created on the render path
+	//! is linked onto the engine's registration stack (intrusive, lock-free, no allocation), and
+	//! the control thread registers it on its next service tick. The control thread registers a
+	//! bus inline, under the model lock.
 	void addAudioBusHandle(AudioBusHandle* busHandle);
 
+	//! Removes a bus from the engine.
+	//!
+	//! REALTIME-SAFE (cluster new-p15-253). The render owner removes the bus under the model lock
+	//! it holds for the period; the control thread removes it under the model lock; a render worker
+	//! links it onto the retirement stack, because the model lock belongs to the render owner, which
+	//! waits for that worker - taking it here would deadlock. The control-thread service removes it
+	//! on its next tick.
 	void removeAudioBusHandle(AudioBusHandle* busHandle);
+
+	//! Destroys a bus whose owner is a play handle (the standalone sample bus).
+	//!
+	//! REALTIME-SAFE (cluster new-p15-253). On the audio path the bus is linked onto the retirement
+	//! stack; the control-thread service removes it and frees it once no registration or port link
+	//! still points at it. On the control thread the bus is freed at once unless a link holds it.
+	void destroyAudioBusHandle(AudioBusHandle* busHandle);
+
+	//! How many bus registrations the audio path linked for the control thread (diagnostics,
+	//! cluster new-p15-253).
+	std::uint64_t deferredAudioBusHandleRegistrations() const noexcept
+	{
+		return m_deferredAudioBusHandleRegistrations.load(std::memory_order_relaxed);
+	}
+	//! How many published buses could not be linked. Stays 0: the links are intrusive, so a
+	//! registration cannot be refused for lack of room (diagnostics).
+	std::uint64_t droppedAudioBusHandleRegistrations() const noexcept
+	{
+		return m_droppedAudioBusHandleRegistrations.load(std::memory_order_relaxed);
+	}
+	//! How many retirements could not be recorded. Stays 0 for the same reason (diagnostics).
+	std::uint64_t droppedAudioBusHandleRetirements() const noexcept
+	{
+		return m_droppedAudioBusHandleRetirements.load(std::memory_order_relaxed);
+	}
+	//! How many buses the engine kept alive because a link still pointed at them, until the
+	//! control thread could free them (diagnostics, cluster new-p15-253).
+	std::uint64_t heldAudioBusHandleFrees() const noexcept
+	{
+		return m_heldAudioBusHandleFrees.load(std::memory_order_relaxed);
+	}
+
+	//! Asks the control thread to apply the device port state of a bus. A realtime thread only links
+	//! the bus onto the port-update stack; the wanted state is read by the control thread, so repeated
+	//! requests coalesce. The control thread calls the device.
+	void requestDevicePortUpdate(AudioBusHandle* busHandle, bool enable);
+
+	//! Brings the device port in line with what the bus wants. Control thread.
+	void applyDevicePortState(AudioBusHandle* busHandle);
+
+	//! The control-thread bus service: the single point that registers, removes, frees and applies
+	//! the device port of buses. The play-handle capacity timer runs it, on the control thread.
+	void serviceAudioBusHandlesOnControlThread();
 
 	//! Read-only view of the registered handles (#605). The audio thread
 	//! iterates this under m_changeMutex (see renderStageEffects), which is the
@@ -332,6 +394,20 @@ public:
 	{
 		return m_profiler.detailLoad(type);
 	}
+
+	//! Q050-074.1: how many periods the engine has started rendering - the clock SynthesisLoad::percent() reads.
+	std::uint64_t renderedPeriods() const noexcept { return m_renderedPeriods.load(std::memory_order_relaxed); }
+	//! Project sample position of the period's first frame, or the arrangement cursor while stopped.
+	//! Song publishes it before the render jobs start, after resolving tick and loop boundaries.
+	std::int64_t periodStartProjectFrame() const noexcept
+	{
+		return m_periodStartProjectFrame.load(std::memory_order_relaxed);
+	}
+	//! Q050-074.1: the render periods that missed their deadline, at their song positions (not backend xruns).
+	const LatePeriodLog& latePeriods() const noexcept { return m_latePeriods; }
+	//! gui-1211: the kernel thread id of the thread that rendered the last period (0 before the first), for
+	//! readRenderThreadTotals() on a non-audio thread.
+	int renderThreadId() const noexcept { return m_renderThreadId.load(std::memory_order_relaxed); }
 
 	sample_rate_t baseSampleRate() const { return m_baseSampleRate; }
 
@@ -461,6 +537,11 @@ public:
 	RetroAudioCapture& retroCapture() noexcept { return m_retroCapture; }
 	const RetroAudioCapture& retroCapture() const noexcept { return m_retroCapture; }
 
+	//! 0.5.0 L10 (Q050-156): the input take being recorded straight into a sampler
+	//! instrument (AudioFileProcessor / SlicerT). Idle unless one is in hand.
+	SamplerTakeRecorder& samplerTakeRecorder() noexcept { return m_samplerTakeRecorder; }
+	const SamplerTakeRecorder& samplerTakeRecorder() const noexcept { return m_samplerTakeRecorder; }
+
 	/**
 	 * @returns The internal buffer size used by audio plugins and other processing done within the audio engine.
 	 * Its value is @ref DEFAULT_BUFFER_SIZE or @ref framesPerAudioBuffer(), whichever is lower.
@@ -491,9 +572,15 @@ public:
 	/*! A device (re)start: the capture path has delivered nothing yet, and the
 	 *  next device publishes its own blocks. The wide-path flag follows it, so
 	 *  a device that does not use the wide path at all drains the stereo ring
-	 *  on its own (cluster 3705). */
+	 *  on its own (cluster 3705). The frames staged before the stop go too
+	 *  (cluster new-p14-402): the next render must not take them as new input.
+	 *  Called by AudioDevice::startProcessing, which follows stopProcessing(): that call has
+	 *  waited out every open backend callback (AudioDevice::CallbackScope), so no render and no
+	 *  capture publish is running and neither staging ring is being read or written here. */
 	void resetInputStream()
 	{
+		if (m_inputStage != nullptr) { m_inputStage->discardStaged(); }
+		if (m_wideInputStage != nullptr) { m_wideInputStage->discardStaged(); }
 		m_inputStreamStarted.store(false, std::memory_order_relaxed);
 		m_captureWideInUse.store(false, std::memory_order_relaxed);
 	}
@@ -602,7 +689,9 @@ public:
 	//! guard through requestChangeInModel(). A test uses it to prove a topology
 	//! rebuild excludes the audio thread for its whole duration; it is not a
 	//! product query (the render thread takes m_changeMutex directly).
-	bool isChangeInModelHeld() const noexcept { return s_changeInModelDepth > 0; }
+	//! Out of line: MSVC rejects a thread_local data member of a dllexport class
+	//! (C2492), so the depth lives in AudioEngine.cpp.
+	bool isChangeInModelHeld() const noexcept;
 
 	/*! Test-only: takes the change lock like requestChangeInModel(), but
 	 *  reports a CONTENDED acquisition through @a contendedProbe - the probe is
@@ -622,6 +711,8 @@ public:
 #endif
 
 	static bool isAudioDevNameValid(QString name);
+	//! The MIDI clients this build can run, by the names the config file selects them with (the test one is left out).
+	static QStringList midiClientNames();
 	static bool isMidiDevNameValid(QString name);
 
 	//! @returns true if sanitization of inf/nan values is enabled
@@ -640,9 +731,20 @@ private:
 	struct SampleVoicePool;
 	void serviceSampleVoicePoolOnControlThread() noexcept;
 	void disposePlayHandle(PlayHandle* handle, bool realtime) noexcept;
+	//! Cluster new-p17-223: the bus refused \a handle's add. Off the realtime thread the handle is disposed now;
+	//! on it, a pooled voice or a handed-over handle is released in place and anything else is parked, still in
+	//! its reserved staging element, on m_refusedPlayHandles for reclaimRefusedPlayHandles(). Cannot fail.
+	void refuseStagedPlayHandle(PlayHandle* handle, LocklessList<PlayHandle*>::Element* staged) noexcept;
+	//! Control thread only: disposes every parked refused handle and frees its staging element.
+	void reclaimRefusedPlayHandles() noexcept;
 	struct AutomatableModelRegistry;
+	//! Cluster 4599: the JACK backend re-reads the device's figures through
+	//! refreshRecordingLatency() when its server renegotiates the period under a running engine. The
+	//! backend posts that refresh to the control thread; no JACK callback touches the engine itself.
+	friend class AudioJack;
 #ifdef LMMS_TESTING
 	friend class ::AudioBusPlayHandleQueueTest;
+	friend class ::AudioBusEditRefusalTest;
 	// The track-version regression reads the change mutex directly: it is the
 	// lock the audio thread takes, and a test needs to see whether a model
 	// edit runs inside it.
@@ -718,9 +820,34 @@ private:
 	MidiClient * tryMidiClients();
 
 	void renderStageNoteSetup();
+	void publishPeriodStartProjectFrame(Song& song) noexcept;
 	void renderStageInstruments();
 	void renderStageEffects();
 	void renderStageMix();
+	//! Q050-074.1: folds STAGE 1's per-track synthesis time into each track's SynthesisLoad (render thread).
+	void foldSynthesisLoads(std::uint64_t period) noexcept;
+	//! Q050-074.1: records the period just rendered in m_latePeriods when it took longer than it lasts.
+	void noteLatePeriod() noexcept;
+
+	//! Removes a bus from the bus list. The caller holds the model lock.
+	void eraseAudioBusHandle(AudioBusHandle* busHandle);
+	//! Grows the bus list, keeping room for the buses the control-thread add path registers. The caller holds the model lock.
+	void reserveAudioBusHandleCapacity();
+	//! Service phase 1. Takes the registration stack; under the model lock, registers each bus
+	//! still pending (prepares its storage, appends it). A bus retired meanwhile is marked handled.
+	void serviceRegistrations();
+	//! Service phase 2. Takes the retirement stack; removes each bus from the list. Frees a bus
+	//! that is to be freed and has no link left; keeps any other bus for the next tick.
+	void serviceRetirements();
+	//! Service phase 3. Takes the port-update stack; applies the wanted state of each bus still in
+	//! the list, and removes the applied port of a bus that is no longer in it.
+	void servicePortUpdates();
+	//! Links a bus onto the retirement stack with a state (RetirementRemove or RetirementRemoveAndFree).
+	//! A bus is on that stack at most once: a later request only raises its state.
+	void linkRetirement(AudioBusHandle* busHandle, std::uint8_t state);
+	//! Control thread. Removes a bus from the list and frees it now, unless a link still points at it:
+	//! then the retirement stack frees it on a later service tick.
+	void releaseAudioBusHandle(AudioBusHandle* busHandle);
 
 
 	void swapBuffers();
@@ -730,6 +857,30 @@ private:
 	bool m_renderOnly;
 
 	std::vector<AudioBusHandle*> m_audioBusHandles;
+
+	//! The room the bus list keeps for the buses the audio path may register before the next
+	//! service tick. The list only grows on the control thread.
+	static constexpr std::size_t PendingAudioBusHandleCapacity = 64;
+
+	//! Control-thread activation stacks (cluster new-p15-253). Each is an intrusive, lock-free stack
+	//! over the buses' own links: a realtime thread pushes (no allocation, no lock), and only the
+	//! control thread takes a whole stack (one consumer).
+	std::atomic<AudioBusHandle*> m_registrationHead{nullptr};
+	std::atomic<AudioBusHandle*> m_retirementHead{nullptr};
+	std::atomic<AudioBusHandle*> m_portUpdateHead{nullptr};
+
+	//! Retirement states of a bus (AudioBusHandle::m_retirement).
+	static constexpr std::uint8_t RetirementRemove = 1;        //!< remove from the bus list
+	static constexpr std::uint8_t RetirementRemoveAndFree = 2; //!< remove from the bus list, then free
+
+	//! Buses whose registration the audio path linked for the control thread (diagnostics).
+	std::atomic<std::uint64_t> m_deferredAudioBusHandleRegistrations{0};
+	//! Stays 0: the intrusive links cannot be exhausted (diagnostics).
+	std::atomic<std::uint64_t> m_droppedAudioBusHandleRegistrations{0};
+	//! Stays 0 for the same reason (diagnostics).
+	std::atomic<std::uint64_t> m_droppedAudioBusHandleRetirements{0};
+	//! Buses kept alive because a link still pointed at them (diagnostics).
+	std::atomic<std::uint64_t> m_heldAudioBusHandleFrees{0};
 
 	f_cnt_t m_framesPerAudioBuffer;
 	//! R2.2: the cached round trip; the audio thread reads it when a take starts.
@@ -783,11 +934,24 @@ private:
 	//! taken by the render thread before the song advances (renderStageNoteSetup).
 	double m_periodStartFrame = 0.0;
 	bool m_periodSongPlaying = false;
+	std::uint64_t m_periodStartOwnNanos = 0;   //!< gui-1211: the render thread's job-queue totals when the period began
+	std::uint64_t m_periodStartSpinNanos = 0;
+	std::atomic<int> m_renderThreadId{0};      //!< gui-1211: the kernel thread id of whoever rendered last (0: none yet)
+	//! Q050-074.1: the same start as a song tick (the late-period mark's position).
+	tick_t m_periodStartTick = 0;
+	//! The first frame on the arrangement timeline, integrated through the tempo map for plug-in transport.
+	std::atomic<std::int64_t> m_periodStartProjectFrame{0};
 
 	//! Retrospective AUDIO capture (feature row 16). Its ring is allocated in
 	//! this object's constructor - i.e. off the audio thread - and the audio
 	//! thread's cost while it is disarmed is one relaxed atomic load per period.
 	RetroAudioCapture m_retroCapture;
+
+	//! 0.5.0 L10 (Q050-156): the take a sampler instrument (AudioFileProcessor /
+	//! SlicerT) records from the input bus. Its ring is made by arm() on the
+	//! control thread; the audio thread's cost while idle is one relaxed atomic
+	//! load per period (include/SamplerTakeRecorder.h).
+	SamplerTakeRecorder m_samplerTakeRecorder;
 
 	std::unique_ptr<SampleFrame[]> m_outputBufferRead;
 	std::unique_ptr<SampleFrame[]> m_outputBufferWrite;
@@ -824,6 +988,10 @@ private:
 	std::unique_ptr<SampleVoicePool> m_sampleVoicePool;
 	// place where new playhandles are added temporarily
 	LocklessList<PlayHandle *> m_newPlayHandles;
+	//! Cluster new-p17-223: handles a realtime producer had refused by their bus, each still in the
+	//! m_newPlayHandles element it reserved (linked through next). Lock-free push; the control thread
+	//! takes the whole stack in reclaimRefusedPlayHandles().
+	std::atomic<LocklessList<PlayHandle*>::Element*> m_refusedPlayHandles{nullptr};
 	ConstPlayHandleList m_playHandlesToRemove;
 
 	float m_masterGain;
@@ -845,6 +1013,9 @@ private:
 	QString m_midiClientName;
 
 	AudioEngineProfiler m_profiler;
+	//! Q050-074.1: the render thread's period count and its late periods (RenderDiagnostics.h).
+	std::atomic<std::uint64_t> m_renderedPeriods{0};
+	LatePeriodLog m_latePeriods;
 
 	bool m_clearSignal;
 	std::atomic<bool> m_sanitizationEnabled = false;
@@ -852,11 +1023,6 @@ private:
 
 	std::recursive_mutex m_changeMutex;
 	std::atomic<int> m_modelChangeWaiters{0};
-#ifdef LMMS_TESTING
-	//! Nesting depth of requestChangeInModel() on the calling thread (the guard
-	//! is recursive). Only read by isChangeInModelHeld() in tests.
-	static thread_local int s_changeInModelDepth;
-#endif
 	std::atomic<AutomatableModelRegistry*> m_automatableModelRegistry{nullptr};
 	std::atomic<std::uint64_t> m_registeredAutomatableModelCount{0};
 	std::atomic<std::uint64_t> m_automatableModelRegistrationFailures{0};
@@ -871,6 +1037,7 @@ private:
 	friend class AudioBusHandle;
 	friend class AudioEngineWorkerThread;
 	friend class ProjectRenderer;
+	friend class Song;
 } ;
 
 } // namespace lmms

@@ -119,6 +119,48 @@ bool matchesFrom(const QDomElement& element, const AssetElement& spec,
 	return ref.raw == from || (ref.resolved && ref.path == fromForward);
 }
 
+/*! How many references the document carries, counted exactly as the scan
+ *  counts them (ControlProjectAssets.cpp's collectReferences: a matching
+ *  asset element with a non-empty path attribute), stopping past the cap.
+ *  One definition of "reference" for both halves, so a project the scan
+ *  refuses cannot be relinked instead. */
+int countReferences(const QDomElement& parent, const QString& parentChain)
+{
+	int count = 0;
+	for (QDomElement element = parent.firstChildElement(); !element.isNull();
+		element = element.nextSiblingElement())
+	{
+		if (count > MaxProjectAssetReferences) { return count; }
+		const QString tag = element.tagName();
+		for (const AssetElement& spec : kAssetElements)
+		{
+			if (!elementMatches(spec, tag, parentChain)) { continue; }
+			if (!element.hasAttribute(QLatin1String(spec.attribute))) { continue; }
+			if (element.attribute(QLatin1String(spec.attribute)).isEmpty()) { continue; }
+			++count;
+		}
+		const QString chain = parentChain.isEmpty() ? tag : parentChain + QLatin1Char('/') + tag;
+		count += countReferences(element, chain);
+	}
+	return count;
+}
+
+//! Enforce the scan's reference limit before rewriting anything, even for a dry run.
+bool readRelinkDocument(const QString& projectPath, QDomDocument* document, QString* format,
+	ControlResult* error)
+{
+	if (!readProjectDocument(projectPath, document, format, error)) { return false; }
+	if (countReferences(document->documentElement(), QString()) > MaxProjectAssetReferences)
+	{
+		*error = ControlResult::failure(ControlErrorKind::Refused,
+			QStringLiteral("%1 carries more than %2 file references, the most this verb reports "
+				"in one answer; nothing was rewritten")
+				.arg(projectPath).arg(MaxProjectAssetReferences));
+		return false;
+	}
+	return true;
+}
+
 /*! The rewrite walk: every reference that is the one the caller named gets
  *  \a stored written into its attribute. Everything else is left as read. */
 void collectReferencesAndRewrite(const QDomElement& parent, const QString& parentChain,
@@ -144,6 +186,24 @@ void collectReferencesAndRewrite(const QDomElement& parent, const QString& paren
 		const QString chain = parentChain.isEmpty() ? tag : parentChain + QLatin1Char('/') + tag;
 		collectReferencesAndRewrite(element, chain, projectDir, from, fromForward, stored, out);
 	}
+}
+
+/*! Refuses a relink whose rewritten document would pass the bound the read half
+ *  refuses at (documentSizeCap(): the file on disk, and for a .mmpz the expanded
+ *  size it declares and actually inflates to - readProjectDocument,
+ *  ControlProjectAssetsDocument.cpp). \a aspect names the size that would pass
+ *  ("an expanded document", "a stored file", ...). The produced bytes and their
+ *  hash are cleared, so a refusal never hands back a document to write. */
+bool refuseRelinkOverCap(const QString& projectPath, qint64 producedBytes, const QString& aspect,
+	ProjectAssetRelink* out, ControlResult* error)
+{
+	out->bytes.clear();
+	out->sha256.clear();
+	*error = ControlResult::failure(ControlErrorKind::Refused,
+		QStringLiteral("relinking %1 would produce %2 of %3 bytes, over the %4-byte limit "
+			"this verb reads; the rewritten project was not written and %1 is unchanged")
+			.arg(projectPath, aspect).arg(producedBytes).arg(documentSizeCap()));
+	return false;
 }
 
 //! Writes the rewritten document, or (dry run) reports it without writing.
@@ -195,7 +255,7 @@ bool controlRelinkProjectAsset(const QString& projectPath, const QString& from, 
 
 	QDomDocument document;
 	QString format;
-	if (!readProjectDocument(projectPath, &document, &format, error)) { return false; }
+	if (!readRelinkDocument(projectPath, &document, &format, error)) { return false; }
 
 	const QString projectDir = QFileInfo(projectPath).absolutePath();
 	collectReferencesAndRewrite(document.documentElement(), QString(), projectDir, from,
@@ -208,12 +268,36 @@ bool controlRelinkProjectAsset(const QString& projectPath, const QString& from, 
 		return false;
 	}
 
-	out->bytes = serialiseDocument(&document);
+	// The rewritten document must stay inside the bound the read half refuses at.
+	// Re-serialising a compact near-cap project pretty-prints it, and the stored
+	// value can be wider than the raw it replaces, so a readable input can
+	// rewrite over the cap; writing that would leave a project this verb itself
+	// refuses to open again. Refused before the write - in a dry run too, so a
+	// preview never promises a result the same call would then refuse to write.
+	const qint64 cap = documentSizeCap();
+	const QByteArray xml = serialiseDocument(&document);
+	if (xml.size() > cap)
+	{
+		return refuseRelinkOverCap(projectPath, xml.size(),
+			format == QLatin1String("mmpz") ? QStringLiteral("an expanded document")
+				: QStringLiteral("a project file"), out, error);
+	}
+	out->bytes = xml;
 	// An .mmpz is the same XML, qCompress'd (DataFile::writeFile writes exactly
 	// this for the mmpz/xptz extensions): writing the plain XML back into a
 	// .mmpz would produce a file the loader's qUncompress refuses, so the format
-	// the file arrived in is the format it leaves in.
-	if (format == QLatin1String("mmpz")) { out->bytes = qCompress(out->bytes); }
+	// the file arrived in is the format it leaves in. The stored bytes are
+	// measured against the same cap, exactly as the reader measures them first.
+	if (format == QLatin1String("mmpz"))
+	{
+		QByteArray compressed = qCompress(out->bytes);
+		if (compressed.size() > cap)
+		{
+			return refuseRelinkOverCap(projectPath, compressed.size(),
+				QStringLiteral("a stored file"), out, error);
+		}
+		out->bytes = compressed;
+	}
 	out->sha256 = controlSha256OfBytes(out->bytes);
 	return commitRelink(projectPath, dryRun, out, error);
 }

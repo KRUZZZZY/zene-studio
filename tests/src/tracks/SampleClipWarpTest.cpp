@@ -504,6 +504,41 @@ private slots:
 		drainPlayHandles(track);
 	}
 
+	//! Q050-063, the core of "editing a live warp map can race audio playback":
+	//! a pass takes ONE published generation and keeps reading it even when the
+	//! control thread commits a different map before the pass ends. The commit
+	//! reaches the next pass, never the one in flight. Deterministic: the pass
+	//! scope is the seam, so this needs no second thread and no sleep.
+	void anEditDuringAPassChangesTheNextPassNotThisOne()
+	{
+		SampleTrack track(Engine::getSong());
+		auto* clip = makeClip(track, m_rate);
+		applyWarp(*clip);
+
+		const WarpMarkers committed = clip->warpMarkers();
+		const f_cnt_t frameAtForty = clip->sourceFrameAt(atOffset(*clip, 40));
+		const WarpSnapshot pass = clip->snapshotWarp();
+		QVERIFY(pass.map() != nullptr);
+
+		const std::array<WarpMarker, 2> replacement{ WarpMarker{ 22050, 12 }, WarpMarker{ 88200, 48 } };
+		{
+			const Clip::WarpPassScope warpPass(*clip, pass);
+
+			// The control thread's edit lands while the pass is reading.
+			QVERIFY(clip->setWarpMarkers(std::span<const WarpMarker>(replacement.data(), replacement.size())));
+
+			// What the pass reads - the map and every mapping derived from it -
+			// is still the generation it took, whole.
+			QVERIFY(clip->warpMarkers() == committed);
+			QCOMPARE(N(clip->sourceFrameAt(atOffset(*clip, 40))), N(frameAtForty));
+		}
+
+		// The edit is not lost: the next pass reads the new generation.
+		QVERIFY(clip->warpMarkers() != committed);
+		QCOMPARE(N(clip->sourceFrameAt(atOffset(*clip, replacement[1].offsetTicks))),
+			N(replacement[1].sourceFrame));
+	}
+
 	//! The resampler ratio convention, pinned as a MEASUREMENT rather than a
 	//! belief - and pinned END TO END, through `Sample::play`, not at the
 	//! library boundary (tests/src/core/AudioResamplerRatioTest.cpp does that
@@ -643,6 +678,32 @@ private slots:
 
 		QCOMPARE(static_cast<int>(clip->sample().sampleRate()), 0);
 		QCOMPARE(static_cast<int>(clip->sampleLength().getTicks()), 0);
+	}
+
+	//! BUG 4 (cluster new-p16-207). A single-clip pass (_clip_num >= 0) for an index
+	//! the track does not hold went through Track::getClip(), which builds a clip at
+	//! that index and appends it to the track - on the audio thread: an allocation, a
+	//! printf and a clip the GUI can see appear mid-play. InstrumentTrack::play checks
+	//! numOfClips() first; SampleTrack now does the same, so a stale or past-the-end
+	//! index plays nothing and creates nothing. The engine is render-only here, so the
+	//! handles a wrong pass queues are cleared on this thread (no audio thread, no wait).
+	void aSingleClipIndexTheTrackDoesNotHoldCreatesNothing()
+	{
+		SampleTrack track(Engine::getSong());
+		makeClip(track, m_rate);
+		QCOMPARE(track.numOfClips(), 1);
+
+		test::resetAllocationCount();
+		test::tlCountAllocations = true;
+		const bool pastEnd = track.play(TimePos(0), 1024, 0, 1);
+		const bool farPast = track.play(TimePos(0), 1024, 0, 7);
+		test::tlCountAllocations = false;
+		Engine::audioEngine()->clearNewPlayHandles();
+
+		QVERIFY(!pastEnd);
+		QVERIFY(!farPast);
+		QCOMPARE(track.numOfClips(), 1);
+		QCOMPARE(N(test::tlAllocationCount), N(0));
 	}
 
 private:

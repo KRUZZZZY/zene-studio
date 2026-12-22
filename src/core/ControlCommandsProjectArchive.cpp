@@ -49,6 +49,9 @@
  * docs/RELEASE-NOTES-v0.3.0-alpha.md, not silently dropped.
  */
 
+#include <QDir>
+#include <QFileInfo>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonObject>
 
@@ -76,7 +79,32 @@ const char* const kRelinkMechanism = "action checkpoint: the previous bytes of t
 	"are captured before the rewrite and the recorded step writes them back, so one control.undo "
 	"restores the file byte for byte (the project's own journal does not carry a file-level edit)";
 
-QJsonObject referenceJson(const ProjectAssetReference& ref, bool withHash)
+//! How many references name the same file, by reference index: repeated clips and
+//! repeated instrument references each add one (Q050-121).
+QHash<int, int> referenceUsageCounts(const ProjectAssetScan& scan)
+{
+	QHash<QString, int> perFile;
+	for (const ProjectAssetReference& ref : scan.references)
+	{
+		if (ref.embedded) { continue; }
+		const QString key = !ref.resolved ? QStringLiteral("raw:") + ref.raw
+			: ref.exists ? QStringLiteral("file:") + QFileInfo(ref.path).canonicalFilePath()
+			: QStringLiteral("missing:") + QDir::cleanPath(ref.path);
+		++perFile[key];
+	}
+	QHash<int, int> out;
+	for (const ProjectAssetReference& ref : scan.references)
+	{
+		if (ref.embedded) { continue; }
+		const QString key = !ref.resolved ? QStringLiteral("raw:") + ref.raw
+			: ref.exists ? QStringLiteral("file:") + QFileInfo(ref.path).canonicalFilePath()
+			: QStringLiteral("missing:") + QDir::cleanPath(ref.path);
+		out.insert(ref.index, perFile.value(key));
+	}
+	return out;
+}
+
+QJsonObject referenceJson(const ProjectAssetReference& ref, bool withHash, int usageCount = 0)
 {
 	QJsonObject out;
 	out.insert(QStringLiteral("index"), ref.index);
@@ -89,6 +117,7 @@ QJsonObject referenceJson(const ProjectAssetReference& ref, bool withHash)
 	out.insert(QStringLiteral("exists"), ref.exists);
 	out.insert(QStringLiteral("embedded"), ref.embedded);
 	out.insert(QStringLiteral("missing"), ref.missing());
+	out.insert(QStringLiteral("usage_count"), usageCount);
 	out.insert(QStringLiteral("bytes"), ref.bytes);
 	out.insert(QStringLiteral("mtime_ms"), ref.mtimeMs);
 	if (!ref.error.isEmpty()) { out.insert(QStringLiteral("error"), ref.error); }
@@ -103,9 +132,10 @@ QJsonObject referenceJson(const ProjectAssetReference& ref, bool withHash)
 QJsonArray referencesJson(const ProjectAssetScan& scan, bool withHash)
 {
 	QJsonArray array;
+	const QHash<int, int> counts = referenceUsageCounts(scan);
 	for (const ProjectAssetReference& ref : scan.references)
 	{
-		array.append(referenceJson(ref, withHash));
+		array.append(referenceJson(ref, withHash, counts.value(ref.index)));
 	}
 	return array;
 }
@@ -113,9 +143,10 @@ QJsonArray referencesJson(const ProjectAssetScan& scan, bool withHash)
 QJsonArray missingJson(const ProjectAssetScan& scan)
 {
 	QJsonArray array;
+	const QHash<int, int> counts = referenceUsageCounts(scan);
 	for (const ProjectAssetReference& ref : scan.references)
 	{
-		if (ref.missing()) { array.append(referenceJson(ref, false)); }
+		if (ref.missing()) { array.append(referenceJson(ref, false, counts.value(ref.index))); }
 	}
 	return array;
 }
@@ -268,21 +299,27 @@ void registerProjectHashAssets(ControlRegistry& registry)
 // project.relink
 // ---------------------------------------------------------------------------
 
+/*! One half of a relink's recorded step: write \a bytes back to \a path. Journal
+ *  actions are `void`, so a write that fails is recorded with
+ *  recordActionRestoreFailure, and control.undo / control.redo refuse instead of
+ *  answering success over a project file that still holds the other revision. */
+void writeRelinkStep(const QString& path, const QByteArray& bytes, bool isUndo)
+{
+	ControlResult error;
+	if (controlWriteFileBytes(path, bytes, true, &error)) { return; }
+	recordActionRestoreFailure(QStringLiteral("the project file %1 was NOT %2 - %3")
+		.arg(path, isUndo ? QStringLiteral("restored") : QStringLiteral("re-relinked"),
+			error.errorMessage));
+}
+
 /*! The recorded inverse of a project-file rewrite: the revision the command
  *  replaced, put back byte for byte; the redo half re-writes what this command
  *  wrote, so a redo is the command again rather than a dropped step. */
 void recordProjectFileWrite(const QString& path, const QByteArray& previous,
 	const QByteArray& written)
 {
-	addUndoStep(
-		[path, previous]() {
-			ControlResult ignored;
-			controlWriteFileBytes(path, previous, true, &ignored);
-		},
-		[path, written]() {
-			ControlResult ignored;
-			controlWriteFileBytes(path, written, true, &ignored);
-		});
+	addUndoStep([path, previous]() { writeRelinkStep(path, previous, true); },
+		[path, written]() { writeRelinkStep(path, written, false); });
 }
 
 void registerProjectRelink(ControlRegistry& registry)
@@ -383,13 +420,13 @@ void registerProjectRelink(ControlRegistry& registry)
 		}
 
 		recordProjectFileWrite(project, previous, relink.bytes);
+		QJsonObject before{{QStringLiteral("path"), project},
+			{QStringLiteral("previous_bytes"), previous.size()},
+			{QStringLiteral("previous_sha256"), controlSha256OfBytes(previous)},
+			{QStringLiteral("previous_truncated"), previous.size() > ControlSnapshotLimit}};
+		controlInsertPreviousContent(&before, previous);
 		result.insert(QStringLiteral("__transaction"), transactionPayload(
-			QJsonObject{{QStringLiteral("path"), project},
-				{QStringLiteral("previous_bytes"), previous.size()},
-				{QStringLiteral("previous_sha256"), controlSha256OfBytes(previous)},
-				{QStringLiteral("previous_content"), QString::fromUtf8(previous.left(
-					ControlSnapshotLimit))},
-				{QStringLiteral("previous_truncated"), previous.size() > ControlSnapshotLimit}},
+			before,
 			// The inverse IS the action checkpoint recorded above, so it is
 			// advertised as the one command that replays it. Naming
 			// project.relink here advertised a command that requires `from` and

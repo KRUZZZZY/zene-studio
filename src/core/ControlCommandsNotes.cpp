@@ -27,9 +27,12 @@
 
 #include "ClipLinks.h"
 #include "ControlEdit.h"
+#include "ControlNoteShared.h"
 #include "ControlRegistry.h"
+#include "Engine.h"
 #include "MidiClip.h"
 #include "Note.h"
+#include "NoteConditions.h"
 #include "Song.h"
 
 namespace lmms
@@ -108,12 +111,14 @@ void registerNoteAdd(ControlRegistry& registry)
 		{QStringLiteral("pan"), control::numberProperty()},
 		{QStringLiteral("slide"), control::booleanProperty()},
 		{QStringLiteral("velocity"), control::numberProperty()},
+		{QStringLiteral("recur_length"), control::integerProperty(0, NoteConditions::MaxRecurLength)},
+		{QStringLiteral("recur_mask"), control::integerProperty(0, 65535)},
 	});
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) {
 		ControlResult error;
 		control::ClipRef ref;
-		MidiClip* clip = control::resolveMidiClip(args.value(QStringLiteral("clip")).toString(), &ref, &error);
+		MidiClip* clip = control::resolveNoteClip(args.value(QStringLiteral("clip")).toString(), &ref, &error);
 		if (clip == nullptr) { return error; }
 		const int before = static_cast<int>(clip->notes().size());
 		QJsonObject beforeState;
@@ -133,6 +138,10 @@ void registerNoteAdd(ControlRegistry& registry)
 		Note* added = clip->addNote(fresh, false);
 		added->setSelected(false);
 		clip->dataChanged();
+		// A note the clip did not hold a moment ago is project state: mark it edited
+		// here, on the add, so even the "not in the clip" reply below leaves the
+		// project dirty - the note WAS added, whatever the listing says.
+		markProjectEdited();
 
 		const int index = indexOfNote(clip, added);
 		if (index < 0)
@@ -175,7 +184,7 @@ void registerNoteRemove(ControlRegistry& registry)
 	cmd.handler = [](const QJsonObject& args) {
 		ControlResult error;
 		control::ClipRef ref;
-		MidiClip* clip = control::resolveMidiClip(args.value(QStringLiteral("clip")).toString(), &ref, &error);
+		MidiClip* clip = control::resolveNoteClip(args.value(QStringLiteral("clip")).toString(), &ref, &error);
 		if (clip == nullptr) { return error; }
 		int index = -1;
 		Note* note = control::resolveNote(clip, args.value(QStringLiteral("note")).toString(), &index, &error);
@@ -194,6 +203,7 @@ void registerNoteRemove(ControlRegistry& registry)
 		clip->addJournalCheckPoint();
 		clip->removeNote(note);
 		clip->dataChanged();
+		markProjectEdited();  // a note the clip no longer holds is project state
 
 		// The selection store holds the SELECTED NOTES' IDS (control::selectNotes),
 		// which travel with their notes, so this remove needs no remapping: every
@@ -236,7 +246,7 @@ void registerNoteMove(ControlRegistry& registry)
 	cmd.handler = [](const QJsonObject& args) {
 		ControlResult error;
 		control::ClipRef ref;
-		MidiClip* clip = control::resolveMidiClip(args.value(QStringLiteral("clip")).toString(), &ref, &error);
+		MidiClip* clip = control::resolveNoteClip(args.value(QStringLiteral("clip")).toString(), &ref, &error);
 		if (clip == nullptr) { return error; }
 		int index = -1;
 		Note* note = control::resolveNote(clip, args.value(QStringLiteral("note")).toString(), &index, &error);
@@ -266,7 +276,13 @@ void registerNoteMove(ControlRegistry& registry)
 
 		const QString clipText = control::clipId(ref.id);
 
-		clip->addJournalCheckPoint();
+		// A move to the tick the note already stands on changes nothing, so it takes
+		// no checkpoint - the same gate note.resize and note.velocity_set below use.
+		// The step would undo nothing and sit on top of the real edit behind it;
+		// taking it also drops the redo stack and spends the journal's byte budget
+		// on state that is already there (cluster new-p22-44).
+		const bool changed = position != previousPos;
+		if (changed) { clip->addJournalCheckPoint(); }
 		note->setPos(TimePos(position));
 		// Same follow-up calls as a piano-roll drag: re-sort, then let the clip
 		// follow its notes when it is still auto-resizing.
@@ -278,7 +294,8 @@ void registerNoteMove(ControlRegistry& registry)
 		clip->dataChanged();
 		// Row 6: a content edit to a linked clip is an edit to the whole group -
 		// the members' note lists are rebuilt from this clip's, in the same step.
-		if (clip->linkId() > 0) { ClipLinks::mirrorContent(clip); }
+		if (changed && clip->linkId() > 0) { ClipLinks::mirrorContent(clip); }
+		markProjectEdited(changed);
 
 		const int newIndex = indexOfNote(clip, note);
 		if (newIndex < 0)
@@ -293,6 +310,9 @@ void registerNoteMove(ControlRegistry& registry)
 		result.insert(QStringLiteral("note"), control::noteIdOf(note));
 		result.insert(QStringLiteral("previous_id"), previousId);
 		result.insert(QStringLiteral("position"), note->pos().getTicks());
+		// A move that changed nothing advertises no inverse: the reply says what
+		// the note holds, and no transaction claims an undo step that is not there.
+		if (!changed) { return ControlResult::success(result); }
 		QJsonObject inverseArgs;
 		inverseArgs.insert(QStringLiteral("clip"), control::clipId(ref.id));
 		// The inverse is addressed by ID too, so undoing the move finds the note
@@ -335,12 +355,14 @@ void registerNoteResize(ControlRegistry& registry)
 		{QStringLiteral("position"), control::numberProperty()},
 		{QStringLiteral("slide"), control::booleanProperty()},
 		{QStringLiteral("velocity"), control::numberProperty()},
+		{QStringLiteral("recur_length"), control::integerProperty(0, NoteConditions::MaxRecurLength)},
+		{QStringLiteral("recur_mask"), control::integerProperty(0, 65535)},
 	});
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) {
 		ControlResult error;
 		control::ClipRef ref;
-		MidiClip* clip = control::resolveMidiClip(args.value(QStringLiteral("clip")).toString(), &ref, &error);
+		MidiClip* clip = control::resolveNoteClip(args.value(QStringLiteral("clip")).toString(), &ref, &error);
 		if (clip == nullptr) { return error; }
 		int index = -1;
 		Note* note = control::resolveNote(clip, args.value(QStringLiteral("note")).toString(), &index, &error);
@@ -354,18 +376,21 @@ void registerNoteResize(ControlRegistry& registry)
 					.arg(requestedEnd).arg(static_cast<qint64>(MaxSongLength)));
 		}
 		const tick_t previous = note->length().getTicks();
+		const bool changed = requestedLength != previous;
 
-		clip->addJournalCheckPoint();
+		if (changed) { clip->addJournalCheckPoint(); }
 		note->setLength(TimePos(requestedLength));
 		clip->updateLength();
 		clip->dataChanged();
 		if (clip->linkId() > 0) { ClipLinks::mirrorContent(clip); }
+		markProjectEdited(changed);
 
 		QJsonObject result = control::noteState(note, index);
 		result.insert(QStringLiteral("clip"), control::clipId(ref.id));
 		// The note's own id (Note::id(), SPEC-stable-ids.md slice 2): a resize
 		// does not re-sort the list, but the id is still what addresses the note.
 		result.insert(QStringLiteral("note"), control::noteIdOf(note));
+		if (!changed) { return ControlResult::success(result); }
 		QJsonObject inverseArgs;
 		inverseArgs.insert(QStringLiteral("clip"), control::clipId(ref.id));
 		inverseArgs.insert(QStringLiteral("note"), control::noteIdOf(note));
@@ -406,27 +431,33 @@ void registerNoteVelocitySet(ControlRegistry& registry)
 		{QStringLiteral("pan"), control::numberProperty()},
 		{QStringLiteral("position"), control::numberProperty()},
 		{QStringLiteral("slide"), control::booleanProperty()},
+		{QStringLiteral("recur_length"), control::integerProperty(0, NoteConditions::MaxRecurLength)},
+		{QStringLiteral("recur_mask"), control::integerProperty(0, 65535)},
 	});
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) {
 		ControlResult error;
 		control::ClipRef ref;
-		MidiClip* clip = control::resolveMidiClip(args.value(QStringLiteral("clip")).toString(), &ref, &error);
+		MidiClip* clip = control::resolveNoteClip(args.value(QStringLiteral("clip")).toString(), &ref, &error);
 		if (clip == nullptr) { return error; }
 		int index = -1;
 		Note* note = control::resolveNote(clip, args.value(QStringLiteral("note")).toString(), &index, &error);
 		if (note == nullptr) { return error; }
 		const volume_t previous = note->getVolume();
+		const volume_t requested = static_cast<volume_t>(args.value(QStringLiteral("velocity")).toDouble());
+		const bool changed = requested != previous;
 
-		clip->addJournalCheckPoint();
-		note->setVolume(static_cast<volume_t>(args.value(QStringLiteral("velocity")).toDouble()));
+		if (changed) { clip->addJournalCheckPoint(); }
+		note->setVolume(requested);
 		clip->dataChanged();
 		if (clip->linkId() > 0) { ClipLinks::mirrorContent(clip); }
+		markProjectEdited(changed);
 
 		QJsonObject result = control::noteState(note, index);
 		result.insert(QStringLiteral("clip"), control::clipId(ref.id));
 		// The note's own id (Note::id(), SPEC-stable-ids.md slice 2).
 		result.insert(QStringLiteral("note"), control::noteIdOf(note));
+		if (!changed) { return ControlResult::success(result); }
 		QJsonObject inverseArgs;
 		inverseArgs.insert(QStringLiteral("clip"), control::clipId(ref.id));
 		inverseArgs.insert(QStringLiteral("note"), control::noteIdOf(note));
@@ -468,6 +499,8 @@ void registerRollGetState(ControlRegistry& registry)
 		{QStringLiteral("length"), control::numberProperty()},
 		{QStringLiteral("muted"), control::booleanProperty()},
 		{QStringLiteral("name"), control::stringProperty()},
+		{QStringLiteral("channels"), control::nullable(control::numberProperty())},
+		{QStringLiteral("layout"), control::nullable(control::stringProperty())},
 		{QStringLiteral("position"), control::numberProperty()},
 		{QStringLiteral("selected"), control::booleanProperty()},
 		{QStringLiteral("selected_notes"), control::arrayProperty()},
@@ -482,7 +515,7 @@ void registerRollGetState(ControlRegistry& registry)
 		}
 		ControlResult error;
 		control::ClipRef ref;
-		MidiClip* clip = control::resolveMidiClip(id, &ref, &error);
+		MidiClip* clip = control::resolveNoteClip(id, &ref, &error);
 		if (clip == nullptr) { return error; }
 		return ControlResult::success(control::rollState(ref));
 	};

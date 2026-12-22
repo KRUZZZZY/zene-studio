@@ -49,6 +49,7 @@
 // sandbox's int codes cannot silently drift from wasmtime's enum.
 #include <wasmtime/trap.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -230,6 +231,129 @@ private:
 	bool m_held = false;
 	bool m_released = false;
 };
+
+/*! Holds one queued block on the pool lane, so a test can imitate a module
+ * that takes longer than one audio period without racing anything: the lane
+ * stops in the worker's per-block seam
+ * (WasmWorker::setProcessBlockTestHook) right before the held block runs, and
+ * stays there until the test releases it. The block the effect submitted
+ * before the hold therefore misses the call it was due in - observed, not
+ * timed. Like ModuleLoadGate, the only timeout is the safety net that turns
+ * a seam that never fires into a failed assertion instead of a hang.
+ */
+class BlockProcessGate
+{
+public:
+	BlockProcessGate()
+	{
+		WasmWorker::setProcessBlockTestHook(&BlockProcessGate::onProcessBlock, this);
+	}
+
+	~BlockProcessGate()
+	{
+		release();
+		WasmWorker::setProcessBlockTestHook(nullptr, nullptr);
+	}
+
+	BlockProcessGate(const BlockProcessGate&) = delete;
+	BlockProcessGate& operator=(const BlockProcessGate&) = delete;
+
+	//! Waits until the lane reached the seam with the held block.
+	bool waitUntilHeld(int timeoutMs)
+	{
+		std::unique_lock<std::mutex> lock(m_mutex);
+		return m_condition.wait_for(lock, std::chrono::milliseconds(timeoutMs),
+			[this] { return m_held; });
+	}
+
+	//! Lets the held block run; every later block runs straight through.
+	void release()
+	{
+		{
+			std::lock_guard<std::mutex> lock(m_mutex);
+			m_released = true;
+		}
+		m_condition.notify_all();
+	}
+
+private:
+	static void onProcessBlock(void* context)
+	{
+		auto* self = static_cast<BlockProcessGate*>(context);
+		std::unique_lock<std::mutex> lock(self->m_mutex);
+		if (self->m_released || self->m_held)
+		{
+			// Only the first block is held; every later one runs through.
+			return;
+		}
+		self->m_held = true;
+		self->m_condition.notify_all();
+		self->m_condition.wait(lock, [self] { return self->m_released; });
+	}
+
+	std::mutex m_mutex;
+	std::condition_variable m_condition;
+	bool m_held = false;
+	bool m_released = false;
+};
+
+/*! Records the worker's parameter values at the instant a module becomes ready.
+ *
+ * The pool lane stops in the worker's readiness seam
+ * (WasmWorker::setModuleReadyTestHook) right before it publishes
+ * State::Ready, which is the last instant before the first block of the newly
+ * loaded module can be submitted. Nothing is raced: the loading thread only
+ * returns from WasmWorker::start() after that state store, so it cannot have
+ * written a parameter value yet - what the seam reads is exactly what the
+ * module's first block is handed.
+ */
+class ModuleReadyParamRecorder
+{
+public:
+	explicit ModuleReadyParamRecorder(WasmWorker& worker) :
+		m_worker(worker)
+	{
+		WasmWorker::setModuleReadyTestHook(&ModuleReadyParamRecorder::onModuleReady, this);
+	}
+
+	~ModuleReadyParamRecorder()
+	{
+		WasmWorker::setModuleReadyTestHook(nullptr, nullptr);
+	}
+
+	ModuleReadyParamRecorder(const ModuleReadyParamRecorder&) = delete;
+	ModuleReadyParamRecorder& operator=(const ModuleReadyParamRecorder&) = delete;
+
+	//! Whether the lane published a ready module while the recorder was armed.
+	bool reached() const { return m_reached.load(std::memory_order_acquire); }
+
+	//! The worker's value for parameter \p index at that instant.
+	float paramAtReady(std::uint32_t index) const
+	{
+		if (index >= m_params.size()) { return 0.0f; }
+		return m_params[index].load(std::memory_order_acquire);
+	}
+
+private:
+	static void onModuleReady(void* context)
+	{
+		auto* self = static_cast<ModuleReadyParamRecorder*>(context);
+		// Only the first readiness is recorded; a later load belongs to another
+		// test or to a re-instantiation, which changes no parameter.
+		if (self->m_reached.load(std::memory_order_relaxed)) { return; }
+		for (std::size_t i = 0; i < self->m_params.size(); ++i)
+		{
+			self->m_params[i].store(
+				self->m_worker.param(static_cast<std::uint32_t>(i)),
+				std::memory_order_relaxed);
+		}
+		self->m_reached.store(true, std::memory_order_release);
+	}
+
+	WasmWorker& m_worker;
+	std::array<std::atomic<float>, abi::maxParams> m_params{};
+	std::atomic<bool> m_reached{false};
+};
 } // namespace
 
 class WasmSandboxTest : public QObject
@@ -287,6 +411,15 @@ private slots:
 
 	// ---- cluster 5444: an unload is a completed operation, not a failure ----
 	void p8_emptyPathUnloadReportsSuccess();
+
+	// ---- cluster new-p8-249: a late worker result may not be displaced ----
+	void p9_lateWorkerResultIsDroppedNotDisplaced();
+
+	// ---- cluster 5439: a zero-latency module still adds one host period ----
+	void p10_zeroLatencyModuleReportsTheHostPipelinePeriod();
+
+	// ---- cluster new-p17-201: a new module starts with the model values ----
+	void p11_moduleStartsReadyWithTheModelParameters();
 
 private:
 };
@@ -1253,8 +1386,8 @@ void WasmSandboxTest::p7_reloadKeepsLatencyCompensationWhileLoading()
 	QCOMPARE(effect->latencyFrames(), kTrueLatency);
 	QCOMPARE(chain.latencyFrames(), kTrueLatency);
 
-	// The replacement declares no latency, so once it is loaded the effect
-	// reports none.
+	// The replacement declares no latency of its own, so once it is loaded the
+	// effect reports just the host pipeline period.
 	const QString replacement = modulePath("gain");
 
 	ModuleLoadGate gate;
@@ -1299,11 +1432,12 @@ void WasmSandboxTest::p7_reloadKeepsLatencyCompensationWhileLoading()
 	QVERIFY(processed);
 	QCOMPARE(firstOutput, 0.0f);
 
-	// The replacement resolved: its own latency (none) is in force now, and
-	// the chain's cache follows it.
+	// The replacement resolved: it declares no latency of its own, but a ready
+	// module still goes through the host pipeline, so the figure is the period -
+	// and the chain's cache follows it.
 	QCOMPARE(effect->worker().declaredLatency(), 0);
-	QCOMPARE(effect->latencyFrames(), 0);
-	QCOMPARE(chain.latencyFrames(), 0);
+	QCOMPARE(effect->latencyFrames(), periodFrames);
+	QCOMPARE(chain.latencyFrames(), periodFrames);
 
 	qInfo("P7 reload: while the replacement loaded the effect reported %d "
 		"frames and the chain %d (expected %d = %d module + %d host period); "
@@ -1423,6 +1557,242 @@ void WasmSandboxTest::p8_emptyPathUnloadReportsSuccess()
 
 	qInfo("P8 unload: controls unload returned success, module path empty, "
 		"worker idle, latency 0");
+}
+
+// ---------------------------------------------------------------------------
+// Cluster new-p8-249: a worker backlog made the effect's actual latency vary.
+//
+// WasmEffect::processImpl() collected the oldest completed block every call
+// and submitted a new one unconditionally, while latencyFrames() reports a
+// FIXED one-block pipeline delay. When a module took longer than one call to
+// process, the effect first delivered the delayed dry signal, then played an
+// older queued module block - audio the dry path had already delivered, at a
+// call it did not belong to - so the output timing shifted and could repeat.
+//
+// The regression holds one block in the worker's per-block test seam, so the
+// held block deterministically misses the call it was due in (a module slower
+// than one audio period, without racing the lane), then lets it go. What the
+// effect owes every call is fixed by the contract: either the module's result
+// for the block submitted in the PREVIOUS call, or the dry signal of that
+// position - never an older block's result.
+// ---------------------------------------------------------------------------
+
+void WasmSandboxTest::p9_lateWorkerResultIsDroppedNotDisplaced()
+{
+	constexpr f_cnt_t frames = 48;
+	// Odd multiples of 0.25, so a module result (0.5 * marker) can never be
+	// mistaken for another call's dry marker.
+	const auto marker = [](int block) { return (2 * block + 1) * 0.25f; };
+
+	WasmEffect effect(nullptr, nullptr);
+	QString error;
+	QVERIFY2(effect.loadModule(modulePath("gain"), &error), qPrintable(error));
+	QVERIFY(effect.worker().isReady());
+	QCOMPARE(effect.worker().declaredLatency(), 0);
+	// The gain module: out = param(0) * in, so a delivered result is exactly
+	// half its block's marker.
+	effect.setModuleParam(0, 0.5f);
+
+	AudioBuffer buffer{frames, DEFAULT_CHANNELS};
+	buffer.allocateInterleavedBuffer();
+	const auto drive = [&](int block)
+	{
+		for (f_cnt_t f = 0; f < frames; ++f)
+		{
+			buffer.interleavedBuffer()[f][0] = marker(block);
+			buffer.interleavedBuffer()[f][1] = marker(block);
+		}
+		buffer.assumeNonSilent(0);
+		buffer.assumeNonSilent(1);
+		QVERIFY(effect.processAudioBuffer(buffer));
+	};
+
+	// Call 0 submits block 0; the lane reaches the per-block seam and is held
+	// there, so block 0 cannot be finished for the calls that follow.
+	BlockProcessGate gate;
+	drive(0);
+	QVERIFY2(gate.waitUntilHeld(10000), "the lane never reached the held block");
+
+	// Calls 1 and 2 fall due while the module is behind: nothing is ready, so
+	// the dry signal holds each call's own position.
+	drive(1);
+	QCOMPARE(buffer.interleavedBuffer()[0][0], marker(1));
+	QCOMPARE(buffer.interleavedBuffer()[frames - 1][1], marker(1));
+	drive(2);
+	QCOMPARE(buffer.interleavedBuffer()[0][0], marker(2));
+
+	// The held block finishes only now - after the call it was due in. Its
+	// result belongs to call 1's position, which call 1 already delivered dry.
+	gate.release();
+	QVERIFY(effect.worker().waitForIdle(5000));
+
+	// Call 3: the late result must NOT be inserted here. It is dropped, and
+	// the dry signal holds call 3's own position.
+	drive(3);
+	QCOMPARE(buffer.interleavedBuffer()[0][0], marker(3));
+	QCOMPARE(buffer.interleavedBuffer()[frames - 1][1], marker(3));
+	// The pipeline has room again, so call 3's block is submitted and the
+	// effect is back to its one-block pipeline.
+	QVERIFY(effect.worker().waitForIdle(5000));
+
+	// Call 4: block 3's result is due exactly now - delivered on time.
+	drive(4);
+	QCOMPARE(buffer.interleavedBuffer()[0][0], 0.5f * marker(3));
+	QCOMPARE(buffer.interleavedBuffer()[frames - 1][1], 0.5f * marker(3));
+	QVERIFY(effect.worker().waitForIdle(5000));
+
+	// Call 5: steady state - the previous call's result, on time again.
+	drive(5);
+	QCOMPARE(buffer.interleavedBuffer()[0][0], 0.5f * marker(4));
+	QCOMPARE(buffer.interleavedBuffer()[0][1], 0.5f * marker(4));
+
+	// The fix works by ordering, not by refusing blocks: nothing was dropped
+	// at submit, and the module kept running throughout.
+	QCOMPARE(effect.worker().droppedBlocks(), std::uint64_t{0});
+	QVERIFY(effect.worker().isReady());
+	QVERIFY(!effect.isModuleCorrupted());
+	QVERIFY(effect.worker().waitForIdle(5000));
+
+	qInfo("P9 late result: calls 1-3 held their positions dry "
+		"(%.3f, %.3f, %.3f); the late block was dropped, not played at call 3; "
+		"call 4 delivered block 3 on time (%.3f) and call 5 block 4 (%.3f); "
+		"submitted=%llu collected=%llu dropped=%llu",
+		static_cast<double>(marker(1)), static_cast<double>(marker(2)),
+		static_cast<double>(marker(3)),
+		static_cast<double>(0.5f * marker(3)),
+		static_cast<double>(0.5f * marker(4)),
+		static_cast<unsigned long long>(effect.worker().submittedBlocks()),
+		static_cast<unsigned long long>(effect.worker().collectedBlocks()),
+		static_cast<unsigned long long>(effect.worker().droppedBlocks()));
+}
+
+// ---------------------------------------------------------------------------
+// Cluster 5439: a ready module that declares no latency still goes through the
+// collect-after-submit pipeline, so the effect delays the signal by one host
+// period. latencyFrames() returned early when the module declared 0 latency,
+// before the host period was added, so PDC aligned the rest of the project
+// against a path that was one block late.
+// ---------------------------------------------------------------------------
+
+void WasmSandboxTest::p10_zeroLatencyModuleReportsTheHostPipelinePeriod()
+{
+	const int periodFrames = static_cast<int>(Engine::audioEngine()->framesPerPeriod());
+	const auto frames = static_cast<f_cnt_t>(periodFrames);
+	QVERIFY(frames > 0);
+
+	EffectChain chain{nullptr};
+	auto* effect = new WasmEffect(&chain, nullptr);
+	chain.appendEffect(effect);
+	// Nothing loaded passes the dry signal through undelayed: nothing is
+	// reported, and the host period may not appear here.
+	QCOMPARE(effect->latencyFrames(), 0);
+	QCOMPARE(chain.latencyFrames(), 0);
+
+	QString error;
+	QVERIFY2(effect->loadModule(modulePath("gain"), &error), qPrintable(error));
+	QVERIFY(effect->worker().isReady());
+	QCOMPARE(effect->worker().declaredLatency(), 0);
+	// The gain module computes out = param(0) * in, so a module result is
+	// unmistakable next to a dry marker.
+	effect->setModuleParam(0, 0.5f);
+
+	const int reported = effect->latencyFrames();
+	const int cached = chain.latencyFrames();
+	qInfo("P10 zero latency: module declares 0, host period %d -> effect reports %d, chain %d",
+		periodFrames, reported, cached);
+	QCOMPARE(reported, periodFrames);
+	QCOMPARE(cached, periodFrames);
+
+	// The figure must describe the signal that actually comes out: one period
+	// per call, one distinct marker per block, in lockstep with the worker.
+	const auto marker = [](int block) { return (2 * block + 1) * 0.25f; };
+	AudioBuffer buffer{frames, DEFAULT_CHANNELS};
+	buffer.allocateInterleavedBuffer();
+	std::vector<float> out;
+	out.reserve(static_cast<std::size_t>(3) * static_cast<std::size_t>(periodFrames));
+	for (int b = 0; b < 3; ++b)
+	{
+		for (f_cnt_t f = 0; f < frames; ++f)
+		{
+			buffer.interleavedBuffer()[f][0] = marker(b);
+			buffer.interleavedBuffer()[f][1] = marker(b);
+		}
+		buffer.assumeNonSilent(0);
+		buffer.assumeNonSilent(1);
+		QVERIFY(effect->processAudioBuffer(buffer));
+		QVERIFY(effect->worker().waitForIdle(5000));
+		for (f_cnt_t f = 0; f < frames; ++f)
+		{
+			out.push_back(buffer.interleavedBuffer()[f][0]);
+		}
+	}
+	// Call 0 has nothing to collect yet, so it carries its own dry block; every
+	// later call carries the previous block through the module - the one-call
+	// delay the report now names.
+	QCOMPARE(out[0], marker(0));
+	for (int b = 1; b < 3; ++b)
+	{
+		const auto first = static_cast<std::size_t>(b) * static_cast<std::size_t>(periodFrames);
+		const auto last = first + static_cast<std::size_t>(periodFrames) - 1;
+		QCOMPARE(out[first], 0.5f * marker(b - 1));
+		QCOMPARE(out[last], 0.5f * marker(b - 1));
+	}
+
+	// The report is the engine's period, not a count of processed blocks, so
+	// steady state may not move it.
+	QCOMPARE(effect->latencyFrames(), periodFrames);
+	QCOMPARE(chain.latencyFrames(), periodFrames);
+}
+
+// ---------------------------------------------------------------------------
+// Cluster new-p17-201: a freshly loaded module starts with the model values.
+//
+// The worker's parameter atomics are value-initialised to zero, while the
+// controls models default to 0.5. The controls copied their values into the
+// worker only after WasmEffect::loadModule() had returned - and that returns
+// as soon as the worker publishes State::Ready (WasmWorker::start waits for
+// nothing else). A block the audio thread submitted in between was therefore
+// processed by the module with every parameter at zero: the reference gain
+// module (out = in * param(0)) silenced it.
+//
+// The check is taken in the worker's readiness seam, on the pool lane,
+// immediately before it publishes State::Ready - the window the finding
+// describes. It is deterministic: the loading thread waits for exactly that
+// state store, so it cannot have pushed a parameter value yet, and no block
+// can be submitted before it.
+// ---------------------------------------------------------------------------
+
+void WasmSandboxTest::p11_moduleStartsReadyWithTheModelParameters()
+{
+	WasmEffect effect(nullptr, nullptr);
+	// Two values the models do not default to, so a worker left at its zero
+	// initialisation cannot pass for a seeded one.
+	effect.controls()->paramModel(0)->setValue(0.125f);
+	effect.controls()->paramModel(3)->setValue(0.75f);
+
+	ModuleReadyParamRecorder recorder(effect.worker());
+	QVERIFY2(effect.controls()->loadModule(modulePath("gain")),
+		qPrintable(effect.controls()->lastError()));
+	QVERIFY2(recorder.reached(), "the lane never published a ready module");
+
+	for (int i = 0; i < WasmEffectControls::paramCount; ++i)
+	{
+		QCOMPARE(recorder.paramAtReady(static_cast<std::uint32_t>(i)),
+			effect.controls()->paramValue(i));
+	}
+	// The neutral module parameter the gain fixture documents (0.5) has to be
+	// there too: the worker's zero must not stand in for a model default.
+	QCOMPARE(recorder.paramAtReady(1), 0.5f);
+	QVERIFY(effect.worker().isReady());
+
+	qInfo("P11 seed: at readiness param0=%.3f param1=%.3f param3=%.3f "
+		"(models: %.3f, %.3f, %.3f)",
+		static_cast<double>(recorder.paramAtReady(0)),
+		static_cast<double>(recorder.paramAtReady(1)),
+		static_cast<double>(recorder.paramAtReady(3)),
+		static_cast<double>(effect.controls()->paramValue(0)),
+		static_cast<double>(effect.controls()->paramValue(1)),
+		static_cast<double>(effect.controls()->paramValue(3)));
 }
 
 } // namespace lmms::wasm

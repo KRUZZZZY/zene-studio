@@ -34,6 +34,9 @@
 //!   * **the selector** - selecting chain A vs chain B gives the chain's own
 //!     output and *not* the other chain's, the unselected chain's effect is
 //!     never called, and the switch is stepwise (no crossfade);
+//!   * **the selection change is guarded** - it waits for the render period's
+//!     model ownership (Rack::setSelectedChain), so it never writes the routing
+//!     state the audio thread is reading;
 //!   * **the audio path allocates nothing** (tests/src/core/AllocationProbe.h);
 //!   * **persistence** - the chains and the selector survive save/reload, and a
 //!     project with no <rack> element still loads and re-saves without one.
@@ -47,10 +50,16 @@
 #include <QDomElement>
 #include <QString>
 
+#include <QScopeGuard>
+
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <future>
+#include <thread>
 #include <vector>
 
 #include "AllocationProbe.h"
@@ -616,6 +625,42 @@ private slots:
 		printEvidence("old-project-no-rack", QStringLiteral("chains=1 routed=0 rack_element=0"));
 	}
 
+	//! The selector offers chain 0 even when it is the only chain (RackMenu.cpp
+	//! lists -1..chains-1), and that choice is rack state on its own: with no
+	//! parallel chain, macro or zone it still has to be saved, or a reload
+	//! restores Parallel and a chain added later is routed too.
+	void aOneChainSelectionSurvivesSaveAndReload()
+	{
+		Rack& rack = rackUnderTest();
+		rack.clear();
+		QCOMPARE(rack.chainCount(), 1);
+		rack.setSelectedChain(0);
+		QCOMPARE(rack.selectedChain(), 0);
+
+		const QDomDocument saved = saveMixer();
+		const QDomElement savedRack =
+			mixerChannelElement(saved.documentElement()).firstChildElement(QStringLiteral("rack"));
+		QVERIFY2(!savedRack.isNull(), "the selection of chain 0 on a one-chain rack was not saved");
+		QCOMPARE(savedRack.attribute(QStringLiteral("selected")), QStringLiteral("0"));
+		QCOMPARE(savedRack.elementsByTagName(QStringLiteral("chain")).size(), 0);
+		printEvidence("one-chain-selection-saved",
+			QStringLiteral("selected=%1 chains=%2")
+				.arg(savedRack.attribute(QStringLiteral("selected")))
+				.arg(savedRack.elementsByTagName(QStringLiteral("chain")).size()));
+
+		Engine::mixer()->loadSettings(saved.documentElement());
+		QCOMPARE(rackUnderTest().chainCount(), 1);
+		QCOMPARE(rackUnderTest().selectedChain(), 0);
+
+		// The consequence the saved value has: the chain added later is not
+		// routed, because the selector still names chain 0 alone.
+		QCOMPARE(rackUnderTest().addChain(), 1);
+		QVERIFY2(rackUnderTest().routedChains() == std::vector<int>({0}),
+			"a chain added after the reload was routed despite the saved selection");
+
+		rackUnderTest().clear();
+	}
+
 	//! Luna cluster 5255: clearing a rack - which is what loadSettings() does
 	//! first, and returns from when the project has no <rack> element - drops
 	//! the macros too. A macro left behind is a saved, persisted one: the next
@@ -669,6 +714,137 @@ private slots:
 		QCOMPARE(savedRack.firstChildElement(QStringLiteral("futureRackData"))
 			.attribute(QStringLiteral("token")), QStringLiteral("preserve-me"));
 		QCOMPARE(rackUnderTest().chainCount(), 1);
+	}
+
+	//! A <rack selected="..."> that is not an integer names no chain, and must
+	//! not be read as chain 0: QString::toInt() returns 0 for it, and 0 is the
+	//! channel's own chain. Such a rack loads un-wired and stays un-wired through
+	//! a save and a reload, and setSelectedChain() still wires it.
+	void aMalformedSelectorDoesNotBecomeChainZero()
+	{
+		for (const char* value : {"not-a-number", "", "1.0"})
+		{
+			checkCorruptSelectorLoadsUnwired(QString::fromLatin1(value));
+		}
+	}
+
+	//! A selector too large for int32 names no chain either: toInt() reads it as
+	//! 0. The first value fits int64 but not int32; the second overflows int64.
+	void anOverflowingSelectorDoesNotBecomeChainZero()
+	{
+		for (const char* value : {"4294967296", "99999999999999999999999999"})
+		{
+			checkCorruptSelectorLoadsUnwired(QString::fromLatin1(value));
+		}
+	}
+
+	//! Selectors that are valid integers keep today's behaviour: 9 and -2 name
+	//! no chain and load un-wired; 1 routes chain 1; -1 and an absent attribute
+	//! route every chain.
+	void aSelectorThatNamesNoChainLoadsAsBefore()
+	{
+		loadRackProject(selectedAttribute(QStringLiteral("9")));
+		QCOMPARE(rackUnderTest().selectedChain(), 9);
+		assertUnwired("selected=\"9\"");
+
+		loadRackProject(selectedAttribute(QStringLiteral("-2")));
+		QCOMPARE(rackUnderTest().selectedChain(), -2);
+		assertUnwired("selected=\"-2\"");
+
+		QVERIFY(loadedRoutes(selectedAttribute(QStringLiteral("1"))) == std::vector<int>({1}));
+		QVERIFY(loadedRoutes(selectedAttribute(QStringLiteral("-1"))) == std::vector<int>({0, 1}));
+		QVERIFY(loadedRoutes(QString()) == std::vector<int>({0, 1}));
+	}
+
+	//! cluster new-p19-5 (BUG 15): selecting a chain is a control-thread edit
+	//! that must not write the rack's routing state while a render period reads
+	//! it. Rack::setSelectedChain() takes the engine's model-change guard
+	//! (src/core/Rack.cpp:215-224) - the lock AudioEngine::renderNextPeriod()
+	//! holds for a whole period (src/core/AudioEngine.cpp:1224) - so the write
+	//! waits for the block boundary. `rack.set_selected` reaches it through
+	//! ControlCommandsRack.cpp:368, and the selector's undo step through
+	//! ControlCommandsRack.cpp:109,114.
+	//!
+	//! The render period is stood in for by a thread that takes the same guard,
+	//! and the verdict is an ordering of events, never a duration: a change that
+	//! did not take the guard would land while the period owns the model, which
+	//! is what the assertions below refuse.
+	void aSelectionChangeWaitsForTheRenderPeriod()
+	{
+		Rack& rack = rackUnderTest();
+		// This slot owns the selection it asserts on, whatever the earlier
+		// slots left behind: a clean two-chain rack in parallel mode.
+		rack.clear();
+		QCOMPARE(rack.chainCount(), 1);
+		QCOMPARE(rack.addChain(), 1);
+		rack.setSelectedChain(Rack::Parallel);
+		QVERIFY(rack.routedChains() == std::vector<int>({0, 1}));
+
+		AudioEngine* const engine = Engine::audioEngine();
+		QVERIFY(engine != nullptr);
+
+		std::promise<void> periodOwnsModel;
+		std::atomic<bool> releasePeriod{false};
+		std::thread period([&] {
+			engine->requestChangeInModel();
+			periodOwnsModel.set_value();
+			// Polled, not std::atomic::wait: that needs macOS 11 and the
+			// AudioEngine floor is 10.13. The flag is the signal, so no wake
+			// can be lost.
+			while (!releasePeriod.load(std::memory_order_acquire)) { std::this_thread::yield(); }
+			engine->doneChangeInModel();
+		});
+		// Every exit path, including a failed QVERIFY below, releases the
+		// period and joins it: no assertion may leave a joinable thread (or a
+		// held model lock) behind.
+		const auto stopPeriod = qScopeGuard([&] {
+			releasePeriod.store(true, std::memory_order_release);
+			if (period.joinable()) { period.join(); }
+		});
+
+		periodOwnsModel.get_future().wait();
+
+		// 1 = about to ask for the selection, 2 = the selection call returned.
+		std::atomic<int> selectorStage{0};
+		std::thread selector([&] {
+			selectorStage.store(1, std::memory_order_release);
+			rack.setSelectedChain(1);
+			selectorStage.store(2, std::memory_order_release);
+		});
+		const auto stopSelector = qScopeGuard([&] {
+			// Unblock the period before joining, or a failure between the two
+			// threads would deadlock this guard instead of reporting.
+			releasePeriod.store(true, std::memory_order_release);
+			if (selector.joinable()) { selector.join(); }
+		});
+
+		// The change either parks at the guard - a control thread counted by
+		// modelChangeWaiters() - or it completes without ever waiting. Whichever
+		// comes first decides. The deadline is a hang guard, not the criterion.
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+		while (selectorStage.load(std::memory_order_acquire) != 2
+			&& engine->modelChangeWaiters() == 0
+			&& std::chrono::steady_clock::now() < deadline)
+		{
+			std::this_thread::yield();
+		}
+
+		QVERIFY2(selectorStage.load(std::memory_order_acquire) != 2,
+			"the selection change went through while a render period owned the model: "
+			"Rack::setSelectedChain() no longer takes the model-change guard");
+		QVERIFY2(engine->modelChangeWaiters() > 0,
+			"the selection change never reached the model-change guard");
+		// The state the audio thread reads is untouched while it owns the model.
+		QCOMPARE(rack.selectedChain(), Rack::Parallel);
+		QVERIFY2(rack.routedChains() == std::vector<int>({0, 1}),
+			"the rack's routing snapshot changed under the render period");
+
+		// The period ends and the parked change lands at the block boundary.
+		releasePeriod.store(true, std::memory_order_release);
+		period.join();
+		selector.join();
+		QCOMPARE(rack.selectedChain(), 1);
+		QVERIFY(rack.routedChains() == std::vector<int>({1}));
 	}
 
 private:
@@ -741,6 +917,101 @@ private:
 			}
 		}
 		return out;
+	}
+
+	//! The ` selected="..."` attribute text for a value.
+	static auto selectedAttribute(const QString& value) -> QString
+	{
+		return QStringLiteral(" selected=\"%1\"").arg(value);
+	}
+
+	//! A two-chain rack with one macro on channel 1. @a selectorAttribute is the
+	//! whole attribute text, or empty for no attribute.
+	static auto rackProjectXml(const QString& selectorAttribute) -> QString
+	{
+		return QStringLiteral(
+			"<mixer>\n"
+			"  <mixerchannel num=\"0\" muted=\"0\" volume=\"1\" name=\"Master\">\n"
+			"    <fxchain numofeffects=\"0\" enabled=\"0\"/>\n"
+			"  </mixerchannel>\n"
+			"  <mixerchannel num=\"1\" muted=\"0\" volume=\"1\" name=\"Rack\">\n"
+			"    <fxchain numofeffects=\"0\" enabled=\"0\"/>\n"
+			"    <rack version=\"2\"%1>\n"
+			"      <chain index=\"1\"><fxchain numofeffects=\"0\" enabled=\"0\"/></chain>\n"
+			"      <macro name=\"M\" value=\"0.5\"/>\n"
+			"    </rack>\n"
+			"    <send channel=\"0\" amount=\"1\"/>\n"
+			"  </mixerchannel>\n"
+			"</mixer>\n").arg(selectorAttribute);
+	}
+
+	void loadRackProject(const QString& selectorAttribute)
+	{
+		QDomDocument doc;
+		doc.setContent(rackProjectXml(selectorAttribute));
+		Engine::mixer()->loadSettings(doc.documentElement());
+	}
+
+	//! Saves the whole mixer, as a project would be written.
+	static auto saveMixer() -> QDomDocument
+	{
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("mixer"));
+		doc.appendChild(root);
+		Engine::mixer()->saveSettings(doc, root);
+		return doc;
+	}
+
+	//! The chains routed after loading a rack with @a selectorAttribute.
+	auto loadedRoutes(const QString& selectorAttribute) -> std::vector<int>
+	{
+		loadRackProject(selectorAttribute);
+		return rackUnderTest().routedChains();
+	}
+
+	//! The rack is not wired: no chain routed, no graph node, not on the path.
+	void assertUnwired(const char* label)
+	{
+		QVERIFY2(rackUnderTest().routedChains().empty(), label);
+		QVERIFY2(rackUnderTest().routingGraph().nodeCount() == 0, label);
+		QVERIFY2(!rackUnderTest().canProcessThroughRack(currentBus()), label);
+	}
+
+	//! A selector that names no chain loads the rack un-wired and it stays so
+	//! through a save and a reload; a later setSelectedChain() wires it.
+	void checkCorruptSelectorLoadsUnwired(const QString& value)
+	{
+		const QByteArray label = QStringLiteral("selected=\"%1\"").arg(value).toUtf8();
+		loadRackProject(selectedAttribute(value));
+		QVERIFY2(rackUnderTest().chainCount() == 2, label.constData());
+		QVERIFY2(rackUnderTest().macros().macroCount() == 1, label.constData());
+		QVERIFY2(rackUnderTest().selectedChain() != 0, label.constData());
+		QVERIFY2(rackUnderTest().selectedChain() != Rack::Parallel, label.constData());
+		QVERIFY2(rackUnderTest().chain(rackUnderTest().selectedChain()) == nullptr, label.constData());
+		assertUnwired(label.constData());
+
+		const Delta passthrough = compare(render(), expectedChain(1.0f, 1.0f));
+		QVERIFY2(passthrough.differing == 0 && passthrough.maxLsb == 0, label.constData());
+
+		const QDomDocument saved = saveMixer();
+		const QDomElement savedRack =
+			mixerChannelElement(saved.documentElement()).firstChildElement(QStringLiteral("rack"));
+		QVERIFY2(!savedRack.isNull(), label.constData());
+		const QString savedSelected = savedRack.attribute(QStringLiteral("selected"));
+		QVERIFY2(savedSelected != QStringLiteral("0") && savedSelected != QStringLiteral("-1"),
+			label.constData());
+		Engine::mixer()->loadSettings(saved.documentElement());
+		assertUnwired(label.constData());
+
+		rackUnderTest().setSelectedChain(1);
+		QVERIFY2(rackUnderTest().routedChains() == std::vector<int>({1}), label.constData());
+		QVERIFY2(rackUnderTest().routingGraph().nodeCount() == 3, label.constData());
+		QVERIFY2(rackUnderTest().canProcessThroughRack(currentBus()), label.constData());
+		const QDomDocument resaved = saveMixer();
+		const QDomElement resavedRack =
+			mixerChannelElement(resaved.documentElement()).firstChildElement(QStringLiteral("rack"));
+		QVERIFY2(resavedRack.attribute(QStringLiteral("selected")) == QStringLiteral("1"),
+			label.constData());
 	}
 
 	std::uint64_t m_chainACalls = 0;

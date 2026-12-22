@@ -30,6 +30,7 @@
 #include <algorithm>
 
 #include <QDragEnterEvent>
+#include <QDragMoveEvent>
 #include <QDropEvent>
 #include <QFileInfo>
 #include <QLabel>
@@ -40,6 +41,8 @@
 #include "AccessibleWidgets.h"
 #include "ControlRegistry.h"
 #include "DesignTokens.h"
+#include "Engine.h"
+#include "ProjectJournal.h"
 #include "SampleDecoder.h"
 #include "SessionGridCells.h"
 #include "SessionGridView.h"
@@ -99,12 +102,14 @@ bool SessionGridView::dropOnCell(QToolButton* cell, QEvent* event)
 		previewDrop(-1, QString());
 		return true;
 	}
-	if (event->type() == QEvent::DragEnter)
+	if (event->type() == QEvent::DragEnter || event->type() == QEvent::DragMove)
 	{
 		// Only a drag a cell can take is accepted, so anything else shows the no-drop cursor from the start.
-		auto* enter = static_cast<QDragEnterEvent*>(event);
-		const QString file = droppedAudio(enter);
-		if (!file.isEmpty()) { enter->acceptProposedAction(); }
+		// DragMove (cluster new-p9-420): accepted too and the preview refreshed, or the button's default
+		// handler ignores the move and Qt can cancel the drag the DragEnter accepted.
+		auto* drag = static_cast<QDragMoveEvent*>(event);
+		const QString file = droppedAudio(drag);
+		if (!file.isEmpty()) { drag->acceptProposedAction(); }
 		previewDrop(file.isEmpty() ? -1 : index, file);
 		return true;
 	}
@@ -129,7 +134,7 @@ void SessionGridView::previewDrop(int cell, const QString& file)
 	{
 		if (index >= 0 && index < m_tracks * m_scenes) { paintCell(index / m_scenes, index % m_scenes); }
 	}
-	m_status->setText(statusText(m_tracks, m_scenes));
+	m_status->setText(statusText(m_gridTracks, m_gridScenes));
 }
 
 
@@ -177,6 +182,7 @@ void SessionGridView::finishDrop(int cell, const QString& file)
 	m_notice = tr("Replaced %1 in %2 with %3. Undo Replace or Edit > Undo puts it back.")
 		.arg(replaced, cellPlace(track, scene), QFileInfo(file).fileName());
 	m_undoAt = undoMark();
+	m_undoSerial = topUndoSerial();
 	m_undoReplace->show();
 	m_status->setText(m_notice);
 	a11y::announceStatus(m_status, m_notice);
@@ -190,11 +196,22 @@ QJsonObject SessionGridView::undoMark() const
 }
 
 
+quint64 SessionGridView::topUndoSerial() const
+{
+	const ProjectJournal* journal = Engine::projectJournal();
+	return journal != nullptr ? journal->topStepSerial() : 0;
+}
+
+
 void SessionGridView::undoReplace()
 {
 	// The newest undo step is the drop's only while nothing else has been done since: else Undo would take back
-	// something the button does not name.
-	if (undoMark() != m_undoAt)
+	// something the button does not name. Depth and evictions alone cannot say so - undoing the drop and then
+	// making another edit brings both back to the marked values - so the drop's own step serial is compared
+	// too, and it never repeats (ProjectJournal never rewinds its serial). The check and the undo run back to
+	// back on the UI thread, where every command dispatch is serialised (ControlRegistry::runOnUiThread), so
+	// no edit can slip between them.
+	if (undoMark() != m_undoAt || topUndoSerial() != m_undoSerial)
 	{
 		m_undoReplace->hide();
 		m_notice = tr("Something else changed after the drop: Edit > Undo steps back through it.");

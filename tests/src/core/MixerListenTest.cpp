@@ -30,6 +30,7 @@
 
 #include <QtTest>
 
+#include <limits>
 #include <vector>
 
 #include "AllocationProbe.h"
@@ -38,12 +39,16 @@
 #include "AudioEngine.h"
 #include "AutomationRamp.h"
 #include "AutomatableModel.h"
+#include "ControlMixerSupport.h"
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
 #include "Engine.h"
 #include "Mixer.h"
 #include "MixerListen.h"
+#include "MixerPostInserts.h"
+#include "PhaseDMixerTestSupport.h"
 #include "SampleFrame.h"
+#include "Song.h"
 
 using namespace lmms;
 
@@ -101,6 +106,25 @@ bool constantAt(const std::vector<SampleFrame>& out, float level)
 		if (std::abs(frame[0] - level) > 1e-6f || std::abs(frame[1] - level) > 1e-6f) { return false; }
 	}
 	return true;
+}
+
+bool hasSignal(const std::vector<SampleFrame>& out)
+{
+	for (const SampleFrame& frame : out)
+	{
+		if (frame[0] != 0.f || frame[1] != 0.f) { return true; }
+	}
+	return false;
+}
+
+//! A cleared project and a mixer with channels 0..lastIndex: the removal tests need a known layout,
+//! and clearProject() itself drops every channel above the master through Mixer::deleteChannel.
+Mixer* mixerWithChannels(int lastIndex)
+{
+	Engine::getSong()->clearProject();
+	Mixer* mixer = Engine::mixer();
+	while (static_cast<int>(mixer->numChannels()) <= lastIndex) { mixer->createChannel(); }
+	return mixer;
 }
 
 void publishMasterFaderValue(MixerChannel& master, float value)
@@ -188,6 +212,46 @@ private slots:
 		QVERIFY(!mixerlisten::anyListening());
 	}
 
+	//! Cluster new-p8-21: the listen flags are kept per index, so removing a channel BELOW a listening
+	//! one must clear them - a flag left behind names the channel that shifted into the slot. Removal
+	//! happens through the command the report names (mixer.remove_channel), with a channel still above
+	//! the removed one so the stored index stays in range and would address the wrong channel.
+	void removingBelowAListenedChannelLeavesNoListenState()
+	{
+		Mixer* mixer = mixerWithChannels(3);
+		const QString listenedId = control::channelIdOf(mixer->mixerChannel(2));
+		const QString removedId = control::channelIdOf(mixer->mixerChannel(1));
+		QVERIFY(run(QStringLiteral("mixer.listen"), {{QStringLiteral("channel"), listenedId}}).ok);
+		QVERIFY(mixerlisten::listening(2));
+
+		const ControlResult removed = run(QStringLiteral("mixer.remove_channel"), {{QStringLiteral("channel"), removedId}});
+		QVERIFY(removed.ok);
+		QCOMPARE(static_cast<int>(mixer->numChannels()), 3);  // index 2 is still a live channel
+		QVERIFY2(!mixerlisten::listening(2), "the channel that moved into the listened slot is heard as listened");
+		QVERIFY2(!mixerlisten::anyListening(), "a listen flag survived a removal below its channel");
+
+		const ControlResult state = run(QStringLiteral("mixer.listen_mode"));
+		QVERIFY(state.ok);
+		QVERIFY2(state.result.value(QStringLiteral("listening")).toArray().isEmpty(), "the bus still reports a channel");
+		QVERIFY(!state.result.value(QStringLiteral("active")).toBool());
+	}
+
+	//! The same removal when the listened channel is the last one: its index falls off the end, and a
+	//! flag left behind would replace the master with an empty bus (silence) instead of the mix.
+	void removingBelowTheLastListenedChannelKeepsTheMixOnTheMaster()
+	{
+		Mixer* mixer = mixerWithChannels(3);
+		const QString listenedId = control::channelIdOf(mixer->mixerChannel(3));
+		const QString removedId = control::channelIdOf(mixer->mixerChannel(1));
+		QVERIFY(run(QStringLiteral("mixer.listen"), {{QStringLiteral("channel"), listenedId}}).ok);
+		QVERIFY(mixerlisten::listening(3));
+
+		QVERIFY(run(QStringLiteral("mixer.remove_channel"), {{QStringLiteral("channel"), removedId}}).ok);
+		QCOMPARE(static_cast<int>(mixer->numChannels()), 3);  // index 3 is past the end
+		QVERIFY2(!mixerlisten::anyListening(), "an out-of-range listen flag survived the removal");
+		QVERIFY2(hasSignal(period(mixer, 31)), "the master carries the empty listen bus instead of the mix");
+	}
+
 	void listeningToMasterAppliesItsFaderOnceOrBypassesIt()
 	{
 		Mixer* mixer = Engine::mixer();
@@ -208,6 +272,244 @@ private slots:
 		QVERIFY2(identical(pfl, mix), "master PFL should bypass the master fader");
 		mixerlisten::clear();
 		mixerlisten::setMode(mixerlisten::Mode::AfterFader);
+	}
+
+	//! A send-pan undo must follow its persistent endpoints after a mixer reorder.
+	void aSendPanUndoFollowsItsChannelsThroughAReorder()
+	{
+		Engine::getSong()->clearProject();
+		Mixer* mixer = Engine::mixer();
+		while (mixer->numChannels() <= 4) { mixer->createChannel(); }
+		const QString fromId = control::channelIdOf(mixer->mixerChannel(1));
+		const QString toId = control::channelIdOf(mixer->mixerChannel(2));
+		const QString otherId = control::channelIdOf(mixer->mixerChannel(3));
+		QVERIFY(run(QStringLiteral("mixer.send_to"), {{QStringLiteral("channel"), fromId}, {QStringLiteral("to"), toId}}).ok);
+		QVERIFY(run(QStringLiteral("mixer.send_to"), {{QStringLiteral("channel"), fromId}, {QStringLiteral("to"), otherId}}).ok);
+		QVERIFY(run(QStringLiteral("mixer.send_pan"), {{QStringLiteral("channel"), fromId}, {QStringLiteral("to"), otherId},
+			{QStringLiteral("pan"), 0.75}}).ok);
+		QVERIFY(run(QStringLiteral("mixer.send_pan"), {{QStringLiteral("channel"), fromId}, {QStringLiteral("to"), toId},
+			{QStringLiteral("pan"), 0.5}}).ok);
+		MixerRoute* target = control::findMixerRoute(1, 2);
+		MixerRoute* other = control::findMixerRoute(1, 3);
+		QVERIFY(target != nullptr);
+		QVERIFY(other != nullptr);
+
+		// A GUI topology change does not add a journal step. The old positions
+		// now belong to the other route.
+		mixer->moveChannelLeft(3);
+		QCOMPARE(control::findMixerRoute(1, 2), other);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(other->pan()->value(), 0.75f);
+		QCOMPARE(control::findMixerRoute(1, 3), target);
+		QCOMPARE(target->pan()->value(), 0.0f);
+
+		const int removed = mixer->createChannel();
+		const QString removedId = control::channelIdOf(mixer->mixerChannel(removed));
+		const QString masterId = control::channelIdOf(mixer->mixerChannel(0));
+		QVERIFY(run(QStringLiteral("mixer.send_to"), {{QStringLiteral("channel"), removedId}, {QStringLiteral("to"), masterId}}).ok);
+		QVERIFY(run(QStringLiteral("mixer.send_pan"), {{QStringLiteral("channel"), removedId}, {QStringLiteral("to"), masterId},
+			{QStringLiteral("pan"), 0.25}}).ok);
+		mixer->deleteChannel(removed);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(static_cast<int>(mixer->numChannels()), removed);
+	}
+
+	void feedbackDisableUndoFollowsItsEndpointsAfterAReorder()
+	{
+		Engine::getSong()->clearProject();
+		Mixer* mixer = Engine::mixer();
+		while (mixer->numChannels() <= 3) { mixer->createChannel(); }
+		MixerChannel* from = mixer->mixerChannel(1);
+		MixerChannel* to = mixer->mixerChannel(2);
+		MixerChannel* other = mixer->mixerChannel(3);
+		mixer->setFeedbackMode(true);
+		QVERIFY(mixer->createChannelSend(from->index(), to->index()) != nullptr);
+		MixerRoute* edge = mixer->createChannelSend(to->index(), from->index());
+		QVERIFY(edge != nullptr);
+		QVERIFY(edge->feedback());
+		QVERIFY(run(QStringLiteral("feedback.disable")).ok);
+		QVERIFY(!mixer->feedbackMode());
+		QVERIFY(mixer->channelSendModel(to->index(), from->index()) == nullptr);
+
+		mixer->moveChannelLeft(3);
+		QCOMPARE(to->index(), 3);
+		QCOMPARE(other->index(), 2);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QVERIFY(mixer->feedbackMode());
+		MixerRoute* restored = control::findMixerRoute(to->index(), from->index());
+		QVERIFY(restored != nullptr);
+		QVERIFY(restored->feedback());
+		QVERIFY(control::findMixerRoute(other->index(), from->index()) == nullptr);
+	}
+
+	//! A cycle-permitted send must carry the same signal an ordinary post-fader send carries: the fader
+	//! and the post-fader devices baked in. The receiver multiplies the committed snapshot by
+	//! faderValue(sender, route), so with devices that product has to be fader x device (0.25 here).
+	void feedbackSendCarriesThePostFaderInserts()
+	{
+		Engine::getSong()->clearProject();
+		Mixer* mixer = Engine::mixer();
+		while (mixer->numChannels() <= 3) { mixer->createChannel(); }
+		mixer->setFeedbackMode(true);
+		MixerChannel* a = mixer->mixerChannel(1);
+		MixerChannel* b = mixer->mixerChannel(2);
+		// The A -> B send only closes the loop: at amount 0 the loop's return never re-enters B, so B's
+		// snapshot is exactly its own input each period.
+		const bool ordinarySend = mixer->createChannelSend(a->index(), b->index(), 0.0f) != nullptr;
+		MixerRoute* edge = mixer->createChannelSend(b->index(), a->index(), 1.0f);
+		const bool edgeIsFeedback = edge != nullptr && edge->feedback();
+		if (!ordinarySend || !edgeIsFeedback)
+		{
+			mixer->setFeedbackMode(false);
+			Engine::getSong()->clearProject();
+			while (mixer->numChannels() <= 3) { mixer->createChannel(); }
+		}
+		QVERIFY(ordinarySend);
+		QVERIFY(edge != nullptr);
+		QVERIFY(edgeIsFeedback);
+
+		const f_cnt_t frames = partd::periodFrames();
+		const auto renderPeriod = [&](float input) {
+			{
+				auto changeGuard = Engine::audioEngine()->requestChangesGuard();
+				Engine::audioEngine()->prepareAutomatableModelBuffers();
+			}
+			std::vector<SampleFrame> in(frames, SampleFrame(input, input));
+			std::vector<SampleFrame> out(frames);
+			SampleFrame* only[1] = {in.data()};
+			mixer->mixToChannel(AudioBus{only, 1, frames}, b->index());
+			mixer->prepareMasterMix();
+			zeroSampleFrames(out.data(), frames);
+			mixer->masterMix(out.data());
+			AutomatableModel::incrementPeriodCounter();
+			mixer->prepareMasterMix();  // commits this period's feedback snapshot
+		};
+
+		b->m_volumeModel.setValue(0.5f);
+		renderPeriod(0.f);  // the setter's one-period old -> new ramp is spent here, so the fader reads 0.5 flat
+		auto* half = new partd::FixedGainEffect(&b->m_postInserts.chain(), 0.5f, 0.5f);
+		b->m_postInserts.chain().appendEffect(half);
+		renderPeriod(1.f);
+		const float withDevice = edge->feedbackCommitted()[3][0] * postinserts::faderValue(*b, edge);
+
+		b->m_postInserts.chain().removeEffect(half);
+		delete half;
+		renderPeriod(1.f);
+		const float committedWithoutDevice = edge->feedbackCommitted()[3][0];
+		const float faderWithoutDevice = postinserts::faderValue(*b, edge);
+
+		b->m_volumeModel.setValue(1.f);
+		mixer->setFeedbackMode(false);
+		Engine::getSong()->clearProject();
+		while (mixer->numChannels() <= 3) { mixer->createChannel(); }  // the later tests address channels 1..3
+
+		QCOMPARE(withDevice, 0.25f);  // 1 x fader 0.5 x the post-fader device 0.5, as an ordinary send gets
+		QCOMPARE(committedWithoutDevice, 1.f);
+		QCOMPARE(faderWithoutDevice, 0.5f);
+	}
+
+	//! Cluster new-p22-26 pin: transport.low_latency's channel walk
+	//! (ControlCommandsLowLatency.cpp addChannel) cuts a real feedback send
+	//! loop instead of recursing into it forever, and still reaches the
+	//! latent effect downstream of the loop-closing send.
+	void lowLatencyTerminatesOnAFeedbackSendLoop()
+	{
+		Engine::getSong()->clearProject();
+		Mixer* mixer = Engine::mixer();
+		while (mixer->numChannels() <= 2) { mixer->createChannel(); }
+		MixerChannel* a = mixer->mixerChannel(1);
+		MixerChannel* b = mixer->mixerChannel(2);
+		auto* probe = new partd::LatentDelayEffect(&b->m_fxChain, 1000);
+		b->m_fxChain.appendEffect(probe);
+		Engine::audioEngine()->renderNextPeriod();
+		mixer->setFeedbackMode(true);
+		const bool ordinarySend = mixer->createChannelSend(a->index(), b->index()) != nullptr;
+		MixerRoute* loop = mixer->createChannelSend(b->index(), a->index());
+		const bool loopIsFeedback = loop != nullptr && loop->feedback();
+		bool onOk = false;
+		bool bypassed = false;
+		bool restored = false;
+		if (ordinarySend && loopIsFeedback)
+		{
+			onOk = run(QStringLiteral("transport.low_latency"), {{QStringLiteral("enabled"), true},
+				{QStringLiteral("max_ms"), 1}, {QStringLiteral("scope"), QStringLiteral("all")}}).ok;
+			bypassed = probe->dontRun();
+			restored = run(QStringLiteral("transport.low_latency"), {{QStringLiteral("enabled"), false}}).ok
+				&& !probe->dontRun();
+		}
+		b->m_fxChain.removeEffect(probe);
+		delete probe;
+		mixer->setFeedbackMode(false);
+		Engine::getSong()->clearProject();
+		while (mixer->numChannels() <= 3) { mixer->createChannel(); }  // the later tests address channels 1..3
+
+		QVERIFY(ordinarySend);
+		QVERIFY(loopIsFeedback);
+		QVERIFY(onOk);
+		QVERIFY(bypassed);
+		QVERIFY(restored);
+	}
+
+	void findMixerRouteRejectsAnOutOfRangeSender()
+	{
+		QVERIFY(control::findMixerRoute(std::numeric_limits<mix_ch_t>::max(), 0) == nullptr);
+	}
+
+	//! A NaN send pan is a typed InvalidArgs refusal, not a successful edit.
+	void aNonFiniteSendPanIsRefused()
+	{
+		Engine::getSong()->clearProject();
+		Mixer* mixer = Engine::mixer();
+		while (mixer->numChannels() <= 2) { mixer->createChannel(); }
+		const QString fromId = control::channelIdOf(mixer->mixerChannel(1));
+		const QString toId = control::channelIdOf(mixer->mixerChannel(2));
+		QVERIFY(run(QStringLiteral("mixer.send_to"), {{QStringLiteral("channel"), fromId}, {QStringLiteral("to"), toId}}).ok);
+		const ControlResult refused = run(QStringLiteral("mixer.send_pan"), {{QStringLiteral("channel"), fromId},
+			{QStringLiteral("to"), toId}, {QStringLiteral("pan"), std::numeric_limits<double>::quiet_NaN()}});
+		QVERIFY2(!refused.ok, "a NaN send pan was accepted as a successful edit");
+		QCOMPARE(refused.errorKind, ControlErrorKind::InvalidArgs);
+	}
+
+	//! A refused NaN send pan must leave the send's pan untouched.
+	void aNonFiniteSendPanChangesNothing()
+	{
+		Engine::getSong()->clearProject();
+		Mixer* mixer = Engine::mixer();
+		while (mixer->numChannels() <= 2) { mixer->createChannel(); }
+		const QString fromId = control::channelIdOf(mixer->mixerChannel(1));
+		const QString toId = control::channelIdOf(mixer->mixerChannel(2));
+		QVERIFY(run(QStringLiteral("mixer.send_to"), {{QStringLiteral("channel"), fromId}, {QStringLiteral("to"), toId}}).ok);
+		MixerRoute* route = control::findMixerRoute(1, 2);
+		QVERIFY(route != nullptr);
+		const ControlResult refused = run(QStringLiteral("mixer.send_pan"), {{QStringLiteral("channel"), fromId},
+			{QStringLiteral("to"), toId}, {QStringLiteral("pan"), std::numeric_limits<double>::quiet_NaN()}});
+		QCOMPARE(route->pan()->value(), 0.f);
+		QVERIFY2(!refused.ok, "a NaN send pan was accepted as a successful edit");
+		QCOMPARE(refused.errorKind, ControlErrorKind::InvalidArgs);
+	}
+
+	//! A refused NaN send pan must record no undo step: undo takes back only the valid 0.5 edit.
+	void aRefusedSendPanRecordsNoUndoStep()
+	{
+		Engine::getSong()->clearProject();
+		Mixer* mixer = Engine::mixer();
+		while (mixer->numChannels() <= 2) { mixer->createChannel(); }
+		const QString fromId = control::channelIdOf(mixer->mixerChannel(1));
+		const QString toId = control::channelIdOf(mixer->mixerChannel(2));
+		QVERIFY(run(QStringLiteral("mixer.send_to"), {{QStringLiteral("channel"), fromId}, {QStringLiteral("to"), toId}}).ok);
+		MixerRoute* route = control::findMixerRoute(1, 2);
+		QVERIFY(route != nullptr);
+		QVERIFY(run(QStringLiteral("mixer.send_pan"), {{QStringLiteral("channel"), fromId}, {QStringLiteral("to"), toId},
+			{QStringLiteral("pan"), 0.5}}).ok);
+		QCOMPARE(route->pan()->value(), 0.5f);
+		const ControlResult refused = run(QStringLiteral("mixer.send_pan"), {{QStringLiteral("channel"), fromId},
+			{QStringLiteral("to"), toId}, {QStringLiteral("pan"), std::numeric_limits<double>::quiet_NaN()}});
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		route = control::findMixerRoute(1, 2);
+		QVERIFY(route != nullptr);
+		QCOMPARE(route->pan()->value(), 0.f);
+		QVERIFY2(!refused.ok, "a NaN send pan was accepted as a successful edit");
+		QCOMPARE(refused.errorKind, ControlErrorKind::InvalidArgs);
 	}
 };
 

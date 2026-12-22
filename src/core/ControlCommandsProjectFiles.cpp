@@ -27,14 +27,19 @@
 #include <QJsonArray>
 #include <QJsonObject>
 
+#include "ConfigManager.h"
 #include "ControlRegistry.h"
 
 #include "ControlReversibility.h"
+#include "ControlRestoreSteps.h"
+#include "ControlSessionLedger.h"
 #include "SessionCheckpoint.h"
+#include "ControlUndoRefusal.h"
 #include "ControlVocabulary.h"
 #include "Engine.h"
 #include "MissingDevices.h"
 #include "ProjectIds.h"
+#include "ProjectRevisionUndo.h"
 #include "ProjectRevisions.h"
 #include "Song.h"
 #include "UndoHistory.h"
@@ -66,22 +71,9 @@ QString sha256OfFile(const QString& path)
 	return QString::fromLatin1(hash.result().toHex());
 }
 
-//! The revision of \a projectPath whose bytes hash to \a sha256, or -1 when the
-//! retained set holds no such revision.
-int revisionHoldingBytes(const QString& projectPath, const QString& sha256)
-{
-	if (sha256.isEmpty()) { return -1; }
-	for (const QJsonValue& value
-		: control::projectRevisionState(projectPath).value(QStringLiteral("revisions")).toArray())
-	{
-		const QJsonObject entry = value.toObject();
-		if (entry.value(QStringLiteral("sha256")).toString() == sha256)
-		{
-			return entry.value(QStringLiteral("revision")).toInt();
-		}
-	}
-	return -1;
-}
+//! The recorded UNDO half of project.restore_revision when the restore CREATED
+//! the project file, and the revision holding a set of bytes, live in
+//! ControlRestoreSteps.cpp beside the steps that use them.
 
 //! The `__transaction` project.save records, honest PER CALL (BUG-CTL-6).
 //! `revisionKept` is true only when the rotation actually retained a revision.
@@ -104,6 +96,12 @@ QJsonObject saveTransaction(const QString& target, bool refused, bool revisionKe
 		// instead of unwinding the model's undo stack (see
 		// docs/A16-REVERSIBILITY.md for why a file write stays off the GUI
 		// stack).
+		//
+		// The save also moved the SESSION (file name, modified flag, container
+		// format) and this restore, by its description, does not reload the
+		// session. It puts it back all the same when it recognises itself as
+		// the undo of this save (ControlSessionLedger.h), so applying this
+		// inverse by hand and control.undo agree.
 		transaction.insert(QStringLiteral("inverse"),
 			QJsonObject{{QStringLiteral("op"), QStringLiteral("project.restore_revision")},
 				{QStringLiteral("applies"), QStringLiteral("command")},
@@ -172,6 +170,21 @@ void describeSavedFormat(QJsonObject* result, const Song& song, const QString& t
 }
 
 
+//! What the save did with the revision it replaced, and why when it kept none.
+void describeKeptRevision(QJsonObject* result, const QString& file, bool kept, bool refused, const QString& refusedReason)
+{
+	result->insert(QStringLiteral("revision_kept"), kept);
+	result->insert(QStringLiteral("revisions"), control::projectRevisionState(file));
+	if (refused) { result->insert(QStringLiteral("revision_skipped"), refusedReason); }
+	else if (!kept)
+	{
+		// Not a refusal and not a cap: a first save simply had nothing to
+		// keep, and the reply says which of the two it was (BUG-CTL-6).
+		result->insert(QStringLiteral("revision_skipped"), QStringLiteral("there was no "
+			"previous revision to keep: this is the file's first save"));
+	}
+}
+
 void registerProjectSave(ControlRegistry& registry)
 {
 	ControlCommand cmd;
@@ -186,7 +199,9 @@ void registerProjectSave(ControlRegistry& registry)
 		"(a .mmpz ZIP of one entry per section): a LARGER file than the legacy single-blob .mmpz, "
 		"which builds older than this one cannot open (`format_note` says so). Without `format` the "
 		"legacy .mmpz is written unless the setting app/savecontainerv2 is \"1\" or the project was "
-		"opened from a container; \"legacy\" forces the old blob. project.open tells both by content.");
+		"opened from a container; \"legacy\" forces the old blob. project.open tells both by content. A path "
+			"without .mmp/.mmpz/.mpt gets the project extension (.mmpz, or .mmp with app/nommpz): `file` is the "
+			"file written and `requested_path` the name as given.");
 	cmd.argsSchema = objectSchema({
 		{QStringLiteral("path"), stringProperty()},
 		// Q050-007: the opt-in v2 container. Absent, a save writes what the session
@@ -196,6 +211,8 @@ void registerProjectSave(ControlRegistry& registry)
 	});
 	cmd.resultSchema = objectSchema({
 		{QStringLiteral("file"), stringProperty()},
+		// Q050-512: the path as the caller gave it, present only when the engine added the project extension.
+		{QStringLiteral("requested_path"), stringProperty()},
 		{QStringLiteral("saved"), QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")}}},
 		{QStringLiteral("revision_kept"), QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")}}},
 		{QStringLiteral("revisions"), QJsonObject{{QStringLiteral("type"), QStringLiteral("object")}}},
@@ -222,12 +239,12 @@ void registerProjectSave(ControlRegistry& registry)
 		// one it has (ARCH-4 S2b) - and reporting it is the difference
 		// between "try again" and "this session cannot be saved as it
 		// stands, and reopening it whole is the fix".
-		const auto refusalOf = [&song, &target]() -> ControlResult {
+		const auto refusalOf = [&song, &target](const QString& revisionNote) -> ControlResult {
 			const QString refusal = song->saveRefusal();
 			return ControlResult::failure(ControlErrorKind::Refused,
-				refusal.isEmpty()
+				(refusal.isEmpty()
 					? QStringLiteral("the engine refused to write %1").arg(target)
-					: QStringLiteral("%1: %2").arg(target, refusal));
+					: QStringLiteral("%1: %2").arg(target, refusal)) + revisionNote);
 		};
 
 		// A refusal the engine ALREADY knows about is answered before the
@@ -251,13 +268,19 @@ void registerProjectSave(ControlRegistry& registry)
 		Song::SaveFormat format = Song::SaveFormat::Legacy;
 		ControlResult formatError;
 		if (!requestedSaveFormat(args, *song, target, &format, &formatError)) { return formatError; }
+		// The file the writer really writes (projectPathWithExtension): the format is still decided on the name as
+		// given (an uppercase .MMPZ is no container name), everything after the write is about the written file.
+		// project.save {path:"b.txt"} wrote b.txt.mmpz but answered `file: b.txt, bytes: 0` and set the session's
+		// file to the nonexistent b.txt (Q050-512).
+		const QString written = control::projectPathWithExtension(target);
 
 		// SPEC A16 deliverable 4: keep the previous revision BEFORE it is
 		// overwritten. A file over the per-revision cap is not copied at all (a
 		// truncated project is a corrupt one) and the result says so.
 		bool refused = false;
 		QString refusedReason;
-		const int revisionsKept = control::rotateProjectRevision(target, &refused, &refusedReason);
+		const control::ProjectRevisionUndo revisionUndo = control::prepareProjectRevisionUndo(written);
+		const int revisionsKept = control::rotateProjectRevision(written, &refused, &refusedReason);
 		// A revision was actually retained only when the rotation copied one
 		// (BUG-CTL-6): a first save has no file to replace and a cap refusal
 		// copies nothing, and both return 0 here. Everything the reply claims as
@@ -266,35 +289,38 @@ void registerProjectSave(ControlRegistry& registry)
 
 		// WF-033: a real save - the undo history goes with it when the project opted in.
 		const UndoHistory::SaveScope historyScope;
-		if (!song->saveProjectFile(target, false, format))
-		{
-			return refusalOf();
-		}
+		// The session as it stands BEFORE the save rewrites it: the undo restores it.
+		const control::SessionState sessionBefore = control::currentSessionState(song);
+		// Luna cluster 5736: a write that fails AFTER the rotation takes the
+		// rotation back, so a save that did not happen keeps the whole set.
+		const bool saved = song->saveProjectFile(target, false, format);
+		const QString revisionNote = control::settleProjectRevisionUndo(revisionUndo, revisionKept, saved);
+		if (!saved) { return refusalOf(revisionNote); }
 
 		// The file is written; the SESSION state a successful save records is the
 		// step this handler used to skip, so its reply said saved:true while
 		// get_state still said modified:true with no file name and the bare save
 		// and control.quit {save:true} then refused (BUG-SAVE-01).
-		song->noteProjectSaved(target);
+		song->noteProjectSaved(written);
+		// Rune Q050-512 gap 4: a saved file is a recent project, as the interface's own save records it - in serve
+		// mode, where nothing else saves, project.recent stayed empty.
+		ConfigManager::inst()->addRecentlyOpenedProject(written);
 		song->setContainerV2Project(song->lastSavedFormat() == Song::SaveFormat::V2Container);
 
-		QJsonObject result;
-		result.insert(QStringLiteral("file"), target);
-		result.insert(QStringLiteral("saved"), true);
-		describeSavedFormat(&result, *song, target);
-		result.insert(QStringLiteral("revision_kept"), revisionKept);
-		result.insert(QStringLiteral("revisions"), control::projectRevisionState(target));
-		result.insert(QStringLiteral("undo_history"), UndoHistory::instance().lastSave().toJson());
-		if (refused) { result.insert(QStringLiteral("revision_skipped"), refusedReason); }
-		else if (!revisionKept)
-		{
-			// Not a refusal and not a cap: a first save simply had nothing to
-			// keep, and the reply says which of the two it was (BUG-CTL-6).
-			result.insert(QStringLiteral("revision_skipped"), QStringLiteral("there was no "
-				"previous revision to keep: this is the file's first save"));
-		}
+		// Cluster 1175: the restore that is this save's inverse also puts the session back, and the ledger is how it
+		// recognises itself (ControlSessionLedger.h). A save with no inverse forgets any older entry.
+		control::noteSaveForRestore(written, revisionKept && !refused, sessionBefore,
+			control::currentSessionState(song));
 
-		result.insert(QStringLiteral("__transaction"), saveTransaction(target, refused, revisionKept));
+		QJsonObject result;
+		result.insert(QStringLiteral("file"), written);
+		if (written != target) { result.insert(QStringLiteral("requested_path"), target); }
+		result.insert(QStringLiteral("saved"), true);
+		describeSavedFormat(&result, *song, written);
+		describeKeptRevision(&result, written, revisionKept, refused, refusedReason);
+		result.insert(QStringLiteral("undo_history"), UndoHistory::instance().lastSave().toJson());
+
+		result.insert(QStringLiteral("__transaction"), saveTransaction(written, refused, revisionKept));
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(cmd);
@@ -341,7 +367,9 @@ void registerProjectRestoreRevision(ControlRegistry& registry)
 		QString error;
 		// The restore rotates the live file in as the new revision 0, so ONE
 		// action step restoring revision 0 again is the exact inverse - and the
-		// redo re-restores the revision this call chose.
+		// redo re-restores the revision this call chose. Where there was NO live
+		// file, nothing was rotated in: the undo removes the file the restore
+		// created instead (new-p15-24), because revision 0 cannot undo a creation.
 		//
 		// The step is recorded AFTER the restore has succeeded (Luna cluster
 		// 5737): restoreProjectRevision() is the call that can refuse - the
@@ -350,6 +378,13 @@ void registerProjectRestoreRevision(ControlRegistry& registry)
 		// undo "restored" a file the command never touched. The caller's next
 		// control.undo then spent itself on that phantom and moved the real step
 		// before it one further from the keyboard.
+		//
+		// Read BEFORE the restore replaces the file: it decides what the undo is.
+		const bool liveExisted = QFileInfo::exists(target);
+		// Cluster 1175: a revision-0 restore over the bytes a project.save wrote undoes that save, session included.
+		// Decided from the ledger BEFORE the restore moves the files.
+		const std::optional<control::SessionRestore> sessionRestore =
+			control::planRestoredSession(target, revision, liveExisted);
 		if (!control::restoreProjectRevision(target, revision, &error))
 		{
 			return ControlResult::failure(ControlErrorKind::NotFound, error);
@@ -361,44 +396,11 @@ void registerProjectRestoreRevision(ControlRegistry& registry)
 		// ran, revision N held a different file and the redo wrote THAT over the
 		// live one, undoing nothing the caller could see.
 		const QString restoredSha = sha256OfFile(target);
-		// The recorded halves REPORT their file operation, they do not swallow
-		// it: a journal action's closure is `void`, so a restore that could not
-		// put the file back has no other way to reach the caller - and the
-		// sibling command (`revisions.restore`) reports the same failure the
-		// same way, through the same channel.
-		control::addUndoStep(
-			[target]() {
-				QString reason;
-				if (control::restoreProjectRevision(target, 0, &reason)) { return; }
-				control::recordActionRestoreFailure(
-					QStringLiteral("the project file %1 was NOT put back from the revision this "
-						"restore rotated in (revision 0) - %2. The live file still holds what it "
-						"held when the undo ran; project.get_state reports the retained set and "
-						"project.restore_revision restores what it still holds").arg(target, reason));
-			},
-			[target, restoredSha]() {
-				QString reason;
-				// -1: the undo's own rotation left the set in a shape where these
-				// bytes are no longer retained. Restoring some other revision
-				// instead would be a wrong-bytes overwrite, so the redo leaves the
-				// file as the undo left it - and says that it did.
-				const int current = revisionHoldingBytes(target, restoredSha);
-				if (current < 0)
-				{
-					control::recordActionRestoreFailure(
-						QStringLiteral("the project file %1 was NOT re-restored: the bytes this "
-							"restore brought in (sha256 %2) are no longer retained in the "
-							"keep-3 set, so redo leaves the live file exactly as the undo left "
-							"it. project.get_state reports the retained set").arg(target, restoredSha));
-					return;
-				}
-				if (control::restoreProjectRevision(target, current, &reason)) { return; }
-				control::recordActionRestoreFailure(
-					QStringLiteral("the project file %1 was NOT re-restored from revision %2 - %3. "
-						"The live file still holds what it held when the redo ran; "
-						"project.get_state reports the retained set and restores what it still "
-						"holds").arg(target).arg(current).arg(reason));
-			});
+		control::enterRestoredSession(target, sessionRestore);
+		// The recorded halves carry the session the same way the restore did, and
+		// they REPORT their file operation instead of swallowing it
+		// (ControlRestoreSteps.cpp).
+		control::recordRestoreSteps(target, liveExisted, restoredSha, sessionRestore);
 
 		QJsonObject result;
 		result.insert(QStringLiteral("file"), target);
@@ -406,20 +408,7 @@ void registerProjectRestoreRevision(ControlRegistry& registry)
 		result.insert(QStringLiteral("restored"), true);
 		result.insert(QStringLiteral("sha256"), restoredSha);
 		result.insert(QStringLiteral("revisions"), control::projectRevisionState(target));
-		QJsonObject transaction;
-		transaction.insert(QStringLiteral("before"),
-			QJsonObject{{QStringLiteral("file"), target},
-				{QStringLiteral("revision"), revision}});
-		transaction.insert(QStringLiteral("inverse"),
-			QJsonObject{{QStringLiteral("op"), QStringLiteral("project.restore_revision")},
-				{QStringLiteral("args"),
-					QJsonObject{{QStringLiteral("path"), target},
-						{QStringLiteral("revision"), 0}}}});
-		transaction.insert(QStringLiteral("reversible"), true);
-		transaction.insert(QStringLiteral("mechanism"),
-			QStringLiteral("action checkpoint: the live file was rotated in as revision 0 before "
-				"the restore, so the recorded undo step restores it"));
-		result.insert(QStringLiteral("__transaction"), transaction);
+		result.insert(QStringLiteral("__transaction"), control::restoreTransaction(target, revision, liveExisted));
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(cmd);
@@ -541,6 +530,10 @@ void registerProjectOpen(ControlRegistry& registry)
 		{QStringLiteral("track_count"), QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")}}},
 		{QStringLiteral("tempo"), QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")}}},
 		{QStringLiteral("loaded_with_errors"), QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")}}},
+		// How many load errors the load COLLECTED, beside the grouped messages:
+		// the per-message `count` values summed, so it is the number of errors
+		// and not the length of the `errors` list (a message repeated five times
+		// is five errors in one entry).
 		{QStringLiteral("error_count"), QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")}}},
 		{QStringLiteral("errors"), QJsonObject{{QStringLiteral("type"), QStringLiteral("array")},
 			{QStringLiteral("items"), objectSchema({
@@ -636,16 +629,25 @@ void registerProjectOpen(ControlRegistry& registry)
 		// The per-item load errors, sorted so the answer is reproducible: each
 		// entry is what failed (the sample or plugin path, in the message) and
 		// why (the same sentence the "LMMS Error report" box used to show).
+		// Song::collectError() keeps ONE entry per distinct sentence and counts
+		// the occurrences in its value, so this list's LENGTH is the number of
+		// distinct messages, while `error_count` is the number of errors the
+		// load actually collected - the sum of those counts, the number the
+		// report itself spells out as "(repeated N times)". Five samples that
+		// are missing the same way are five load errors, not one.
 		QJsonArray errors;
+		int errorCount = 0;
 		QStringList messages = song->errors().keys();
 		messages.sort();
 		for (const QString& message : messages)
 		{
+			const int occurrences = song->errors().value(message);
+			errorCount += occurrences;
 			errors.append(QJsonObject{{QStringLiteral("message"), message},
-				{QStringLiteral("count"), song->errors().value(message)}});
+				{QStringLiteral("count"), occurrences}});
 		}
 		result.insert(QStringLiteral("errors"), errors);
-		result.insert(QStringLiteral("error_count"), errors.size());
+		result.insert(QStringLiteral("error_count"), errorCount);
 		result.insert(QStringLiteral("loaded_with_errors"), !errors.isEmpty());
 		// SPEC-stable-ids.md 7 Q1 (owner decision): a legacy file's first load is
 		// a content-preserving one-time id UPGRADE, and the caller must be told

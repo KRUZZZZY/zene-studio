@@ -211,8 +211,12 @@ rejected: it runs *after* the input mask (`:133-134`), so a track that is not ar
 would capture nothing — which is precisely the failure this feature exists to remove ("I played it and
 nothing was armed"). Capturing before the `continue` at `:535` also means **"per port" is read as per
 *input source*, not per app `MidiPort`**: one ring per open client, with a `source` field in the
-element so the ALSA source port (`ev->source.port`, resolved at `src/core/midi/MidiAlsaSeq.cpp:521-533`)
-keeps the granularity the owner's phrase implies. Raw clients have no source id and write 0.
+element that keeps the granularity the owner's phrase implies. That field is the whole input source —
+the backend and the ALSA sender's (client, port) address (`ev->source.client` / `ev->source.port`,
+resolved at `src/core/midi/MidiAlsaSeq.cpp:521-533`) — and not the port alone: ports are numbered per
+client, so every client may open port 0, and a port-only key let two clients close each other's notes
+(cluster new-p14-243). Raw clients have no ALSA address; their identity is the default one (backend
+`Raw`, client 0, port 0), which no sequencer address can equal.
 
 ---
 
@@ -225,17 +229,23 @@ closer to the existing event POD `ScriptMidiEvent` (`include/ScriptEngine.h:124-
 frame:
 
 ```cpp
+struct RetroMidiSource           // the input source (cluster new-p14-243)
+{
+    RetroMidiBackend backend;    // Raw (a raw-MIDI client) or AlsaSequencer
+    std::uint16_t client;        // ALSA client id, or 0 for raw clients
+    std::uint16_t port;          // ALSA port id within that client, or 0
+};
+
 struct RetroMidiEvent            // snapshot; never a MidiEvent (MidiEvent.h:217-218)
 {
     std::uint32_t tick;          // transport tick the event was stamped with
-    std::uint16_t source;        // ALSA source port, or 0 for raw clients
+    RetroMidiSource source;      // which input source sent it - not the port alone
     std::uint8_t  type;          // MidiEventTypes, Midi.h:33-61 (0x80..0xFF)
     std::uint8_t  channel;       // MidiEvent::m_channel is int8_t (MidiEvent.h:209); widened here
     std::uint8_t  param1;        // key / controller / program / pressure / pitch-bend lo
     std::uint8_t  param2;        // velocity / value / pitch-bend hi
     std::uint8_t  flags;         // bit0 = Source::External, bit1 = a SysEx was seen and dropped
     std::uint8_t  pad;
-    std::uint16_t reserved;
 };
 static_assert(sizeof(RetroMidiEvent) == 16, "ring slots are the unit of the capacity budget");
 ```
@@ -305,20 +315,38 @@ The writer must be quiesced for the duration of a read — the ring is a single 
 overwrites slots in place, so a live read could tear an element. The handshake keeps all the work on
 the consumer:
 
-1. Consumer (GUI/control thread) sets `m_snapshotPending = true` (release) and records a deadline.
-2. Writer (MIDI thread), at the top of `capture(...)`, does one relaxed load of
-   `m_snapshotPending`; while it is set it **drops** new events (counted in the same `m_overwritten`
-   and in a separate `m_pausedDropped`) and writes nothing, then publishes `m_writerIdle = true`.
-3. Consumer spins (bounded, e.g. a few milliseconds via `QDeadlineTimer`) on `m_writerIdle`, then
-   reads the slots, then clears `m_snapshotPending`. If the deadline expires it **refuses typed**
-   (`busy`) rather than reading a live ring — the same shape the registry already uses for
-   `ControlErrorKind::Busy` (`include/ControlRegistry.h:56`).
+1. Consumer (GUI/control thread) samples the writer's completion counter (`m_pushesFinished`, which
+   every push increments, release, as its last step on both exits, after it has cleared its in-flight flag) **before** publishing `m_snapshotPending = true` (sequentially consistent), then a
+   deadline. The order matters: a push that is already under way reads the request as clear and
+   cannot acknowledge it, and it may finish before anything after the publish looks at the writer.
+   What it cannot do is leave `m_pushesFinished` where the sample found it: a push still running at the
+   sample has not incremented it yet, wherever it is - including one whose write is already published,
+   one that is a store short of clearing its in-flight flag, and one that has cleared it and is a
+   single increment from done (cluster new-p16-188). Counting before the clear would leave a window
+   where the request samples the final value and nothing moves it again.
+2. Writer (MIDI thread), at the top of `capture(...)`, publishes `m_pushInFlight = true` and then
+   loads `m_snapshotPending`; while it is set it **drops** new events (counted in the same
+   `m_overwritten` and in a separate `m_pausedDropped`) and writes nothing, then publishes the
+   acknowledgement `m_writerAck = m_snapshotEpoch`. The in-flight store and the request load are the
+   same two operations in reverse order on the consumer (`writerIdle()` reads the flag after the
+   publish), both sequentially consistent: a `writerIdle()` that finds no push in flight is one the
+   writer's load is guaranteed to see, and a push that is writing is never invisible to it (cluster
+   new-p16-188).
+3. Consumer spins (bounded, e.g. a few milliseconds via `QDeadlineTimer`) on `writerIdle()` — true
+   when the writer has acknowledged this epoch, **or** when no push is in flight and the writer's
+   completion counter has moved since the sample, because that push cannot acknowledge a request it never saw
+   and the next push will drop rather than write — then reads the slots, then clears
+   `m_snapshotPending`. A ring with no write since the sample still waits for the acknowledgement.
+   If the deadline expires it **refuses typed** (`busy`) rather than reading a live ring — the same
+   shape the registry already uses for `ControlErrorKind::Busy` (`include/ControlRegistry.h:56`).
 
-The window is a bounded memcpy on the consumer and **one relaxed atomic load per event** on the MIDI
-thread — exactly `MidiLearn`'s "one atomic load per event while disarmed"
-(`include/MidiLearn.h:58-63`). The rejected alternative was to have the MIDI thread copy into a second
-preallocated buffer: that moves a bounded-but-real memcpy onto the MIDI thread, which the owner's
-constraint forbids.
+The window is a bounded memcpy on the consumer and, per event on the MIDI thread, **two
+sequentially consistent atomics (the in-flight marker and the request load), one relaxed load of
+the epoch, and the two publication stores**: the request load is the one `MidiLearn` compares to
+"one atomic load per event while disarmed" (`include/MidiLearn.h:58-63`), and the added
+sequentially consistent pair is what buys the liveness above. The rejected alternative was to have
+the MIDI thread copy into a second preallocated buffer: that moves a bounded-but-real memcpy onto
+the MIDI thread, which the owner's constraint forbids.
 
 **Timestamps.** Each element carries a tick, and the honest source of that tick is a new lock-free
 publisher rather than a read of `Song::getPlayPos()`: that returns `const TimePos&` by reference from

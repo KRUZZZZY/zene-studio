@@ -28,6 +28,7 @@
 
 #include <QJsonArray>
 
+#include "ClipLinks.h"
 #include "ControlCommandDef.h"
 #include "ControlEdit.h"
 #include "ControlRegistry.h"
@@ -53,6 +54,24 @@ QJsonArray pointsJson(const std::vector<ControllerPoint>& points)
 		out.append(QJsonObject{{QStringLiteral("tick"), point.tick}, {QStringLiteral("value"), point.value}});
 	}
 	return out;
+}
+
+//! Every member of \p clip's link group (itself included) with the points its
+//! @a kind/@a controller lane held BEFORE the edit. The recorded before-state
+//! has to carry the group's actual lanes, not only the addressed clip's: a
+//! divergent member's lane is its own pre-edit state (cluster 5138 round 2).
+QJsonArray groupLaneBefore(const MidiClip* clip, ControllerKind kind, int controller)
+{
+	QJsonArray group;
+	for (Clip* member : ClipLinks::groupOf(clip))
+	{
+		const auto* midi = dynamic_cast<const MidiClip*>(member);
+		if (midi == nullptr) { continue; }
+		const ControllerLane* lane = midi->controllers().lane(kind, controller);
+		group.append(QJsonObject{{QStringLiteral("clip"), clipIdOf(member)},
+			{QStringLiteral("points"), lane != nullptr ? pointsJson(lane->points) : QJsonArray()}});
+	}
+	return group;
 }
 
 QJsonObject laneJson(const ControllerLane& lane)
@@ -114,14 +133,24 @@ ControlResult setControllers(const QJsonObject& args)
 	if (!readPoints(args.value(QStringLiteral("points")).toArray(), probe.maximum(), &points, &error)) { return error; }
 	const ControllerLane* existing = clip->controllers().lane(probe.kind, probe.controller);
 	const QJsonArray before = existing != nullptr ? pointsJson(existing->points) : QJsonArray();
+	const QJsonArray groupBefore = groupLaneBefore(clip, probe.kind, probe.controller);
 	clip->addJournalCheckPoint();
 	clip->setControllerPoints(probe.kind, probe.controller, std::move(points));
 	const ControllerLane* now = clip->controllers().lane(probe.kind, probe.controller);
 	QJsonObject result{{QStringLiteral("clip"), clipId(ref.id)}, {QStringLiteral("lane"), id},
 		{QStringLiteral("points"), now != nullptr ? pointsJson(now->points) : QJsonArray()}};
-	result.insert(QStringLiteral("__transaction"), transactionPayload({{QStringLiteral("points"), before}},
-		QStringLiteral("clip.controllers_set"), {{QStringLiteral("clip"), clipId(ref.id)}, {QStringLiteral("lane"), id},
-			{QStringLiteral("points"), before}}, true, QStringLiteral("MidiClip journal checkpoint: undo restores the clip's lanes")));
+	// The inverse is the journal step (control.undo), as for the note commands
+	// that mirror (ControlCommandsNoteShared.h::finish): the handler checkpoint
+	// above plus the mirror's peer checkpoints are folded into one step, so
+	// undoing restores EVERY member's actual pre-edit lane. Naming this same
+	// command with only the source's old points as the inverse would, when
+	// replayed, mirror the source's lane onto divergent peers and lose theirs
+	// (cluster 5138 round 2).
+	result.insert(QStringLiteral("__transaction"), transactionPayload(
+		{{QStringLiteral("clip"), clipId(ref.id)}, {QStringLiteral("lane"), id},
+			{QStringLiteral("points"), before}, {QStringLiteral("group"), groupBefore}},
+		QStringLiteral("control.undo"), QJsonObject(),
+		true, QStringLiteral("MidiClip journal checkpoint: undo restores the clip's lanes")));
 	return ControlResult::success(result);
 }
 

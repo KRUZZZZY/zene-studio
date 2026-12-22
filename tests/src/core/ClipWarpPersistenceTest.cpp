@@ -114,14 +114,33 @@ QString nodeToString(const QDomNode& node)
 	return out;
 }
 
-//! A serialised node without the per-object journalling id, which no two objects
-//! can share (the ClipSerialisationTest pattern).
+//! A serialised node with only the per-object JOURNALLING id neutralised, which no
+//! two objects can share (the ClipSerialisationTest pattern). The clip element's
+//! own `id` - its STABLE id, SPEC-stable-ids.md R2/R6 - is left in the compared
+//! text: neutralising it too is what let a restore that dropped the id pass the
+//! round-trip comparisons (cluster 2721).
 QString withoutJournallingIds(const QString& text)
 {
-	static const QRegularExpression idPattern("id=\"[0-9]+\"");
+	static const QRegularExpression journalIdPattern("<journallingObject id=\"[0-9]+\"");
 	QString out = text;
-	out.replace(idPattern, "id=\"N\"");
+	out.replace(journalIdPattern, "<journallingObject id=\"N\"");
 	return out;
+}
+
+//! A `<warp>` child holding \a count strictly increasing markers, in the shape
+//! saveWarp writes them.
+QDomElement warpWithMarkers(QDomDocument& doc, int count)
+{
+	QDomElement warp = doc.createElement("warp");
+	warp.setAttribute("mode", "follow");
+	for (int i = 0; i < count; ++i)
+	{
+		QDomElement node = doc.createElement("marker");
+		node.setAttribute("src", QString::number(1000 * (i + 1)));
+		node.setAttribute("pos", QString::number(i + 1));
+		warp.appendChild(node);
+	}
+	return warp;
 }
 
 QStringList attributeNames(const QDomElement& element)
@@ -143,6 +162,47 @@ class ClipWarpPersistenceTest : public QObject
 private slots:
 	void initTestCase() { Engine::init(true); m_rate = Engine::audioEngine()->outputSampleRate(); }
 	void cleanupTestCase() { Engine::destroy(); }
+
+	//! Cluster 2721: the normaliser's own rule. `withoutJournallingIds()` may
+	//! rewrite the JOURNALLING child's id (per object, never shared) and must leave
+	//! the clip element's own `id` alone - the clip's STABLE id on the object's own
+	//! element (docs/specs/SPEC-stable-ids.md R2/R6). A regex that rewrites every
+	//! numeric `id` makes the round-trip comparisons in this file blind to a
+	//! dropped stable id.
+	//!
+	//! Two slots, not one, so that each half is observed on its own: a broad regex
+	//! fails `...OnALiteral` first, which would hide whether the serialised-bytes
+	//! half still discriminates.
+	void normalisationPreservesStableIdOnALiteral()
+	{
+		const QString xml = QStringLiteral("<sampleclip id=\"42\"><journallingObject id=\"123\"/></sampleclip>");
+		const QString expected = QStringLiteral("<sampleclip id=\"42\"><journallingObject id=\"N\"/></sampleclip>");
+		QCOMPARE(withoutJournallingIds(xml), expected);
+	}
+
+	//! Cluster 2721, the other half: the same rule on the bytes `Clip::saveState()`
+	//! really writes. Two elements that differ only in the clip element's id must
+	//! not compare equal after normalisation, while two that differ only in the
+	//! journalling child's id must.
+	void normalisationPreservesStableIdOnSerialisedBytes()
+	{
+		SampleTrack track(Engine::getSong());
+		auto* clip = makeClip(track, m_rate);
+		QDomDocument doc;
+		QDomElement parent = doc.createElement("track");
+		const QDomElement element = clip->saveState(doc, parent);
+
+		QDomElement otherStableId = element.cloneNode(true).toElement();
+		otherStableId.setAttribute("id", clip->id() + 1);
+		QVERIFY2(withoutJournallingIds(nodeToString(otherStableId)) != withoutJournallingIds(nodeToString(element)),
+			"the normaliser rewrote the clip element's own id, which is the clip's stable id");
+
+		QDomElement otherJournalId = element.cloneNode(true).toElement();
+		QDomElement journal = otherJournalId.firstChildElement("journallingObject");
+		QVERIFY(!journal.isNull());
+		journal.setAttribute("id", journal.attribute("id").toInt() + 1);
+		QCOMPARE(withoutJournallingIds(nodeToString(otherJournalId)), withoutJournallingIds(nodeToString(element)));
+	}
 
 	//! I9 (additive serialisation): a clip with no warp writes no <warp>
 	//! element and the exact attribute set task #611 left behind, plus the one
@@ -173,6 +233,8 @@ private slots:
 		QDomElement parent2 = doc2.createElement("track");
 		const QDomElement element2 = reloaded->saveState(doc2, parent2);
 		QCOMPARE(attributeNames(element2), attributeNames(element));
+		// cluster 2721: the stable id is asserted by value, not neutralised away
+		QCOMPARE(element2.attribute("id").toInt(), clip->id());
 		QCOMPARE(withoutJournallingIds(nodeToString(element2)), withoutJournallingIds(nodeToString(element)));
 	}
 
@@ -212,6 +274,8 @@ private slots:
 		QDomDocument doc2;
 		QDomElement parent2 = doc2.createElement("track");
 		const QDomElement element2 = reloaded->saveState(doc2, parent2);
+		// cluster 2721: the stable id is asserted by value, not neutralised away
+		QCOMPARE(element2.attribute("id").toInt(), clip->id());
 		QCOMPARE(withoutJournallingIds(nodeToString(element2)), withoutJournallingIds(nodeToString(element)));
 	}
 
@@ -286,6 +350,55 @@ private slots:
 		QCOMPARE(warped->sourceTempo(), 0.0f);
 		QVERIFY(warped->rendersLinearly());
 	}
+
+		//! BUG 10 (new-p16-325). A `<warp>` with more markers than
+		//! WarpMarkers::MaxMarkers used to load its first MaxMarkers entries and
+		//! drop the rest without a word, so the next save wrote a smaller map.
+		//! The prefix still loads (the audio is what it was) but the load must
+		//! now report the loss through Song::collectError, the channel the
+		//! non-increasing warp rejection already uses. Without the report this
+		//! fails on hasErrors().
+		void anOversizedWarpMapLoadsItsPrefixAndReportsTheLoss()
+		{
+			Engine::getSong()->clearErrors();
+			const int oversized = WarpMarkers::MaxMarkers + 1;
+
+			SampleTrack track(Engine::getSong());
+			auto* clip = makeClip(track, m_rate);
+			QDomDocument doc;
+			QDomElement parent = doc.createElement("track");
+			QDomElement element = clip->saveState(doc, parent);
+			element.insertBefore(warpWithMarkers(doc, oversized), element.firstChild());
+
+			SampleTrack reloadedTrack(Engine::getSong());
+			auto* reloaded = makeClip(reloadedTrack, m_rate);
+			reloaded->restoreState(element);
+
+			QCOMPARE(reloaded->warpMarkers().size(), WarpMarkers::MaxMarkers);
+			QVERIFY(Engine::getSong()->hasErrors());
+			QVERIFY(Engine::getSong()->errorSummary().contains(QString::number(oversized)));
+		}
+
+		//! The boundary: a map of exactly MaxMarkers is whole. It loads in full
+		//! and reports nothing.
+		void aWarpMapAtTheLimitLoadsWholeWithoutAReport()
+		{
+			Engine::getSong()->clearErrors();
+
+			SampleTrack track(Engine::getSong());
+			auto* clip = makeClip(track, m_rate);
+			QDomDocument doc;
+			QDomElement parent = doc.createElement("track");
+			QDomElement element = clip->saveState(doc, parent);
+			element.insertBefore(warpWithMarkers(doc, WarpMarkers::MaxMarkers), element.firstChild());
+
+			SampleTrack reloadedTrack(Engine::getSong());
+			auto* reloaded = makeClip(reloadedTrack, m_rate);
+			reloaded->restoreState(element);
+
+			QCOMPARE(reloaded->warpMarkers().size(), WarpMarkers::MaxMarkers);
+			QVERIFY(!Engine::getSong()->hasErrors());
+		}
 
 private:
 	int m_rate = 44100;

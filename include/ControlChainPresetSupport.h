@@ -54,6 +54,7 @@
 #include <QStringList>
 
 #include "ControlDeviceSupport.h" // ControlDeviceEntry, ControlResult
+#include "PresetBindings.h"
 #include "lmms_export.h"
 
 namespace lmms
@@ -77,6 +78,9 @@ struct ControlChainPresetDevice
 	QString file;      //!< hosted_file, empty for a built-in device
 	QString label;     //!< hosted_id (the LADSPA label), empty otherwise
 	QString uri;       //!< hosted_uri (the LV2 URI), empty otherwise
+	//! Q050-331: the MIDI controller bindings the state carries, named relative to the device (the manifest
+	//! written beside the state; empty for a preset older than it).
+	QList<presetbindings::Binding> bindings;
 };
 
 //! One stored chain preset: its name, its file and its devices in order.
@@ -113,9 +117,10 @@ LMMS_EXPORT QString controlChainPresetName(const QString& path);
 LMMS_EXPORT QStringList controlChainPresetFiles();
 
 /*! The preset file \\a path holds. False and *error set when the file cannot be
- *  read, is not XML, is not a <zenechainpreset> document, or carries a device
- *  with no state document - a half-readable preset is refused rather than
- *  applied with a device silently missing its settings.
+ *  read, is not XML, is not a <zenechainpreset> document, has no version or a
+ *  version other than the one this build writes, or carries a device with no
+ *  state document - a half-readable preset is refused rather than applied with
+ *  a device silently missing its settings.
  */
 LMMS_EXPORT bool controlReadChainPreset(const QString& path, ControlChainPreset* out,
 	ControlResult* error);
@@ -137,10 +142,11 @@ LMMS_EXPORT bool controlChainPresetIdentity(ControlChainPresetDevice* device, Co
 
 /*! Resolves a stored device to a catalogue entry BY ITS OWN IDENTITY.
  *
- *  Not by dev-<n>: that id is a catalogue INDEX ("deterministic for one build",
- *  plugin.list's own words), so a preset captured on one build would name a
- *  different device on the next. The identity in the document (LV2 URI, LADSPA
- *  file+label, or the built-in descriptor name) is what survives.
+ *  Not by dev-<n>: that id is a catalogue selector, stable for one process
+ *  only (plugin.list's own words), so a preset captured in one session would
+ *  name a different device in the next. The identity in the document (LV2 URI,
+ *  LADSPA file+label, or the built-in descriptor name) is what survives.
+ *  \\a index receives the entry's stable dev-<n> number.
  */
 LMMS_EXPORT bool controlChainPresetEntry(const ControlChainPresetDevice& device,
 	ControlDeviceEntry* entry, int* index, ControlResult* error);

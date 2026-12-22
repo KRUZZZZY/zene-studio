@@ -57,6 +57,7 @@
 #include <QByteArray>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QJsonValue>
 #include <QMap>
 #include <QString>
 #include <QStringList>
@@ -91,6 +92,24 @@ namespace control
 //! BounceInPlace::renderTrack render at the same rate from a live instance.
 constexpr int MasteringRenderSampleRate = 44100;
 
+//! The genre names `mastering.run` accepts: a CLOSED set, lower-case, in the order
+//! published. Matched exactly - no case folding - so the set itself is the contract.
+LMMS_EXPORT QStringList masteringGenreNames();
+
+//! The delivery-target names `mastering.run` accepts, read from each candidate of
+//! MasteringJob::defaultCandidates() (its own target name, first-seen order). Never a
+//! second hard-coded list, so it cannot drift from the engine's own targets.
+LMMS_EXPORT QStringList masteringDeliveryTargetNames();
+
+//! The longest genre name, published as `genre_max_length`. It is computed from the
+//! closed set rather than written as a rule: the registry's schema subset has no
+//! maxLength keyword, so the bound is a property of the set, not a separate check.
+LMMS_EXPORT int masteringGenreMaxLength();
+
+//! A caller's choice as the run document and the ACK carry it: the string when the
+//! caller made one, JSON null when the key was omitted (no choice).
+LMMS_EXPORT QJsonValue masteringChoiceJson(const QString& choice);
+
 /*! Everything ONE in-flight `mastering.run` owns. mastering.run starts the
  *  render child and answers with an ACK, so this outlives the request: the
  *  QProcess that started the child, the scratch directory the run writes into
@@ -116,6 +135,9 @@ struct LMMS_EXPORT MasteringPendingRun
 	QString reportPath;
 	QString errorPath;
 	QString outDir;
+	//! The caller's choices: retained for readback and passed to the child as CLI options.
+	QString genre;
+	QString deliveryTarget;
 	QMap<QString, QByteArray> before;
 };
 
@@ -190,6 +212,17 @@ LMMS_EXPORT QJsonObject masteringCaptureJson(const QString& directory,
  *  unwind the same step): every file the run CREATED is removed, and every file
  *  the directory already held is written back byte for byte.
  *
+ *  THE STEP THIS PUSHES IS THE ONE THE RUN'S RECORD DESCRIBES. The run answered with
+ *  an ACK, so the registry wrote its transaction from the reply - with no step,
+ *  because nothing had been written yet (`applies: "journal_later"`). This call is
+ *  where the run's step is pushed, so it hands the serial to
+ *  ControlRegistry::adoptDeferredStep: the record describes the step it has and
+ *  becomes the newest record, which is the record control.undo reads to name the step
+ *  it unwinds. Without it, a command that ran while the render rendered stayed on top
+ *  of the record list and `control.undo` took the run's own step back under the name
+ *  "unrecorded edit" (cluster 3052). Nothing about the ACK's shape changes: a run
+ *  still in flight has no step, and its record keeps `journal_later` until this call.
+ *
  *  THERE IS NO REDO HALF, and that is a decision rather than an omission: a
  *  faithful redo would have to hold the run's own outputs, which are the
  *  products of a render and can be larger than everything captured here put
@@ -199,6 +232,14 @@ LMMS_EXPORT QJsonObject masteringCaptureJson(const QString& directory,
  *  says so"). Also: the removal half is what takes the FIRST run into an empty
  *  directory back - restoring captured revisions alone would leave every file
  *  that had no earlier revision exactly where the run put it.
+ *
+ *  A file operation the step could NOT complete - a removal the directory
+ *  refused, a write-back that could not open or wrote short - is REPORTED, not
+ *  swallowed: the closure records the refusal through
+ *  control::recordActionRestoreFailure, so `control.undo` answers a typed
+ *  `Refused` naming the file instead of `undone: true` over files that are still
+ *  on disk (cluster 4056, BUG 8). Every operation is still attempted, so one
+ *  refused file does not abandon the rest of the inverse.
  */
 LMMS_EXPORT void recordMasteringUndo(const QStringList& created,
 	const QMap<QString, QByteArray>& before);

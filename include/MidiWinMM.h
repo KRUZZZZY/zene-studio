@@ -31,8 +31,14 @@
 #include <windows.h>
 #include <mmsystem.h>
 
+#include <QStringList>
+#include <QTimer>
+
 #include "MidiClient.h"
+#include "MidiInputGate.h"
 #include "MidiPort.h"
+#include "MidiWinMMDeviceWatch.h"
+#include "MidiWinMMOutput.h"
 
 
 class QLineEdit;
@@ -48,6 +54,12 @@ class MidiWinMM : public QObject, public MidiClient
 public:
 	MidiWinMM();
 	virtual ~MidiWinMM();
+
+	//! Refuses later input and waits out a callback in flight (Q050-488).
+	void stopInput() override
+	{
+		m_inputGate.close();
+	}
 
 	inline static QString probeDevice()
 	{
@@ -115,13 +127,38 @@ public:
 		return false;
 	}
 
+	//! Cluster new-p14-180: the device watch re-reads the WinMM device list every two seconds
+	//! and a change refreshes the ports and runs the reconnect memory (MidiWinMMDeviceRefresh).
+	bool noticesPortChanges() const override
+	{
+		return true;
+	}
+
+	//! Cluster new-p9-276: realtime output is handed to a bounded queue; the worker drains it.
+	//! Cluster new-p15-126: an event WinMM has no short message for (SysEx) is refused and
+	//! counted here too, so the refusal is visible through the MIDI status the client already
+	//! reports instead of only happening.
+	std::uint64_t outputQueueOverflowCount() const noexcept override
+	{
+		return m_output.overflowCount();
+	}
+
 
 private:// slots:
+	//! Closes and reopens every device, then lets MidiWinMMDeviceRefresh bring the subscriptions,
+	//! the port lists and the reconnect memory up to date (cluster new-p14-180).
+	//! Reached from the device watch's timer on the GUI thread.
 	void updateDeviceList();
+
+	//! "in:" / "out:" prefixed names of every WinMM device, in index order: the watch's probe.
+	QStringList probeDeviceNames() const;
 
 
 private:
+	//! Opens every device and publishes the outputs; the inputs are not started yet.
 	void openDevices();
+	//! midiInStart() on every opened input, once the subscriptions are final.
+	void startInputDevices();
 	void closeDevices();
 
 	static void WINAPI CALLBACK inputCallback( HMIDIIN _hm, UINT _msg,
@@ -130,13 +167,35 @@ private:
 							DWORD_PTR _param2 );
 	void handleInputEvent( HMIDIIN _hm, DWORD _ev );
 
+	//! Cluster new-p9-276: the WinMM device side of the bounded output. It is only called by
+	//! the MidiWinMMOutput worker, so a blocking midiOutShortMsg() is off the audio thread.
+	class WinMMSink final : public MidiWinMMSink
+	{
+	public:
+		void send( std::uintptr_t device, std::uint32_t message ) override
+		{
+			midiOutShortMsg( static_cast<HMIDIOUT>( reinterpret_cast<void*>( device ) ),
+				static_cast<DWORD>( message ) );
+		}
+	};
+
+	//! Declared before m_output so it outlives the output worker. Cluster new-p9-276.
+	WinMMSink m_outputSink;
+	MidiWinMMOutput m_output;
+
+	MidiInputGate m_inputGate;
+
+	//! WinMM sends no device-change notification, so the list is polled (GUI thread) and a
+	//! change calls updateDeviceList(). Cluster new-p14-180.
+	static constexpr int DeviceWatchIntervalMs = 2000;
+	MidiWinMMDeviceWatch m_deviceWatch;
+	QTimer m_deviceTimer;
 	QMap<HMIDIIN, QString> m_inputDevices;
 	QMap<HMIDIOUT, QString> m_outputDevices;
 
 	// subscriptions
 	using SubMap = QMap<QString, MidiPortList>;
 	SubMap m_inputSubs;
-	SubMap m_outputSubs;
 
 
 signals:

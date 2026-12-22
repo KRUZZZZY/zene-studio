@@ -44,6 +44,7 @@
 #include "Note.h"
 #include "NoteEditor.h"
 #include "ShellChrome.h"
+#include "ShellOverflow.h"
 
 namespace lmms::gui
 {
@@ -98,6 +99,9 @@ void fillToolsMenu(QMenu* menu, const QJsonObject& scoped, const QJsonObject& wh
 	addCommandAction(menu, tr("Follow the Chord Track"), QStringLiteral("note.follow_chords"), run("note.follow_chords", scoped, true));
 	menu->addSeparator();
 	addCommandAction(menu, tr("Generate a Rhythm..."), QStringLiteral("note.generate"), run("note.generate", where, true));
+	addCommandAction(menu, tr("Generate a Melody..."), QStringLiteral("note.generate_melody"), run("note.generate_melody", where, true));
+	// Q050-294.2: this clip in the melodic step grid - the same window.step_grid Edit > Step Grid... runs.
+	addCommandAction(menu, tr("Open in Step Grid"), QStringLiteral("window.step_grid"), run("window.step_grid", where, false));
 	addCommandAction(menu, tr("Move to Track..."), QStringLiteral("note.move_to_track"), run("note.move_to_track", scoped, true));
 	addCommandAction(menu, tr("Split by Key into Tracks"), QStringLiteral("note.split_by_pitch"), run("note.split_by_pitch", where, false));
 	menu->addSeparator();
@@ -152,9 +156,10 @@ void fillPlayMenus(QMenu* passes, QMenu* articulations, const QString& clip, con
 	QObject::connect(editor, &QAction::triggered, host, [host, trackId] { ArticulationMapEditor::open(trackId, host->window()); });
 }
 
-//! 0.5.0 FL model: the clipboard verbs and Delete, each one command over the scope (the keys Ctrl+C, Ctrl+X,
-//! Ctrl+V, Ctrl+B and Delete do the same in the note area).
-void fillEditMenu(QMenu* menu, const QJsonObject& scoped, const QJsonArray& selected, int grid)
+//! 0.5.0 FL model: the clipboard verbs and Delete, each one command over the menu's scope - the selection, or
+//! every note of the clip when nothing is selected, which @a noteIds carries. (The Delete key in the note
+//! area removes only the selection; see docs/NOTE-EDITOR.md.)
+void fillEditMenu(QMenu* menu, const QJsonObject& scoped, const QJsonArray& noteIds, int grid)
 {
 	const auto now = [](const char* id, const QJsonObject& args) {
 		return [id, args]() { return CommandCall{QLatin1String(id), args, {}, {}, false}; };
@@ -169,7 +174,7 @@ void fillEditMenu(QMenu* menu, const QJsonObject& scoped, const QJsonArray& sele
 	addCommandAction(menu, label("Duplicate", keySequence(Qt::CTRL, Qt::Key_B)), QStringLiteral("note.duplicate"),
 		now("note.duplicate", merged(scoped, {{QStringLiteral("grid"), std::max(1, grid)}})));
 	addCommandAction(menu, label("Delete", QKeySequence(Qt::Key_Delete)), QStringLiteral("note.remove_many"),
-		now("note.remove_many", merged(where, {{QStringLiteral("notes"), selected}})))->setEnabled(!selected.isEmpty());
+		now("note.remove_many", merged(where, {{QStringLiteral("notes"), noteIds}})))->setEnabled(!noteIds.isEmpty());
 }
 
 //! A window.note_editor_set call with @a values that leaves the panel where it is.
@@ -201,7 +206,7 @@ QString NoteEditor::noteScope() const
 	return QStringLiteral("clip");
 }
 
-void NoteEditor::addNotesMenu(QWidget* bar, QHBoxLayout* row)
+void NoteEditor::addNotesMenu(QWidget* bar, ShellOverflowRow* row)
 {
 	// Every clip-wide note command (L07), each a registered command run through its form.
 	auto* button = new ShellButton(bar);
@@ -215,7 +220,7 @@ void NoteEditor::addNotesMenu(QWidget* bar, QHBoxLayout* row)
 	connect(menu, &QMenu::aboutToShow, this, [this, menu]() { fillNotesMenu(menu); });
 	// A key-names preset changes the keyboard's labels and the drum view's rows, not the clip.
 	connect(menu, &QMenu::triggered, this, &NoteEditor::refresh);
-	row->addWidget(button);
+	row->addFixed(button);  // a word, not an icon: it stays on the bar
 	row->addSpacing(tokens::space::md);
 }
 
@@ -230,15 +235,16 @@ void NoteEditor::fillNotesMenu(QMenu* menu)
 	const QString clip = clipId();
 	// What the scoped commands below act on: the selection, or the whole clip when nothing is selected.
 	const bool selection = noteScope() == QStringLiteral("selection");
-	const int count = static_cast<int>(notesInScope(m_state.clip, selection).size());
+	const std::vector<Note*> scopedNotes = notesInScope(m_state.clip, selection);
+	const int count = static_cast<int>(scopedNotes.size());
 	menu->addAction(selection ? tr("Acting on %n selected note(s)", nullptr, count) : tr("Acting on all %n note(s) of the clip", nullptr, count))
 		->setEnabled(false);
 	menu->addSeparator();
 	const QJsonObject where{{QStringLiteral("clip"), clip}};
 	const QJsonObject scoped{{QStringLiteral("clip"), clip}, {QStringLiteral("scope"), noteScope()}};
-	QJsonArray selected;
-	for (const Note* note : notesInScope(m_state.clip, true)) { selected.append(control::noteIdOf(note)); }
-	fillEditMenu(menu->addMenu(tr("Edit")), scoped, selected, m_state.gridTicks);
+	QJsonArray scopedIds;
+	for (const Note* note : scopedNotes) { scopedIds.append(control::noteIdOf(note)); }
+	fillEditMenu(menu->addMenu(tr("Edit")), scoped, scopedIds, m_state.gridTicks);
 	auto call = [](const QString& id, const QJsonObject& fixed, const QJsonObject& defaults = {}, bool ask = true) {
 		return [id, fixed, defaults, ask]() { return CommandCall{id, fixed, defaults, {}, ask}; };
 	};
@@ -256,9 +262,31 @@ void NoteEditor::fillNotesMenu(QMenu* menu)
 	fillMuteMenu(menu->addMenu(tr("Mute")));
 	fillPitchCurveMenu(menu->addMenu(tr("Pitch Curve")));
 	QMenu* groove = menu->addMenu(tr("Groove"));
-	addCommandAction(groove, tr("Apply Groove..."), QStringLiteral("groove.apply"), call(QStringLiteral("groove.apply"), where));
+	// gui-1211 r2: the generic entries carry the menu's scope like Quantise does, so
+	// with notes selected the form's fixed 'scope' is 'selection' and the groove is
+	// read from / written to those notes only; with none selected it is 'clip'.
+	addCommandAction(groove, tr("Apply Groove..."), QStringLiteral("groove.apply"), call(QStringLiteral("groove.apply"), scoped));
 	addCommandAction(groove, tr("Extract Groove..."), QStringLiteral("groove.extract"), call(QStringLiteral("groove.extract"),
-		where, {{QStringLiteral("grid"), std::max(1, m_state.gridTicks)}}));
+		scoped, {{QStringLiteral("grid"), std::max(1, m_state.gridTicks)}}));
+	// gui-1211: the pooled grooves by name, as the piano roll's toolbar Groove menu
+	// offers them (GrooveMenu.cpp) - a groove just extracted here is chosen here in
+	// one click instead of retyping its name into the generic form. The menu is
+	// rebuilt on every aboutToShow, so a newly extracted groove appears next time.
+	const QJsonArray pool = run(QStringLiteral("groove.list"), {}).value(QStringLiteral("templates")).toArray();
+	if (!pool.isEmpty())
+	{
+		groove->addSeparator();
+		for (const QJsonValue& value : pool)
+		{
+			const QString name = value.toObject().value(QStringLiteral("name")).toString();
+			if (name.isEmpty()) { continue; }
+			addCommandAction(groove, name, QStringLiteral("groove.apply"),
+				[scoped, name]() {
+					return CommandCall{QStringLiteral("groove.apply"),
+						merged(scoped, {{QStringLiteral("name"), name}}), {}, {}, false};
+				});
+		}
+	}
 	menu->addSeparator();
 	QAction* list = menu->addAction(tr("MIDI Event List..."));
 	list->setProperty("controlCommand", QStringLiteral("note.list"));

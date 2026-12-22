@@ -65,8 +65,25 @@ const ReversibilityRow kCustomisationRows[] = {
 		"action checkpoint: the recorded undo step binds the parameter again", ""),
 	R("shortcuts.list", RC::NotMutating, false, "it reads the menu actions' shortcuts. Nothing is written", "no write", ""),
 	R("shortcuts.set", RC::TrueInverse, true, CONFIG_WRITE_REASON("one shortcut override"), CONFIG_WRITE_MECHANISM, ""),
+	R("shortcuts.bind_plugin", RC::NotMutating, false,
+		"its own write is none: it names a chosen plug-in's action and runs shortcuts.set on it, which records itself",
+		"nothing of its own: the undo step shortcuts.set records removes the binding", ""),
+	R("plugin.selected_load", RC::NotMutating, false,
+		"its own write is none: it reads the selection and runs plugin.load on it, which records itself with "
+		"plugin.load's own class - an effect load is one undo step, an instrument replacement reports reversible:false",
+		"nothing of its own: plugin.load's record says how that load reverses", ""),
+	R("plugin.selected_editor_open", RC::NotMutating, false,
+		"it opens the selected track's device editor, a window: interface state, not project state", "no write", ""),
 	R("shortcuts.reset", RC::TrueInverse, true, CONFIG_WRITE_REASON("the shortcut overrides"), CONFIG_WRITE_MECHANISM, ""),
 	R("shortcuts.import", RC::TrueInverse, true, CONFIG_WRITE_REASON("the shortcut overrides"), CONFIG_WRITE_MECHANISM, ""),
+	R("shortcuts.preset_list", RC::NotMutating, false, "it lists the shipped keyboard maps. Nothing is written", "no write", ""),
+	R("shortcuts.preset_apply", RC::TrueInverse, true,
+		"it replaces the shortcut overrides in the config file and, before that, writes a timestamped "
+		"shortcuts-backup JSON file in the workspace",
+		"action checkpoint: the recorded undo step restores the previous ui/shortcuts overrides. The "
+		"backup file is a deliberate durable side effect and is not removed by the undo; shortcuts.import "
+		"reads it back",
+		"delete the backup file and resend shortcuts.import with the previous overrides"),
 	R("shortcuts.export", RC::NotMutating, false,
 		"it writes the named file and nothing else: no project, model or interface state changes",
 		"no write to the project or the interface (delete the file to undo it)", ""),

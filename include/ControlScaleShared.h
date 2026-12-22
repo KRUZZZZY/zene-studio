@@ -85,6 +85,14 @@ void setCustomScales(const QJsonObject& scales);
 //! The pitch classes a root + degree set covers, sorted and deduplicated.
 std::vector<int> scalePitchClasses(int root, const std::vector<int>& degrees);
 
+//! \a root as the pitch class it names, in 0..11. A root IS a pitch class:
+//! scalePitchClasses() already treats one modulo twelve, so this is the same
+//! arithmetic at the one place a root is published or used to index
+//! scaleRootNames() - a context root written outside 0..11 (the struct is
+//! mutable process state, and a stored detected key can carry one) must
+//! publish as its pitch class, never index past the twelve names.
+int normalizedScaleRoot(int root);
+
 //! The scale as a twelve-character membership mask, index 0 = C ("100000000000"
 //! is C alone): one string a caller can read at a glance and compare cheaply.
 QString scaleMask(const std::vector<int>& classes);
@@ -108,7 +116,8 @@ bool readScaleRoot(const QJsonObject& args, const QString& key, int* out, Contro
 bool readScaleName(const QJsonObject& args, QString* out, ControlResult* error);
 
 //! The context block every read returns, so "what this group resolves against" and
-//! "what the caller asked for" cannot be two different stories.
+//! "what the caller asked for" cannot be two different stories. Its `root` is
+//! normalizedScaleRoot(context root): always a key index in 0..11.
 QJsonObject scaleContextState();
 
 //! A root + scale a verb was asked about, resolved into pitch classes.
@@ -124,7 +133,9 @@ struct ResolvedScale
 };
 
 /*! Resolves the root + scale a verb was asked about: the arguments when named, the
- *  group's context otherwise. */
+ *  group's context otherwise. The resolved root is always in 0..11 (an argument
+ *  root is validated by readScaleRoot(), a context root is normalized), so
+ *  scaleRootNames().at(resolved.root) at a publishing site is in range. */
 bool resolveScale(const QJsonObject& args, ResolvedScale* out, ControlResult* error);
 
 //! How many of a clip's notes are in the scale, through the engine's own predicate

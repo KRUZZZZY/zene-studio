@@ -83,21 +83,18 @@ using RC = ReversibilityClass;
 	{ id, cls, reason, mechanism, fallback, rev, nullptr }
 
 const ReversibilityRow kAutomationModesRows[] = {
-	R("automation.mode_set", RC::Irreversible, false,
+	R("automation.mode_set", RC::TrueInverse, true,
 		"it writes ONE atomic scalar - the AutomatableModel's automation mode (off / read / touch / "
-		"latch / write) - and that "
-		"model does NOT call addJournalCheckPoint() on a mode change: the mode is runtime "
-		"state, not persisted in the project file and not reversable through the undo stack. "
-		"The design decision (docs/AUTOMATION-MODES.md) is that the alpha's project files "
-		"must keep loading unchanged, so saveSettings/loadSettings were deliberately not "
-		"touched, and a mode change is therefore irreversible in this engine. The mode is never "
-		"a way to edit automation either: off, read and an idle touch/latch pass leave the clip "
-		"bit-identical (AutomationModesTest; ControlAutomationScriptTest through the socket), and "
-		"the clip itself has its own row below",
-		"no inverse: the mode is runtime state. Re-set it to the desired mode with a second "
-		"automation.mode_set call. The mode a parameter is IN is reported by "
-		"automation.get_state, so the state to restore is readable",
-		"none needed: the mode is runtime state and can be changed again at any time"),
+		"latch / write). The mode is runtime state, not persisted in the project file "
+		"(docs/AUTOMATION-MODES.md: the alpha's project files keep loading unchanged), so no checkpoint "
+		"holds it; the command records the mode's before-value (Rune W2: it used to emit project_changed "
+		"with no undo step, so a client's history and the engine's disagreed). The mode is never a way to "
+		"edit automation: off, read and an idle touch/latch pass leave the clip bit-identical "
+		"(AutomationModesTest; ControlAutomationScriptTest through the socket), and the clip itself has "
+		"its own row below",
+		"action checkpoint: the recorded undo step sets the mode back, finding the parameter by its "
+		"track and parameter id; a request for the mode in force records no step",
+		""),
 	R("automation.record_mode_set", RC::TrueInverse, true,
 		"it writes ONE bounded boolean - the AutomationClip's isRecording flag - and the "
 		"clip IS a JournallingObject, so the checkpoint taken before the write is the "
@@ -107,6 +104,15 @@ const ReversibilityRow kAutomationModesRows[] = {
 		"ProjectJournal that automation.add_point uses",
 		"none needed. The flag takes effect on the next rendered block, which is the same "
 		"one-block granularity a curve edit has always had"),
+	R("automation.editor_mode", RC::NotMutating, false,
+		"it sets the AUTOMATION EDITOR's edit mode - draw, erase, draw out-values or edit "
+		"tangents - which is which gesture the next press makes. It writes no point, no clip "
+		"and no config value; the curve is untouched until the user draws with the mode it "
+		"chose, and those edits have their own rows (automation.add_point and friends)",
+		"no write to undo: setting the previous mode again with a second "
+		"automation.editor_mode call restores what the editor shows, and the reply's 'previous' "
+		"names it",
+		"none needed: interface state, like a zoom level"),
 };
 
 constexpr int kAutomationModesRowCount =

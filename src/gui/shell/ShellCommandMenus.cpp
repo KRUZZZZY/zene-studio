@@ -25,6 +25,7 @@
 #include "ShellCommandMenus.h"
 
 #include <algorithm>
+#include <utility>
 
 #include <QJsonArray>
 #include <QMenu>
@@ -35,6 +36,7 @@
 #include "AutomationClip.h"
 #include "CommandLists.h"
 #include "ControlAutomationSupport.h"
+#include "ControlBounceSupport.h"
 #include "ControlMixerSupport.h"
 #include "ControlRegistry.h"
 #include "ClipEdits.h"
@@ -59,6 +61,7 @@
 #include "TrackFolder.h"
 #include "ShellLayout.h"
 #include "ShellMenuParts.h"
+#include "ShellRecordMenu.h"
 #include "Song.h"
 #include "WorkspaceMenus.h"
 
@@ -70,14 +73,18 @@ using namespace menuparts;
 namespace
 {
 
-//! The clip after @a clip on its track, by start position; nullptr when it is the last.
-Clip* nextClip(Clip* clip)
+//! The next SampleClip after @a clip on its track that overlaps it, by start position; nullptr
+//! when there is none. clip.crossfade requires an overlap (strict <, so touching is not
+//! overlapping), so a later clip that merely follows without overlapping is not a target.
+SampleClip* nextClip(Clip* clip)
 {
-	Clip* best = nullptr;
+	SampleClip* best = nullptr;
 	for (Clip* other : clip->getTrack()->getClips())
 	{
-		if (other == clip || other->startPosition() <= clip->startPosition()) { continue; }
-		if (best == nullptr || other->startPosition() < best->startPosition()) { best = other; }
+		auto* sample = dynamic_cast<SampleClip*>(other);
+		if (sample == nullptr || other == clip || other->startPosition() <= clip->startPosition()) { continue; }
+		if (!(clip->startPosition() < other->endPosition() && other->startPosition() < clip->endPosition())) { continue; }
+		if (best == nullptr || other->startPosition() < best->startPosition()) { best = sample; }
 	}
 	return best;
 }
@@ -109,7 +116,7 @@ void automationMenu(QMenu* menu, const QString& trackId)
 		const ControlResult touched = ControlRegistry::instance()->invoke(QStringLiteral("automation.last_touched"));
 		const QJsonObject args{{QStringLiteral("track"), touched.result.value(QStringLiteral("track"))},
 			{QStringLiteral("parameter"), touched.result.value(QStringLiteral("parameter"))}};
-		runCommand(automation->parentWidget(), touched.ok ? CommandCall{QStringLiteral("automation.lane_add"), args, {}, QString(), false}
+		runCommand(hostWidget(automation), touched.ok ? CommandCall{QStringLiteral("automation.lane_add"), args, {}, QString(), false}
 			: CommandCall{QStringLiteral("automation.last_touched"), {}, {}, QString(), false});
 	});
 }
@@ -129,20 +136,6 @@ void automationClipMenus(QMenu* menu, Clip* clip)
 	add(menu, "Transform...", "automation.transform", self, true, span);
 	add(menu, "Thin Points...", "automation.thin", self, true, {{QStringLiteral("tolerance"), 0.01}});
 	add(menu, "Point Curve...", "automation.set_curve", self, true, {{QStringLiteral("curve"), QStringLiteral("bend")}});
-}
-
-void recordMenu(QMenu* menu, const QJsonObject& self, bool instrument)
-{
-	QMenu* record = menu->addMenu(tr("Record"));
-	add(record, "Arm", "track.set_arm", with(self, "armed", true), false);
-	add(record, "Arm With Input Channel...", "track.set_arm", with(self, "armed", true), true);
-	add(record, "Disarm", "track.set_arm", with(self, "armed", false), false);
-	record->addSeparator();
-	add(record, "Audio Input...", "record.input_set", {}, true);
-	QMenu* retro = menu->addMenu(tr("Retrospective Capture"));
-	choices(retro, "Keep Listening", "record.retro_capture_arm", "armed", {});
-	if (instrument) { add(retro, "Last MIDI to a New Clip", "midi.retro_capture_to_clip", self, false, {}, true); }
-	add(retro, "Save Last Audio as a Take...", "record.retro_capture_to_take", {}, true, {}, true);
 }
 
 //! The MIDI clips selected in the arranger, by id.
@@ -199,7 +192,7 @@ void inputTransformMenu(QMenu* menu, const QJsonObject& self)
 
 void sampleClipMenus(QMenu* menu, Clip* clip, const QJsonObject& self)
 {
-	const auto* sample = static_cast<SampleClip*>(clip);
+	auto* sample = static_cast<SampleClip*>(clip);
 	const QString id = control::clipIdOf(clip);
 	QMenu* warp = menu->addMenu(tr("Tempo and Warp"));
 	choices(warp, "Tempo", "warp.set", "mode", self);
@@ -220,6 +213,14 @@ void sampleClipMenus(QMenu* menu, Clip* clip, const QJsonObject& self)
 	add(process, "Amplify...", "sample.amplify", self, true);
 	add(process, "Reverse", "sample.reverse", self, false);
 	choices(process, "Fade", "sample.fade", "direction", self);
+	// Q050-106: the whole source as mono, or as two mono files. `mono` is an op of
+	// sample.edit_range, so this entry and the Sample Editor's button are one command.
+	const auto frames = static_cast<int>(sample->sample().sampleSize());
+	const bool stereo = frames > 0 && sample->sample().channels() == DEFAULT_CHANNELS;
+	QAction* toMono = add(process, "Convert to Mono", "sample.edit_range",
+		with(with(with(self, "from", 0), "to", frames), "op", QStringLiteral("mono")), false);
+	toMono->setEnabled(toMono->isEnabled() && stereo);
+	SampleEditorDialog::addSplitStereoAction(process, sample, stereo);
 	add(process, "Gain Envelope...", "clip.gain_envelope_set", self, true);
 	add(process, "Clear Gain Envelope", "clip.gain_envelope_set", with(self, "points", QJsonArray()), false);
 	// MX-083 (L10 W3): the clip printed through a chain's devices - its own track's by default.
@@ -227,7 +228,7 @@ void sampleClipMenus(QMenu* menu, Clip* clip, const QJsonObject& self)
 		{{QStringLiteral("from"), control::trackIdOf(clip->getTrack())}, {QStringLiteral("tail"), 0.0}});
 	add(process, "Pre-Fades...", "clip.pre_fade", self, true);  // W3 (ED-179)
 	add(process, "Rotate Content...", "note.rotate", self, true, {{QStringLiteral("amount"), 48}});  // ED-028: turned with wrap-around
-	Clip* next = nextClip(clip);
+	SampleClip* next = nextClip(clip);
 	QAction* fade = add(menu, "Crossfade Into Next Clip...", "clip.crossfade",
 		{{QStringLiteral("out"), id}, {QStringLiteral("in"), next != nullptr ? control::clipIdOf(next) : QString()}}, true);
 	fade->setEnabled(fade->isEnabled() && next != nullptr);
@@ -272,6 +273,7 @@ void populateTrack(QMenu* menu, Track* track)
 		InstrumentCommandMenus::populate(menu, id);  // 0.5.0 F2: output buses, MIDI parts, layers, per-voice modulation
 	}
 	automationMenu(menu, id);
+	trackDelayEntries(menu, track, id);  // Q050-339
 	trackMidiOutEntries(menu, track, self);  // MX-062
 	trackVersionEntries(menu, track, self);  // ED-049
 	QMenu* takes = menu->addMenu(tr("Takes and Comping"));
@@ -280,13 +282,19 @@ void populateTrack(QMenu* menu, Track* track)
 	add(takes, "Comp a Range...", "comp.select", self, true);
 	add(takes, "Move a Comp Edge...", "comp.move_edge", self, true);  // ED-169
 	add(takes, "Comp These Tracks Together...", "comp.select_group", {{QStringLiteral("tracks"), QJsonArray{id}}}, true);  // ED-172
+	// Cluster 917: the render entries enter the cancellable queue instead of the
+	// synchronous compatibility verbs, whose child wait freezes the interface. The
+	// default output path is the one bounce.in_place would have generated.
 	QMenu* render = menu->addMenu(tr("Render"));
-	add(render, "Bounce to New Track...", "bounce.land", self, true);
-	add(render, "Bounce in Place...", "bounce.in_place", self, true);
-	add(render, "Freeze", "freeze.track", self, false);
+	add(render, "Bounce to New Track", "render.queue_bounce",
+		with(self, "operation", "bounce_land"), false);
+	add(render, "Bounce in Place", "render.queue_add",
+		with(with(self, "operation", "bounce"), "out",
+			control::resolveOutPath(QJsonObject(), track, QStringLiteral("bounce"), BounceInPlace::Range{})), false);
+	add(render, "Freeze", "render.queue_bounce", with(self, "operation", "freeze_track"), false);
 	QMenu* presets = menu->addMenu(tr("Track Preset"));  // L11 (WF-024)
 	add(presets, "Save Preset...", "track.preset_save", self, true);
-	add(presets, "Load Preset...", "track.preset_load", self, true);
+	add(presets, "Load Preset...", "track.preset_load", self, true, {}, true);  // Q050-331: the form shows the bindings it restored
 	LibraryCommandMenus::populateTrack(menu, track);  // L12 (WF-044)
 	if (dynamic_cast<SampleTrack*>(track) != nullptr)
 	{
@@ -316,10 +324,9 @@ void populateClip(QMenu* menu, Clip* clip)
 		add(menu, "Crop the Sample", "sample.crop", self, false);  // ED-155
 		add(menu, "Split into Loop Passes", "comp.split_passes", self, false);  // ED-167
 		add(menu, "Convert to MIDI Notes", "clip.audio_to_midi", self, false);  // ED-160
-		QAction* editor = menu->addAction(tr("Sample Editor..."));  // ED-156
-		editor->setProperty("controlCommand", QStringLiteral("sample.edit_range"));
-		const QPointer<SampleClip> sample = static_cast<SampleClip*>(clip);
-		QObject::connect(editor, &QAction::triggered, menu, [sample, menu] { if (sample) { SampleEditorDialog::openFor(sample, menu->parentWidget()); } });
+		// ED-156, gui-1201: the one Sample Editor entry both clip menus offer (SampleClipView's
+		// own arrangement menu calls the same function).
+		SampleEditorDialog::addOpenAction(menu, static_cast<SampleClip*>(clip));
 		add(menu, "Make the Sample Unique", "sample.make_unique", self, false);
 		clipSpeedEntries(menu, clip, self);  // ED-152 / ED-179
 		add(menu, "Split at the Play Position", "clip.split_at", with(with(self, "at", QStringLiteral("positions")), "positions",  // ED-005
@@ -381,14 +388,14 @@ void viewOptionsMenu(QMenu* menu)
 {
 	QMenu* view = menu->addMenu(tr("Mixer View"));
 	addMixerWindows(view);  // L08/L09 (MX-131, MX-055)
-	choices(view, "Show Sends", "window.mixer_view", "show_sends", {});
-	choices(view, "Show Pan", "window.mixer_view", "show_pan", {});
-	choices(view, "Show Channel Numbers", "window.mixer_view", "show_number", {});
-	choices(view, "Show Meter Line", "window.mixer_view", "show_meter_info", {});
-	choices(view, "Show Inserts", "window.mixer_view", "show_inserts", {});
-	choices(view, "Show Macro Knobs", "window.mixer_view", "show_macros", {});
+	static const std::pair<const char*, const char*> sections[] = {{"Show Sends", "show_sends"}, {"Show Pan", "show_pan"},
+		{"Show Channel Numbers", "show_number"}, {"Show Meter Line", "show_meter_info"}, {"Show Inserts", "show_inserts"},
+		{"Show Macro Knobs", "show_macros"}};
+	for (const auto& section : sections) { choices(view, section.first, "window.mixer_view", section.second, {}); }
+	choices(view, "Show Console Section", "window.mixer_view", "show_console", {});  // Q050-088
 	choices(view, "Strip Width", "window.mixer_view", "strip_width", {});
 	choices(view, "Show Channels", "window.mixer_view", "filter", {});
+	choices(view, "Follow Arranger Selection", "window.mixer_view", "follow_selection", {});  // MX-021
 	choices(view, "Meter", "window.mixer_view", "meter_mode", {});
 	choices(view, "Meter Scale", "window.mixer_view", "meter_scale", {});
 	choices(view, "Meter Fall-Off", "window.mixer_view", "meter_falloff", {});  // MX-128
@@ -424,9 +431,10 @@ void populateChannel(QMenu* menu, const QString& channel)
 	QAction* gang = menu->addAction(tr("Adjust Channels Together..."));  // MX-028
 	gang->setProperty("controlCommand", QStringLiteral("mixer.adjust"));
 	QObject::connect(gang, &QAction::triggered, menu, [channel, menu] {
-		const QStringList picked = pickChannels(menu->parentWidget(), tr("Adjust Channels Together"), channel);
+		QWidget* host = hostWidget(menu);
+		const QStringList picked = pickChannels(host, tr("Adjust Channels Together"), channel);
 		if (picked.isEmpty()) { return; }
-		runCommand(menu->parentWidget(), CommandCall{QStringLiteral("mixer.adjust"), {{QStringLiteral("channels"),
+		runCommand(host, CommandCall{QStringLiteral("mixer.adjust"), {{QStringLiteral("channels"),
 			QJsonArray::fromStringList(QStringList(picked) << channel)}}, {{QStringLiteral("volume_db"), 0.0}, {QStringLiteral("pan"), 0.0}}, {}, true});
 	});
 	// MX-050: several channels into this one, as one undo step (mixer.send_many).
@@ -435,9 +443,10 @@ void populateChannel(QMenu* menu, const QString& channel)
 		QAction* many = menu->addAction(route ? tr("Route Channels Here...") : tr("Send Channels Here..."));
 		many->setProperty("controlCommand", QStringLiteral("mixer.send_many"));
 		QObject::connect(many, &QAction::triggered, menu, [channel, route, menu] {
-			const QStringList picked = pickChannels(menu->parentWidget(), route ? tr("Route Channels Here") : tr("Send Channels Here"), channel);
+			QWidget* host = hostWidget(menu);
+			const QStringList picked = pickChannels(host, route ? tr("Route Channels Here") : tr("Send Channels Here"), channel);
 			if (picked.isEmpty()) { return; }
-			runCommand(menu->parentWidget(), CommandCall{QStringLiteral("mixer.send_many"), {{QStringLiteral("channels"),
+			runCommand(host, CommandCall{QStringLiteral("mixer.send_many"), {{QStringLiteral("channels"),
 				QJsonArray::fromStringList(picked)}, {QStringLiteral("to"), channel}, {QStringLiteral("route"), route}}, {}, {}, false});
 		});
 	}
@@ -465,19 +474,7 @@ void populateChannel(QMenu* menu, const QString& channel)
 	}
 	mixerViewMenu(menu, channel);
 	viewOptionsMenu(menu);
-	// L08: the strip's own settings (mixer.set_strip).
-	QMenu* strip = menu->addMenu(tr("Strip"));
-	choices(strip, "Polarity Left", "mixer.set_strip", "polarity_left", self);
-	choices(strip, "Polarity Right", "mixer.set_strip", "polarity_right", self);
-	choices(strip, "Mono", "mixer.set_strip", "mono", self);
-	choices(strip, "Swap Left and Right", "mixer.set_strip", "swap", self);  // MX-033
-	choices(strip, "Mono Input", "mixer.set_strip", "input_mono", self);  // MX-059
-	add(strip, "EQ...", "mixer.channel_eq", self, true);  // MX-085
-	choices(strip, "Pan Mode", "mixer.set_strip", "pan_mode", self);
-	choices(strip, "Solo Safe", "mixer.set_strip", "solo_safe", self);
-	add(strip, "Trim, Width and Note...", "mixer.set_strip", self, true);
-	add(strip, "Meters", "mixer.strip_get", self, false, {}, true);
-	add(strip, "Clear All Clip Lights", "mixer.clear_clips", {}, false);
+	stripEntries(menu->addMenu(tr("Strip")), channel);  // L08: the strip's own settings (ShellMenuEntries.cpp)
 	// MX-027: every channel at once.
 	add(menu, "Unmute All Channels", "mixer.set_many", {{QStringLiteral("all"), true}, {QStringLiteral("muted"), false}}, false);
 	add(menu, "Clear All Solos", "mixer.set_many", {{QStringLiteral("all"), true}, {QStringLiteral("soloed"), false}}, false);
@@ -509,7 +506,8 @@ void populateProject(QMenu* menu)
 	add(menu, "Save as Template...", "project.save_as_template", {}, true);
 	add(menu, "Import Tracks...", "project.import_tracks", {}, true);
 	add(menu, "Hand Off...", "project.handoff", {}, true);
-	add(menu, "Bounce the Range to a New Track", "range.bounce", {}, false);
+	add(menu, "Bounce the Range to a New Track", "render.queue_bounce",
+		{{QStringLiteral("operation"), QStringLiteral("range_bounce")}}, false);
 	choices(menu, "Low-Latency Monitoring", "transport.low_latency", "enabled", {});  // L01 (MX-159)
 	add(menu, "Global Swing...", "transport.groove", {}, true);  // L07 (ED-142)
 	choices(menu, "Pan Law", "mixer.options", "pan_law", {});  // L08 (MX-025)
@@ -530,6 +528,8 @@ void populateProject(QMenu* menu)
 	list(menu, "Groups...", [] { return CommandLists::vcaGroups(); });
 	list(menu, "Grooves...", [] { return CommandLists::grooves(); });
 	menu->addSeparator();
+	list(menu, "Mastering Release...", [] { return CommandLists::masteringSequence(); });  // Q050-317.1
+	list(menu, "Mastering Report...", [] { return CommandLists::masteringReport(); });
 	add(menu, "Auto-Master...", "mastering.run", {}, true);
 	add(menu, "Mastering Status", "mastering.get_state", {}, false, {}, true);
 	choices(menu, "Loudness Meter", "meter.arm", "enabled", {});
@@ -539,28 +539,6 @@ void populateProject(QMenu* menu)
 	list(menu, "Safe Start...", [] { return CommandLists::safeStart(); });
 	LibraryCommandMenus::populateProject(menu);  // L11 / L12 (W3)
 	populateCustomise(menu->addMenu(tr("Customise")));
-}
-
-void populateCustomise(QMenu* menu)
-{
-	list(menu, "Keyboard Shortcuts...", [] { return CommandLists::shortcuts(); });
-	list(menu, "Workflows...", [] { return CommandLists::macros(); });
-	list(menu, "MIDI Mappings...", [] { return CommandLists::controllerMappings(); });
-	list(menu, "Mapping Templates...", [] { return CommandLists::mappingTemplates(); });
-	LayoutMenu::populate(menu->addMenu(tr("Window Layouts")));
-	QMenu* surface = menu->addMenu(tr("Control Surface (Mackie Control)"));
-	add(surface, "Connect...", "surface.mcu_connect", {}, true);
-	add(surface, "Ports", "surface.mcu_ports", {}, false, {}, true);
-	add(surface, "State", "surface.mcu_state", {}, false, {}, true);
-	add(surface, "Disconnect", "surface.mcu_disconnect", {}, false);
-	QMenu* pop = menu->addMenu(tr("Pop Out Panel"));
-	for (const ShellPanelSpec& spec : ShellLayout::panels())
-	{
-		const QJsonObject panel{{QStringLiteral("panel"), spec.id}};
-		addCommandAction(pop, spec.title, QStringLiteral("window.detach"),
-			[panel] { return CommandCall{QStringLiteral("window.detach"), panel, {}, QString(), false}; });
-	}
-	populateCustomiseExtras(menu);  // 0.5.0 W3: theme, density, settings (WorkspaceMenus.cpp)
 }
 
 } // namespace lmms::gui::ShellCommandMenus

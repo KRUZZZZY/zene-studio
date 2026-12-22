@@ -26,6 +26,7 @@
 #include <QJsonObject>
 #include <QString>
 
+#include "ControlExportPresetSupport.h"
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
 #include "ControlVocabulary.h"
@@ -60,6 +61,20 @@ QString qualityWireName(SrcQuality quality)
 	return QString::fromLatin1(srcQualityName(quality));
 }
 
+//! Parses a wire quality name. On failure @a message names the accepted names, taken from the
+//! enum's own table so the refusal has no second list to drift against.
+bool parseSrcQualityArg(const QString& requested, SrcQuality* parsed, QString* message)
+{
+	if (srcQualityFromName(requested.toLatin1().constData(), parsed)) { return true; }
+	QStringList names;
+	for (int i = 0; i <= static_cast<int>(SrcQuality::SincBest); ++i)
+	{
+		names << QString::fromLatin1(srcQualityName(static_cast<SrcQuality>(i)));
+	}
+	*message = QStringLiteral("unknown src_quality '%1'; expected one of %2").arg(requested, names.join(QStringLiteral(", ")));
+	return false;
+}
+
 //! export.get_settings' payload, also used as the result half of the two
 //! setters so a caller sees the new state without a second round trip.
 QJsonObject exportSettingsJson()
@@ -72,12 +87,102 @@ QJsonObject exportSettingsJson()
 	result.insert(QStringLiteral("dither_mode_choices"), QJsonArray::fromStringList(ditherModeNames()));
 	result.insert(QStringLiteral("src_quality"), qualityWireName(ExportRenderSettings::srcQuality()));
 	result.insert(QStringLiteral("src_quality_choices"), srcQualityChoices());
+	// The remembered Resampling choice (cluster gui-1211), which is NOT the quality the
+	// converter pool is built for: the export dialog opens on it and hands it to its render.
+	result.insert(QStringLiteral("src_quality_staged"), qualityWireName(ExportRenderSettings::stagedSrcQuality()));
 	// Feature row 24: the render path's EBU R128 loudness report, which used to
 	// be reachable only from the export dialog's checkbox and the CLI's
 	// `--loudness-report` flag - the second half of the audit's complaint about
 	// this feature. Read from the same process-wide holder the other two are.
 	result.insert(QStringLiteral("loudness_report"), ExportRenderSettings::loudnessReport());
+	// What the next mp3 / ogg / flac render is encoded with unless it names its own: the applied preset's, or the defaults.
+	const ControlRenderOptions options = ControlExportPresetSettings::effective().options;
+	result.insert(QStringLiteral("bit_rate"), options.bitRate != 0 ? options.bitRate : ControlRenderOptions::DefaultBitRate);
+	result.insert(QStringLiteral("compression_level"),
+		options.compressionLevel >= 0 ? options.compressionLevel : ControlRenderOptions::DefaultCompression);
+	QJsonObject encoder;
+	controlAddEncoderProperties(&encoder);
+	result.insert(QStringLiteral("bit_rate_choices"), encoder.value(QStringLiteral("bit_rate")).toObject().value(QStringLiteral("enum")));
+	result.insert(QStringLiteral("compression_level_max"), ControlRenderOptions::MaxCompression);
 	return result;
+}
+
+//! exportSettingsJson()'s declaration, for every command that answers it: a setter adds its own `previous`.
+QJsonObject exportSettingsProperties()
+{
+	return QJsonObject{
+		{QStringLiteral("dither"), booleanProperty()},
+		{QStringLiteral("dither_mode"), stringProperty()},
+		{QStringLiteral("dither_mode_choices"), arrayProperty()},
+		{QStringLiteral("src_quality"), stringProperty()},
+		{QStringLiteral("src_quality_choices"), arrayProperty()},
+		{QStringLiteral("src_quality_staged"), stringProperty()},
+		{QStringLiteral("loudness_report"), booleanProperty()},
+		{QStringLiteral("bit_rate"), integerProperty()},
+		{QStringLiteral("bit_rate_choices"), arrayProperty()},
+		{QStringLiteral("compression_level"), integerProperty()},
+		{QStringLiteral("compression_level_max"), integerProperty()},
+	};
+}
+
+/*! The A16 record of a REAL change to one of the three setters below, attached
+ *  to its reply under the private __transaction key. A request that changed
+ *  nothing attaches none, and that key is exactly what ControlRegistry's
+ *  changedNothing() reads to decide the call recorded no transaction at all
+ *  (cluster new-p9-36): recording one for a value the caller already had would
+ *  advance the undo stack for nothing and, because
+ *  ProjectJournal::addJournalAction clears the redo stack on every step it
+ *  pushes, throw away a redo nobody used.
+ */
+void attachDitherTransaction(QJsonObject* result, bool changes, DitherMode previous)
+{
+	if (!changes) { return; }
+	QJsonObject transaction;
+	transaction.insert(QStringLiteral("before"),
+		QJsonObject{{QStringLiteral("dither_mode"), ditherModeName(previous)}});
+	transaction.insert(QStringLiteral("inverse"),
+		QJsonObject{{QStringLiteral("op"), QStringLiteral("export.set_dither")},
+			{QStringLiteral("args"),
+				QJsonObject{{QStringLiteral("mode"), ditherModeName(previous)}}}});
+	transaction.insert(QStringLiteral("reversible"), true);
+	transaction.insert(QStringLiteral("mechanism"),
+		QStringLiteral("action checkpoint: the recorded undo step restores the previous "
+			"value, exactly as this command sets the new one"));
+	result->insert(QStringLiteral("__transaction"), transaction);
+}
+
+void attachSrcQualityTransaction(QJsonObject* result, bool changes, SrcQuality previous)
+{
+	if (!changes) { return; }
+	QJsonObject transaction;
+	transaction.insert(QStringLiteral("before"),
+		QJsonObject{{QStringLiteral("src_quality"), qualityWireName(previous)}});
+	transaction.insert(QStringLiteral("inverse"),
+		QJsonObject{{QStringLiteral("op"), QStringLiteral("export.set_src_quality")},
+			{QStringLiteral("args"),
+				QJsonObject{{QStringLiteral("src_quality"), qualityWireName(previous)}}}});
+	transaction.insert(QStringLiteral("reversible"), true);
+	transaction.insert(QStringLiteral("mechanism"),
+		QStringLiteral("action checkpoint: the recorded undo step restores the previous "
+			"converter selection, exactly as this command sets the new one"));
+	result->insert(QStringLiteral("__transaction"), transaction);
+}
+
+void attachLoudnessTransaction(QJsonObject* result, bool changes, bool previous)
+{
+	if (!changes) { return; }
+	QJsonObject transaction;
+	transaction.insert(QStringLiteral("before"),
+		QJsonObject{{QStringLiteral("loudness_report"), previous}});
+	transaction.insert(QStringLiteral("inverse"),
+		QJsonObject{{QStringLiteral("op"), QStringLiteral("export.set_loudness_report")},
+			{QStringLiteral("args"),
+				QJsonObject{{QStringLiteral("enabled"), previous}}}});
+	transaction.insert(QStringLiteral("reversible"), true);
+	transaction.insert(QStringLiteral("mechanism"),
+		QStringLiteral("action checkpoint: the recorded undo step restores the previous "
+			"selection, exactly as this command sets the new one"));
+	result->insert(QStringLiteral("__transaction"), transaction);
 }
 
 void registerExportGetSettings(ControlRegistry& registry)
@@ -95,16 +200,11 @@ void registerExportGetSettings(ControlRegistry& registry)
 		"because it is a measurement, not a render choice. Read-only: no transaction is "
 		"recorded. There is no interface for the first two; drive them through export.set_* "
 		"(docs/KNOWN-LIMITATIONS.md). The loudness report has an interface - the export dialog's "
-		"checkbox - and export.set_loudness_report drives the same value from here.");
+		"checkbox - and export.set_loudness_report drives the same value from here. `bit_rate` and `compression_level` are "
+		"what the next mp3 or ogg, and flac, render is encoded with unless the render names its own: the applied preset's, or "
+		"the defaults; `bit_rate_choices` and `compression_level_max` are what a render accepts.");
 	cmd.argsSchema = objectSchema({});
-	cmd.resultSchema = objectSchema({
-		{QStringLiteral("dither"), booleanProperty()},
-		{QStringLiteral("dither_mode"), stringProperty()},
-		{QStringLiteral("dither_mode_choices"), arrayProperty()},
-		{QStringLiteral("src_quality"), stringProperty()},
-		{QStringLiteral("src_quality_choices"), arrayProperty()},
-		{QStringLiteral("loudness_report"), booleanProperty()},
-	});
+	cmd.resultSchema = objectSchema(exportSettingsProperties());
 	// A read of a process-wide value: it answers before an engine exists, which
 	// is when an agent most needs to know what the next render will do.
 	cmd.mutating = false;
@@ -136,16 +236,10 @@ void registerExportSetDither(ControlRegistry& registry)
 		{QStringLiteral("dither"), booleanProperty()},
 		{QStringLiteral("mode"), enumProperty(ditherModeNames())},
 	});
-	cmd.resultSchema = objectSchema({
-		{QStringLiteral("dither"), booleanProperty()},
-		{QStringLiteral("dither_mode"), stringProperty()},
-		{QStringLiteral("dither_mode_choices"), arrayProperty()},
-		{QStringLiteral("previous"), booleanProperty()},
-		{QStringLiteral("previous_mode"), stringProperty()},
-		{QStringLiteral("src_quality"), stringProperty()},
-		{QStringLiteral("src_quality_choices"), arrayProperty()},
-		{QStringLiteral("loudness_report"), booleanProperty()},
-	});
+	QJsonObject reply = exportSettingsProperties();
+	reply.insert(QStringLiteral("previous"), booleanProperty());
+	reply.insert(QStringLiteral("previous_mode"), stringProperty());
+	cmd.resultSchema = objectSchema(reply);
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) {
 		const DitherMode previous = ExportRenderSettings::ditherMode();
@@ -170,27 +264,25 @@ void registerExportSetDither(ControlRegistry& registry)
 		// engine does not journal, so the inverse is a recorded undo STEP on the
 		// engine's own stack - exactly the mechanism settings.set uses, and the
 		// reason the class below is true_inverse rather than "not reversible".
-		control::addUndoStep(
-			[previous]() { ExportRenderSettings::setDitherMode(previous); },
-			[requested]() { ExportRenderSettings::setDitherMode(requested); });
-		ExportRenderSettings::setDitherMode(requested);
+		// A request for the mode already in force is a TRUE no-op: nothing
+		// changed, so nothing is recorded, exactly as meter.arm answers a
+		// repeated arm. Recording it anyway would advance the stack for nothing
+		// and - because ProjectJournal::addJournalAction clears the redo stack on
+		// every step it pushes - throw away a redo the caller had not used yet
+		// (cluster new-p9-36).
+		const bool changes = requested != previous;
+		if (changes)
+		{
+			control::addUndoStep(
+				[previous]() { ExportRenderSettings::setDitherMode(previous); },
+				[requested]() { ExportRenderSettings::setDitherMode(requested); });
+			ExportRenderSettings::setDitherMode(requested);
+		}
 
 		QJsonObject result = exportSettingsJson();
 		result.insert(QStringLiteral("previous"), previous != DitherMode::Off);
 		result.insert(QStringLiteral("previous_mode"), ditherModeName(previous));
-
-		QJsonObject transaction;
-		transaction.insert(QStringLiteral("before"),
-			QJsonObject{{QStringLiteral("dither_mode"), ditherModeName(previous)}});
-		transaction.insert(QStringLiteral("inverse"),
-			QJsonObject{{QStringLiteral("op"), QStringLiteral("export.set_dither")},
-				{QStringLiteral("args"),
-					QJsonObject{{QStringLiteral("mode"), ditherModeName(previous)}}}});
-		transaction.insert(QStringLiteral("reversible"), true);
-		transaction.insert(QStringLiteral("mechanism"),
-			QStringLiteral("action checkpoint: the recorded undo step restores the previous "
-				"value, exactly as this command sets the new one"));
-		result.insert(QStringLiteral("__transaction"), transaction);
+		attachDitherTransaction(&result, changes, previous);
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(cmd);
@@ -212,58 +304,92 @@ void registerExportSetSrcQuality(ControlRegistry& registry)
 	cmd.argsSchema = objectSchema({
 		{QStringLiteral("src_quality"), stringProperty()},
 	}, {QStringLiteral("src_quality")});
-	cmd.resultSchema = objectSchema({
-		{QStringLiteral("src_quality"), stringProperty()},
-		{QStringLiteral("previous"), stringProperty()},
-		{QStringLiteral("dither"), booleanProperty()},
-		{QStringLiteral("dither_mode"), stringProperty()},
-		{QStringLiteral("dither_mode_choices"), arrayProperty()},
-		{QStringLiteral("src_quality_choices"), arrayProperty()},
-		{QStringLiteral("loudness_report"), booleanProperty()},
-	});
+	QJsonObject reply = exportSettingsProperties();
+	reply.insert(QStringLiteral("previous"), stringProperty());
+	cmd.resultSchema = objectSchema(reply);
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) {
 		const QString requested = args.value(QStringLiteral("src_quality")).toString();
 		SrcQuality parsed = SrcQuality::Linear;
-		if (!srcQualityFromName(requested.toLatin1().constData(), &parsed))
+		QString message;
+		if (!parseSrcQualityArg(requested, &parsed, &message))
 		{
-			// The wire names are the enum's own, so the refusal can name them
-			// without a second list to drift against.
-			QStringList names;
-			for (int i = 0; i <= static_cast<int>(SrcQuality::SincBest); ++i)
-			{
-				names << QString::fromLatin1(srcQualityName(static_cast<SrcQuality>(i)));
-			}
-			return ControlResult::failure(ControlErrorKind::InvalidArgs,
-				QStringLiteral("unknown src_quality '%1'; expected one of %2")
-					.arg(requested, names.join(QStringLiteral(", "))));
+			return ControlResult::failure(ControlErrorKind::InvalidArgs, message);
 		}
 
 		const SrcQuality previous = ExportRenderSettings::srcQuality();
-		if (!ExportRenderSettings::setSrcQuality(parsed))
+		// The same true no-op rule as export.set_dither beside it: a request for
+		// the converter already selected changes nothing, so it records no undo
+		// step and reports no transaction (cluster new-p9-36).
+		const bool changes = parsed != previous;
+		if (changes && !ExportRenderSettings::setSrcQuality(parsed))
 		{
 			return ControlResult::failure(ControlErrorKind::Busy,
 				QStringLiteral("the requested SRC converter could not be created; the selection is still '%1'")
 					.arg(qualityWireName(previous)));
 		}
+		if (changes)
+		{
+			control::addUndoStep(
+				[previous]() { ExportRenderSettings::setSrcQuality(previous); },
+				[parsed]() { ExportRenderSettings::setSrcQuality(parsed); });
+		}
+
+		QJsonObject result = exportSettingsJson();
+		result.insert(QStringLiteral("previous"), qualityWireName(previous));
+		attachSrcQualityTransaction(&result, changes, previous);
+		return ControlResult::success(result);
+	};
+	registry.registerCommand(cmd);
+}
+
+void registerExportStageSrcQuality(ControlRegistry& registry)
+{
+	ControlCommand cmd;
+	cmd.id = QStringLiteral("export.stage_src_quality");
+	cmd.group = QStringLiteral("export");
+	cmd.verb = QStringLiteral("stage_src_quality");
+	cmd.description = QStringLiteral("Remember the Resampling choice for the next export WITHOUT applying "
+		"it: 'linear', 'sinc_fastest', 'sinc_medium' or 'sinc_best'. This is what the export dialog's "
+		"Resampling combo runs. Unlike export.set_src_quality it does not reconfigure the engine's "
+		"retained sample-rate converters (the whole realtime voice pool); it only stores the choice, "
+		"reported as `src_quality_staged` by export.get_settings. The dialog hands the staged value "
+		"to its render, which applies it for the render's lifetime and puts the previous converter "
+		"selection back when it ends, so a Sinc-best choice is not left resident after the export.");
+	cmd.argsSchema = objectSchema({
+		{QStringLiteral("src_quality"), stringProperty()},
+	}, {QStringLiteral("src_quality")});
+	QJsonObject reply = exportSettingsProperties();
+	reply.insert(QStringLiteral("previous"), stringProperty());
+	cmd.resultSchema = objectSchema(reply);
+	cmd.mutating = true;
+	cmd.handler = [](const QJsonObject& args) {
+		SrcQuality requested = SrcQuality::Linear;
+		QString message;
+		if (!parseSrcQualityArg(args.value(QStringLiteral("src_quality")).toString(), &requested, &message))
+		{
+			return ControlResult::failure(ControlErrorKind::InvalidArgs, message);
+		}
+		const SrcQuality previous = ExportRenderSettings::stagedSrcQuality();
 		control::addUndoStep(
-			[previous]() { ExportRenderSettings::setSrcQuality(previous); },
-			[parsed]() { ExportRenderSettings::setSrcQuality(parsed); });
+			[previous]() { ExportRenderSettings::setStagedSrcQuality(previous); },
+			[requested]() { ExportRenderSettings::setStagedSrcQuality(requested); });
+		ExportRenderSettings::setStagedSrcQuality(requested);
 
 		QJsonObject result = exportSettingsJson();
 		result.insert(QStringLiteral("previous"), qualityWireName(previous));
 
 		QJsonObject transaction;
 		transaction.insert(QStringLiteral("before"),
-			QJsonObject{{QStringLiteral("src_quality"), qualityWireName(previous)}});
+			QJsonObject{{QStringLiteral("src_quality_staged"), qualityWireName(previous)}});
 		transaction.insert(QStringLiteral("inverse"),
-			QJsonObject{{QStringLiteral("op"), QStringLiteral("export.set_src_quality")},
+			QJsonObject{{QStringLiteral("op"), QStringLiteral("export.stage_src_quality")},
 				{QStringLiteral("args"),
 					QJsonObject{{QStringLiteral("src_quality"), qualityWireName(previous)}}}});
 		transaction.insert(QStringLiteral("reversible"), true);
 		transaction.insert(QStringLiteral("mechanism"),
-			QStringLiteral("action checkpoint: the recorded undo step restores the previous "
-				"converter selection, exactly as this command sets the new one"));
+			QStringLiteral("action checkpoint: the recorded undo step restores the previous staged "
+				"selection, exactly as this command sets the new one"));
 		result.insert(QStringLiteral("__transaction"), transaction);
 		return ControlResult::success(result);
 	};
@@ -291,15 +417,9 @@ void registerExportSetLoudnessReport(ControlRegistry& registry)
 	cmd.argsSchema = objectSchema({
 		{QStringLiteral("enabled"), booleanProperty()},
 	}, {QStringLiteral("enabled")});
-	cmd.resultSchema = objectSchema({
-		{QStringLiteral("loudness_report"), booleanProperty()},
-		{QStringLiteral("previous"), booleanProperty()},
-		{QStringLiteral("dither"), booleanProperty()},
-		{QStringLiteral("dither_mode"), stringProperty()},
-		{QStringLiteral("dither_mode_choices"), arrayProperty()},
-		{QStringLiteral("src_quality"), stringProperty()},
-		{QStringLiteral("src_quality_choices"), arrayProperty()},
-	});
+	QJsonObject reply = exportSettingsProperties();
+	reply.insert(QStringLiteral("previous"), booleanProperty());
+	cmd.resultSchema = objectSchema(reply);
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) {
 		const bool previous = ExportRenderSettings::loudnessReport();
@@ -308,27 +428,20 @@ void registerExportSetLoudnessReport(ControlRegistry& registry)
 		// SPEC A16: one bounded scalar owned by a subsystem the engine does not
 		// journal, so the inverse is a recorded undo STEP on the engine's own
 		// stack - the mechanism export.set_dither and export.set_src_quality use
-		// beside it.
-		control::addUndoStep(
-			[previous]() { ExportRenderSettings::setLoudnessReport(previous); },
-			[requested]() { ExportRenderSettings::setLoudnessReport(requested); });
-		ExportRenderSettings::setLoudnessReport(requested);
+		// beside it. A request holding the flag already in force changes nothing,
+		// so it records nothing (cluster new-p9-36).
+		const bool changes = requested != previous;
+		if (changes)
+		{
+			control::addUndoStep(
+				[previous]() { ExportRenderSettings::setLoudnessReport(previous); },
+				[requested]() { ExportRenderSettings::setLoudnessReport(requested); });
+			ExportRenderSettings::setLoudnessReport(requested);
+		}
 
 		QJsonObject result = exportSettingsJson();
 		result.insert(QStringLiteral("previous"), previous);
-
-		QJsonObject transaction;
-		transaction.insert(QStringLiteral("before"),
-			QJsonObject{{QStringLiteral("loudness_report"), previous}});
-		transaction.insert(QStringLiteral("inverse"),
-			QJsonObject{{QStringLiteral("op"), QStringLiteral("export.set_loudness_report")},
-				{QStringLiteral("args"),
-					QJsonObject{{QStringLiteral("enabled"), previous}}}});
-		transaction.insert(QStringLiteral("reversible"), true);
-		transaction.insert(QStringLiteral("mechanism"),
-			QStringLiteral("action checkpoint: the recorded undo step restores the previous "
-				"selection, exactly as this command sets the new one"));
-		result.insert(QStringLiteral("__transaction"), transaction);
+		attachLoudnessTransaction(&result, changes, previous);
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(cmd);
@@ -341,6 +454,7 @@ void registerExportCommands(ControlRegistry& registry)
 	registerExportGetSettings(registry);
 	registerExportSetDither(registry);
 	registerExportSetSrcQuality(registry);
+	registerExportStageSrcQuality(registry);
 	// Feature row 24: the render-path loudness report, so the half of the
 	// feature that only the export dialog's checkbox could reach is drivable
 	// from the socket too.

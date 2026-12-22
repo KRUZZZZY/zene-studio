@@ -26,12 +26,16 @@
 
 #include <QElapsedTimer>
 
+#include <QFile>
 #include <QFileInfo>
+#include <QStringList>
+#include <QTemporaryDir>
 
 #include <cmath>
 #include <cstdint>
 #include <limits>
 #include <cstring>
+#include <thread>
 #include <utility>
 #include <limits>
 #include <limits>
@@ -41,6 +45,7 @@
 #include <algorithm>
 
 #include "ClapHost.h"
+#include "PluginWindowSystem.h"
 
 #ifndef CLAP_TEST_PLUGIN_PATH
 #define CLAP_TEST_PLUGIN_PATH ""
@@ -173,6 +178,147 @@ auto readPluginState(const HostedPlugin& plugin, PluginState* state) -> bool
 	std::memcpy(state, bytes.constData(), sizeof(PluginState));
 	return state->magic == PluginStateMagic && state->version == PluginStateVersion;
 }
+//! Sets environment variables for its lifetime and unsets every one it set when it goes out of scope, so a test
+//! that fails half-way cannot leak a fixture switch into the tests after it.
+class EnvGuard
+{
+public:
+	EnvGuard() = default;
+	EnvGuard(const EnvGuard&) = delete;
+	auto operator=(const EnvGuard&) -> EnvGuard& = delete;
+	~EnvGuard()
+	{
+		for (const char* name : m_names) { qunsetenv(name); }
+	}
+	void set(const char* name, const QByteArray& value)
+	{
+		qputenv(name, value);
+		m_names.push_back(name);
+	}
+
+private:
+	std::vector<const char*> m_names;
+};
+
+using SizeCalls = std::vector<std::pair<int, int>>;
+
+//! One run of the editor-resize scenarios (cluster 5540): what the fixture is told to request, how the window
+//! answers, and what the host must then have done - the window handler's calls, the fixture's own log of
+//! set_size and request_resize, and the size the plug-in ends at.
+struct ResizeScenario
+{
+	const char* name;
+	const char* sequence; //!< CLAP_TEST_GAIN_REQUEST_RESIZE_SEQUENCE, or null
+	const char* single;   //!< CLAP_TEST_GAIN_REQUEST_RESIZE, or null
+	bool thread;          //!< CLAP_TEST_GAIN_REQUEST_RESIZE_THREAD
+	bool adopt;           //!< CLAP_TEST_GAIN_ADOPT_ON_ACK
+	bool accept;          //!< the window handler's answer
+	bool hostResizeFirst; //!< plugin.resizeEditor(640, 480) before the plug-in asks
+	SizeCalls calls;      //!< what the handler is asked, in order
+	QStringList log;      //!< the fixture's resize log, line by line
+	int width;
+	int height;
+};
+
+struct ResizeOutcome
+{
+	SizeCalls calls;
+	QStringList log;
+	int width = 0;
+	int height = 0;
+};
+
+auto resizeScenarios() -> std::vector<ResizeScenario>
+{
+	return {
+		{"a: off-thread request, window refuses", nullptr, "520x390", true, true, false, false,
+			{{520, 390}}, {"request 520x390 1", "set_size 400x300 ok"}, 400, 300},
+		{"b: main-thread request, window refuses", nullptr, "520x390", false, false, false, false,
+			{{520, 390}}, {"request 520x390 0"}, 400, 300},
+		{"c: main-thread request, window accepts", nullptr, "520x390", false, false, true, false,
+			{{520, 390}}, {"set_size 520x390 ok", "request 520x390 1"}, 520, 390},
+		{"d: a later main-thread request drops a queued one", "T:600x450,M:520x390", nullptr, false, true, true, false,
+			{{520, 390}}, {"request 600x450 1", "set_size 520x390 ok", "request 520x390 1"}, 520, 390},
+		{"e: the latest queued request wins", "M:520x390,T:600x450", nullptr, false, false, true, false,
+			{{520, 390}, {600, 450}},
+			{"set_size 520x390 ok", "request 520x390 1", "request 600x450 1", "set_size 600x450 ok"}, 600, 450},
+		{"f: main-thread request the plug-in refuses", nullptr, "90x70", false, false, true, false,
+			{{90, 70}, {400, 300}}, {"set_size 90x70 refused", "request 90x70 0"}, 400, 300},
+		{"g: off-thread request the plug-in refuses", nullptr, "90x70", true, true, true, false,
+			{{90, 70}, {400, 300}}, {"request 90x70 1", "set_size 90x70 refused", "set_size 400x300 ok"}, 400, 300},
+		{"h: reverts to the size the host window shows", nullptr, "520x390", true, true, false, true,
+			{{520, 390}}, {"set_size 640x480 ok", "request 520x390 1", "set_size 640x480 ok"}, 640, 480},
+	};
+}
+
+void setResizeEnv(EnvGuard& env, const ResizeScenario& each, const QString& logPath)
+{
+	env.set("CLAP_TEST_GAIN_RESIZE_LOG", logPath.toUtf8());
+	if (each.sequence != nullptr) { env.set("CLAP_TEST_GAIN_REQUEST_RESIZE_SEQUENCE", each.sequence); }
+	if (each.single != nullptr) { env.set("CLAP_TEST_GAIN_REQUEST_RESIZE", each.single); }
+	if (each.thread) { env.set("CLAP_TEST_GAIN_REQUEST_RESIZE_THREAD", "1"); }
+	if (each.adopt) { env.set("CLAP_TEST_GAIN_ADOPT_ON_ACK", "1"); }
+}
+
+auto readResizeLog(const QString& path) -> QStringList
+{
+	QFile file(path);
+	if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) { return {}; }
+	return QString::fromUtf8(file.readAll()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+}
+
+//! Opens the editor, lets the plug-in make its request(s) and records what the host did. Empty on success, else
+//! the reason the scenario could not be run.
+auto runResizeScenario(const ResizeScenario& each, const QString& logPath, ResizeOutcome* outcome) -> QString
+{
+	void* const standInWindow = reinterpret_cast<void*>(std::uintptr_t{0x2a});
+	EnvGuard env;
+	setResizeEnv(env, each, logPath);
+	HostedPlugin plugin;
+	QString error;
+	if (!plugin.load(QStringLiteral(CLAP_TEST_PLUGIN_PATH), QString::fromLatin1(TestPluginId), &error)
+		|| !plugin.prepare(TestSampleRate, TestBlockSize, &error))
+	{
+		return error;
+	}
+	plugin.setEditorResizeHandler([&](int width, int height) {
+		outcome->calls.emplace_back(width, height);
+		return each.accept;
+	});
+	if (!plugin.openEditor(standInWindow, &error)) { return error; }
+	if (each.hostResizeFirst && !plugin.resizeEditor(640, 480)) { return QStringLiteral("resizeEditor(640, 480) failed"); }
+	plugin.serviceMainThread();  // the plug-in's main-thread callback makes its request(s)
+	plugin.editorSize(&outcome->width, &outcome->height);
+	plugin.closeEditor();
+	outcome->log = readResizeLog(logPath);
+	return {};
+}
+
+auto describeCalls(const SizeCalls& calls) -> QString
+{
+	QStringList parts;
+	for (const auto& call : calls) { parts << QStringLiteral("%1x%2").arg(call.first).arg(call.second); }
+	return QLatin1Char('[') + parts.join(QLatin1Char(' ')) + QLatin1Char(']');
+}
+
+//! Empty when the host did what the scenario expects, else every difference.
+auto resizeMismatch(const ResizeScenario& each, const ResizeOutcome& got) -> QString
+{
+	QStringList problems;
+	if (got.calls != each.calls)
+	{
+		problems << QStringLiteral("window asked %1, expected %2").arg(describeCalls(got.calls), describeCalls(each.calls));
+	}
+	if (got.log != each.log)
+	{
+		problems << QStringLiteral("plug-in log {%1}, expected {%2}").arg(got.log.join(QLatin1Char(';')), each.log.join(QLatin1Char(';')));
+	}
+	if (got.width != each.width || got.height != each.height)
+	{
+		problems << QStringLiteral("plug-in ends at %1x%2, expected %3x%4").arg(got.width).arg(got.height).arg(each.width).arg(each.height);
+	}
+	return problems.isEmpty() ? QString() : QStringLiteral("%1: %2").arg(QLatin1String(each.name), problems.join(QLatin1String(" | ")));
+}
 } // namespace
 
 class ClapHostTest : public QObject
@@ -181,11 +327,13 @@ class ClapHostTest : public QObject
 
 private slots:
 	void initTestCase();
+	void cleanup();
 	void testModuleListing();
 	void testIdentity();
 	void testParameters();
 	void testParameterSetGet();
 	void testStateRoundTrip();
+	void testAnUnrepresentableStateWriteIsAFailedSave();
 	void testFrameCountValidation();
 	void testAudioGain();
 	void testAudioSilenceWhenGainIsZero();
@@ -196,12 +344,16 @@ private slots:
 	void testInstrumentNotePath();
 	void testInstrumentRejectsNonFiniteParamMods();
 	void testNoteOnRefusesNaNVelocity();
+	void testInvalidNoteIdentitiesAreRefusedNotRetargeted();
 	void testTimerSupportRunsThePluginsTimer();
 	void testTheEditorEmbedsResizesAndCloses();
 	void testEditorScaleRejectsInfinity();
 	void testMainThreadRequestsAreServiced();
 	void testParameterRescansRereadTheList();
+	void testARestartAskedForDuringActivationIsKept();
+	void testARescanKeepsAHostValueNotYetDelivered();
 	void testAnInvalidParamRangeIsNormalized();
+	void testAFiniteRangeWithAnInfiniteSpanIsRejected();
 	void testAnActiveFlushRequestIsAnsweredWithoutAHostFlush();
 	void testAZeroChannelOutputKeepsTheIndexOfLaterPorts();
 	void testAnUnreadableInputPortKeepsItsNeighboursIndex();
@@ -210,7 +362,17 @@ private slots:
 	void testANoteVelocityKeepsItsFraction();
 	void testAPluginClosedEditorIsReopened();
 	void testANonFiniteParamValueNeverReachesThePlugin();
+	void testAParamValueThePluginReportsIsSanitized();
+	void testTheNonFiniteFallbackFollowsAnInfoRescan();
 	void testReloadingAPluginWithoutNotePortsClearsTheCounters();
+	void testTheWindowSystemFollowsThePlatform();
+	void testTheEditorEmbedsOnEveryWindowSystem();
+	void testThePluginResizesItsOwnEditorOnEveryWindowSystem();
+	void testAResizeTheEmbeddingWindowRefusesIsRefused();
+	void testAResizeRequestedFromAnotherThreadIsAppliedOnTheMainThread();
+	void testAResizeRequestIsAnsweredAndRevertedToTheSizeTheWindowShows();
+	void testAnEditorThatCannotEmbedIsRefusedByName();
+	void testCocoaIsNeverAskedToScale();
 
 private:
 	void process(HostedPlugin& plugin, const std::vector<std::vector<float>>& inputs,
@@ -232,6 +394,28 @@ void ClapHostTest::initTestCase()
 	QVERIFY(m_plugin.isLoaded());
 	QString prepareError;
 	QVERIFY2(m_plugin.prepare(TestSampleRate, TestBlockSize, &prepareError), qPrintable(prepareError));
+}
+
+//! Q050-490: a failed editor case must not leave its fixture switches or window system to the next one.
+void ClapHostTest::cleanup()
+{
+	m_plugin.closeEditor();
+	qunsetenv("CLAP_TEST_GAIN_GUI_API");
+	qunsetenv("CLAP_TEST_GAIN_REQUEST_RESIZE");
+	qunsetenv("CLAP_TEST_GAIN_EXPECT_SCALE");
+	// A failed QVERIFY2 skips the rest of a case, so every fixture switch is cleared here as well.
+	qunsetenv("CLAP_TEST_GAIN_BAD_RANGE");
+	qunsetenv("CLAP_TEST_GAIN_WIDE_RANGE");
+	qunsetenv("CLAP_TEST_GAIN_HUGE_RANGE");
+	qunsetenv("CLAP_TEST_GAIN_HUGE_STATE");
+	qunsetenv("CLAP_TEST_GAIN_NAN_VALUE");
+	qunsetenv("CLAP_TEST_GESTURE");
+	qunsetenv("CLAP_TEST_GAIN_RESCAN");
+	qunsetenv("CLAP_TEST_GAIN_DEFAULT_ON_RESCAN");
+	qunsetenv("CLAP_TEST_GAIN_LAYOUT");
+	qunsetenv("CLAP_TEST_GAIN_RESTART_ON_ACTIVATE");
+	m_plugin.setEditorScale(1.0);
+	m_plugin.setEditorWindowSystem(currentPluginWindowSystem());
 }
 
 void ClapHostTest::testModuleListing()
@@ -313,6 +497,38 @@ void ClapHostTest::testParameterSetGet()
 	QCOMPARE(m_plugin.paramPlain(0xdeadbeefu), 0.0);
 
 	m_plugin.setParamPlain(GainParamId, 1.0);
+}
+
+/*! A plug-in asks clap.state save() for more bytes than a QByteArray can ever hold (SIZE_MAX - 8), and then
+ *  ignores the stream's answer. The host narrowed the uint64 size to qsizetype - which is NEGATIVE for such a
+ *  count - and QByteArray::append() then copied strlen(buffer) bytes, after which the callback reported the
+ *  original size. save() returned true over a blob that was 4 bytes long: a project saved from that state
+ *  silently loses the parameter/state data. The host now refuses a write it cannot represent, and remembers
+ *  the refusal so saveState() fails even though the plug-in lies about success. */
+void lmms::clap::ClapHostTest::testAnUnrepresentableStateWriteIsAFailedSave()
+{
+	qputenv("CLAP_TEST_GAIN_HUGE_STATE", "1");
+	HostedPlugin plugin;
+	QString error;
+	QVERIFY2(plugin.load(QStringLiteral(CLAP_TEST_PLUGIN_PATH), QString::fromLatin1(TestPluginId), &error),
+		qPrintable(error));
+	QVERIFY2(plugin.prepare(TestSampleRate, TestBlockSize, &error), qPrintable(error));
+
+	QByteArray state("previous project data");
+	// A save that cannot represent the write reports failure; the blob is observed FIRST, because a
+	// half-written one is the part a caller would otherwise store (saveSettings() keeps any non-empty
+	// QByteArray) - the old host left 4 bytes of truncated state and reported success.
+	const bool saved = plugin.saveState(&state);
+	QVERIFY2(state.isEmpty(),
+		qPrintable(QStringLiteral("a failed save left a %1-byte blob behind").arg(state.size())));
+	QVERIFY2(!saved, "a write too large to represent was reported as a complete save");
+
+	// the same plug-in still saves for real when it asks for a size it can have: the guard is not over-broad
+	qunsetenv("CLAP_TEST_GAIN_HUGE_STATE");
+	QByteArray good;
+	QVERIFY2(plugin.saveState(&good), "a representable write was refused");
+	// Qt 5's qCompare needs one type: compare the length through int, which it and Qt 6 both have.
+	QCOMPARE(static_cast<int>(good.size()), static_cast<int>(sizeof(PluginState)));
 }
 
 void ClapHostTest::testStateRoundTrip()
@@ -801,6 +1017,82 @@ void ClapHostTest::testNoteOnRefusesNaNVelocity()
 	QCOMPARE(rms(outputs[0]), 0.0);
 }
 
+//! An identity outside channel 0..15 / key 0..127 names no note. It used to be clamped (channel 16 became
+//! 15, key -1 became 0, key 128 became 127), which queued a DIFFERENT valid note. Every one of the
+//! note-on, note-off, choke and per-note modulation entries must refuse it and count the refusal, and the
+//! plug-in must receive nothing; the boundary identities (15, 127) must still go through untouched.
+void ClapHostTest::testInvalidNoteIdentitiesAreRefusedNotRetargeted()
+{
+	const QString path = QStringLiteral(CLAP_TEST_INSTRUMENT_PATH);
+	QVERIFY2(!path.isEmpty() && QFileInfo::exists(path), "no CLAP instrument fixture in this build");
+
+	HostedPlugin plugin;
+	QString error;
+	QVERIFY2(plugin.load(path, QString::fromLatin1(TestInstrumentId), &error), qPrintable(error));
+	QVERIFY2(plugin.prepare(TestSampleRate, TestBlockSize, &error), qPrintable(error));
+	QVERIFY(plugin.acceptsNotes());
+
+	const auto before = plugin.noteCounters();
+	plugin.setNoteOn(16, 60, 1.0, 0);
+	plugin.setNoteOn(0, -1, 1.0, 0);
+	plugin.setNoteOn(0, 128, 1.0, 0);
+	plugin.setNoteOff(16, 60, 0);
+	plugin.setNoteOff(0, -1, 0);
+	plugin.setNoteChoke(255, 60, 0);
+	plugin.setNoteChoke(0, 128, 0);
+	plugin.setNoteParamMod(16, 60, InstrumentGainParamId, 0.25);
+	plugin.setNoteExpression(16, 60, 0, 0.5, 0);
+	const auto refused = plugin.noteCounters();
+	QCOMPARE(refused.pushed - before.pushed, std::uint32_t{0});
+	QCOMPARE(refused.dropped - before.dropped, std::uint32_t{9});
+
+	const std::vector<std::vector<float>> noInputs;
+	std::vector<std::vector<float>> outputs(2, std::vector<float>(TestFrames, 0.0f));
+	process(plugin, noInputs, outputs, TestFrames);
+	InstrumentState state{};
+	QVERIFY2(readInstrumentState(plugin, &state), "the fixture saved an unexpected state layout");
+	QCOMPARE(state.eventCount, std::uint32_t{0});
+	QCOMPARE(state.noteOnCount, std::uint32_t{0});
+	QCOMPARE(state.noteOffCount, std::uint32_t{0});
+	QCOMPARE(state.chokeCount, std::uint32_t{0});
+
+	// The boundary identity is valid and is delivered exactly as asked.
+	plugin.setNoteOn(15, 127, 1.0, 0);
+	process(plugin, noInputs, outputs, TestFrames);
+	QVERIFY2(readInstrumentState(plugin, &state), "the fixture saved an unexpected state layout");
+	QCOMPARE(state.noteOnCount, std::uint32_t{1});
+	QCOMPARE(state.lastChannel, std::int32_t{15});
+	QCOMPARE(state.lastKey, std::int32_t{127});
+}
+
+/*! stress-4 (b): a rescan's read-back must not replace a host value the plug-in has not been handed yet. Surge XT
+ *  asks for a value rescan after it loads its state; on an effect that had not processed since, the read-back put
+ *  the plug-in's old value over the one the host had just restored, and the edit was lost. Here Gain is set to 0.3
+ *  with no process() after it, the fixture asks for an info rescan (CLAP_TEST_GAIN_RESCAN=info, serviced on the
+ *  main thread), and Gain must still be 0.3 - then the next block delivers it and the audio carries it. */
+void ClapHostTest::testARescanKeepsAHostValueNotYetDelivered()
+{
+	qputenv("CLAP_TEST_GAIN_RESCAN", "info");
+	HostedPlugin plugin;
+	QString error;
+	QVERIFY2(plugin.load(QStringLiteral(CLAP_TEST_PLUGIN_PATH), QString::fromLatin1(TestPluginId), &error),
+		qPrintable(error));
+	QVERIFY2(plugin.prepare(TestSampleRate, TestBlockSize, &error), qPrintable(error));
+	QCOMPARE(plugin.paramPlain(GainParamId), 1.0);
+
+	plugin.setParamPlain(GainParamId, 0.3);
+	plugin.serviceMainThread();  // the plug-in renames Gain and asks for an info rescan: its values are read back
+	qunsetenv("CLAP_TEST_GAIN_RESCAN");
+	QCOMPARE(plugin.parameters()[0].title, QStringLiteral("Level"));
+	QCOMPARE(plugin.paramPlain(GainParamId), 0.3);
+
+	const auto& layout = plugin.busLayout();
+	std::vector<std::vector<float>> inputs(layout.inputs, std::vector<float>(TestFrames, 0.5f));
+	std::vector<std::vector<float>> outputs(layout.outputs, std::vector<float>(TestFrames, 0.0f));
+	process(plugin, inputs, outputs, TestFrames);
+	QVERIFY2(std::abs(outputs[0][0] - 0.15f) < 1e-6f, qPrintable(QString::number(outputs[0][0])));
+}
+
 void ClapHostTest::process(HostedPlugin& plugin, const std::vector<std::vector<float>>& inputs,
 	std::vector<std::vector<float>>& outputs, int frames)
 {
@@ -943,6 +1235,50 @@ void lmms::clap::ClapHostTest::testParameterRescansRereadTheList()
 	QVERIFY2(std::abs(rms(outputs[0]) - 0.25) < 1e-6, qPrintable(QString::number(rms(outputs[0]))));
 }
 
+/*! cluster new-p15-291: a restart (and the port rescan it implies) that the plug-in asks for from
+ *  activate() or from start_processing() must stay pending until the host can service it. prepare()
+ *  cleared its pending restart AFTER those two callbacks, so the request was erased in the very call that
+ *  made it: the next poll found nothing to do and the owner kept the channel counts of the old layout. It
+ *  also read the rescan flags BEFORE activation, so a layout the plug-in announced from activate() was not
+ *  re-read either. The fixture announces a changed clap.audio-ports layout from activate()
+ *  (gain_announce_layout), once per layout, which is what a plug-in that reconfigures itself on
+ *  activation does. */
+void lmms::clap::ClapHostTest::testARestartAskedForDuringActivationIsKept()
+{
+	HostedPlugin plugin;
+	QString error;
+	QVERIFY2(plugin.load(QStringLiteral(CLAP_TEST_PLUGIN_PATH), QString::fromLatin1(TestPluginId), &error),
+		qPrintable(error));
+	QVERIFY2(plugin.prepare(TestSampleRate, TestBlockSize, &error), qPrintable(error));
+	// An activation that asks for nothing leaves nothing pending - the control for the case below.
+	QVERIFY(!plugin.needsReprepare());
+	QCOMPARE(plugin.busLayout().inputs, 2);
+	const auto before = plugin.layoutRevision();
+
+	// The plug-in's port layout changes and its next activate() announces it: rescan(LIST) + request_restart.
+	qputenv("CLAP_TEST_GAIN_RESTART_ON_ACTIVATE", "1");
+	qputenv("CLAP_TEST_GAIN_LAYOUT", "mono-sidechain");
+	QVERIFY2(plugin.prepare(TestSampleRate, TestBlockSize, &error), qPrintable(error));
+	QVERIFY2(plugin.needsReprepare(),
+		"a restart asked for from activate() was cleared before the host could service it");
+	// Still the old layout: a port layout is re-read deactivated, which is what the restart is for.
+	QCOMPARE(plugin.busLayout().inputs, 2);
+	QCOMPARE(plugin.layoutRevision(), before);
+
+	// The servicing prepare: release() deactivates (the restart), rescanWhileInactive() re-reads the
+	// ports it asked about, and activate() finds the layout it announced.
+	QVERIFY2(plugin.prepare(TestSampleRate, TestBlockSize, &error), qPrintable(error));
+	QVERIFY(plugin.layoutRevision() != before);
+	QCOMPARE(plugin.busLayout().inputs, 3);  // the main stereo port, then the mono side-chain
+	QVERIFY(plugin.busLayout().hasSideChain);
+	QCOMPARE(plugin.busLayout().sideChainChannel, 2);
+	// The announced layout asked for one restart, not one per activation: a host that never clears would
+	// re-prepare the plug-in on every poll from here on.
+	QVERIFY2(!plugin.needsReprepare(), "the serviced announcement is still pending: the host would loop");
+	qunsetenv("CLAP_TEST_GAIN_RESTART_ON_ACTIVATE");
+	qunsetenv("CLAP_TEST_GAIN_LAYOUT");
+}
+
 /*! A plug-in that reports min > max used to have those bounds stored verbatim, and every later
  *  std::clamp(value, min, max) ran with unordered bounds. The host now orders them at load, so the
  *  stored range is valid and the value the plug-in itself reports survives the clamp. */
@@ -978,6 +1314,64 @@ void lmms::clap::ClapHostTest::testAnInvalidParamRangeIsNormalized()
 	plugin.setParamPlain(GainParamId, -5.0);
 	QVERIFY(plugin.paramPlain(GainParamId) >= gain.minValue);
 	qunsetenv("CLAP_TEST_GAIN_BAD_RANGE");
+}
+
+/*! Two FINITE endpoints whose difference overflows: min = -DBL_MAX, max = DBL_MAX. Each bound passes an
+ *  isfinite() check, so the descriptor was accepted with an infinite SPAN, and normalize() then divided by
+ *  it. Half-way was set as +inf, clamped to DBL_MAX, and normalized to inf/inf = NaN: the parameter read as
+ *  0 for every ordinary value. The host now rejects a range whose span is not finite, as it already does for
+ *  a non-finite endpoint; a genuinely finite span (0 .. DBL_MAX) is left exactly as the plug-in reported it. */
+void lmms::clap::ClapHostTest::testAFiniteRangeWithAnInfiniteSpanIsRejected()
+{
+	qputenv("CLAP_TEST_GAIN_WIDE_RANGE", "1");
+	HostedPlugin plugin;
+	QString error;
+	QVERIFY2(plugin.load(QStringLiteral(CLAP_TEST_PLUGIN_PATH), QString::fromLatin1(TestPluginId), &error),
+		qPrintable(error));
+	QVERIFY2(plugin.prepare(TestSampleRate, TestBlockSize, &error), qPrintable(error));
+
+	const auto& gain = plugin.parameters()[0];
+	QCOMPARE(gain.id, GainParamId);
+	QVERIFY2(std::isfinite(gain.minValue) && std::isfinite(gain.maxValue),
+		qPrintable(QStringLiteral("the finite endpoints were not kept finite: %1 .. %2")
+			.arg(gain.minValue).arg(gain.maxValue)));
+	QVERIFY2(std::isfinite(gain.maxValue - gain.minValue),
+		qPrintable(QStringLiteral("the stored range still has an infinite span: %1 .. %2")
+			.arg(gain.minValue).arg(gain.maxValue)));
+	QVERIFY2(gain.defaultValue >= gain.minValue && gain.defaultValue <= gain.maxValue,
+		"the default value lies outside the sanitized range");
+
+	// the normalized round trip is what used to break: it divided by the infinite span
+	for (const float normalized : {0.0f, 0.25f, 0.5f, 1.0f})
+	{
+		plugin.setParamNormalized(GainParamId, normalized);
+		const auto plain = plugin.paramPlain(GainParamId);
+		QVERIFY2(std::isfinite(plain),
+			qPrintable(QStringLiteral("normalized %1 produced the non-finite plain value %2")
+				.arg(normalized).arg(plain)));
+		QVERIFY2(std::isfinite(plugin.paramNormalized(GainParamId)),
+			qPrintable(QStringLiteral("normalized %1 read back non-finite").arg(normalized)));
+		QVERIFY2(std::abs(plugin.paramNormalized(GainParamId) - normalized) < 1e-6f,
+			qPrintable(QStringLiteral("normalized %1 read back as %2 (range %3 .. %4)")
+				.arg(normalized).arg(plugin.paramNormalized(GainParamId))
+				.arg(gain.minValue).arg(gain.maxValue)));
+	}
+	qunsetenv("CLAP_TEST_GAIN_WIDE_RANGE");
+
+	// not over-broad: a finite 0 .. DBL_MAX span is a valid CLAP range and keeps the plug-in's endpoints
+	qputenv("CLAP_TEST_GAIN_HUGE_RANGE", "1");
+	HostedPlugin huge;
+	QVERIFY2(huge.load(QStringLiteral(CLAP_TEST_PLUGIN_PATH), QString::fromLatin1(TestPluginId), &error),
+		qPrintable(error));
+	QVERIFY2(huge.prepare(TestSampleRate, TestBlockSize, &error), qPrintable(error));
+	const auto& hugeGain = huge.parameters()[0];
+	QCOMPARE(hugeGain.minValue, 0.0);
+	QCOMPARE(hugeGain.maxValue, std::numeric_limits<double>::max());
+	huge.setParamPlain(GainParamId, std::numeric_limits<double>::max());
+	QCOMPARE(huge.paramNormalized(GainParamId), 1.0f);
+	huge.setParamPlain(GainParamId, 0.0);
+	QCOMPARE(huge.paramNormalized(GainParamId), 0.0f);
+	qunsetenv("CLAP_TEST_GAIN_HUGE_RANGE");
 }
 
 /*! A plug-in that changes a value while it is ACTIVE (its own UI) and asks for a flush gets that value back
@@ -1205,6 +1599,96 @@ void lmms::clap::ClapHostTest::testANonFiniteParamValueNeverReachesThePlugin()
 	qunsetenv("CLAP_TEST_GAIN_NAN_VALUE");
 }
 
+/*! A value the plug-in REPORTS through an output event (clap_process.out_events, a
+ *  CLAP_EVENT_PARAM_VALUE) is one more way into a parameter slot, and it must be sanitized like the
+ *  other two: the fixture pushes the token its CLAP_TEST_GESTURE script names (clap-test-gesture.h),
+ *  so this drives a non-finite report and two out-of-range ones. outEventsTryPush stored the reported
+ *  double verbatim, so a NaN sat in the slot that paramPlain (the GUI and <parameters> saving read it)
+ *  and the gesture record read. The value is read right after process(): a serviceMainThread would
+ *  re-read the plug-in's values through mirrorParamValues and hide the defect. */
+void lmms::clap::ClapHostTest::testAParamValueThePluginReportsIsSanitized()
+{
+	HostedPlugin plugin;
+	QString error;
+	QVERIFY2(plugin.load(QStringLiteral(CLAP_TEST_PLUGIN_PATH), QString::fromLatin1(TestPluginId), &error),
+		qPrintable(error));
+	QVERIFY2(plugin.prepare(TestSampleRate, TestBlockSize, &error), qPrintable(error));
+	const auto& gain = plugin.parameters()[0];
+	QCOMPARE(gain.id, GainParamId);
+	const std::vector<std::vector<float>> noInputs;
+	std::vector<std::vector<float>> outputs(2, std::vector<float>(TestFrames, 0.0f));
+
+	// --- the normal path: a finite, in-range report is stored as the plug-in sent it ---
+	qputenv("CLAP_TEST_GESTURE", "1 0.25");
+	process(plugin, noInputs, outputs, TestFrames);
+	QCOMPARE(plugin.paramPlain(GainParamId), 0.25);
+
+	// --- a non-finite report falls back to the descriptor's default, as it does on every other path ---
+	qputenv("CLAP_TEST_GESTURE", "2 nan");
+	process(plugin, noInputs, outputs, TestFrames);
+	const auto afterNaN = plugin.paramPlain(GainParamId);
+	QVERIFY2(std::isfinite(afterNaN),
+		qPrintable(QStringLiteral("a NaN the plug-in reported through an output event was stored: %1")
+			.arg(afterNaN)));
+	QCOMPARE(afterNaN, gain.defaultValue);
+
+	// --- an out-of-range report is clamped to the descriptor's range, not stored verbatim ---
+	qputenv("CLAP_TEST_GESTURE", "3 5");
+	process(plugin, noInputs, outputs, TestFrames);
+	QVERIFY2(plugin.paramPlain(GainParamId) == gain.maxValue,
+		qPrintable(QStringLiteral("an out-of-range report was stored: %1 (max %2)")
+			.arg(plugin.paramPlain(GainParamId)).arg(gain.maxValue)));
+	qputenv("CLAP_TEST_GESTURE", "4 -1e6");
+	process(plugin, noInputs, outputs, TestFrames);
+	QVERIFY2(plugin.paramPlain(GainParamId) == gain.minValue,
+		qPrintable(QStringLiteral("an out-of-range report was stored: %1 (min %2)")
+			.arg(plugin.paramPlain(GainParamId)).arg(gain.minValue)));
+	qunsetenv("CLAP_TEST_GESTURE");
+}
+
+/*! The fallback a non-finite output-event report takes must follow an ACTIVE info rescan. A plug-in that asks
+ *  for CLAP_PARAM_RESCAN_INFO makes the host re-read its descriptors in place on the main thread
+ *  (refreshParamInfo, serviced by the GUI's poll while the effect may be processing), and that writes the
+ *  descriptor's default - a field the audio thread must not read. The slot mirrors it in an atomic written by
+ *  both the scan and the in-place refresh, and process() reads the mirror. Here the fixture changes Gain's
+ *  default while its range and flags stay the same (so the host takes the in-place path), then reports a NaN
+ *  through an output event: the stored value must be the NEW default. */
+void lmms::clap::ClapHostTest::testTheNonFiniteFallbackFollowsAnInfoRescan()
+{
+	qputenv("CLAP_TEST_GAIN_RESCAN", "info");  // the fixture reads it in activate(): it asks for a main-thread call
+	HostedPlugin plugin;
+	QString error;
+	QVERIFY2(plugin.load(QStringLiteral(CLAP_TEST_PLUGIN_PATH), QString::fromLatin1(TestPluginId), &error),
+		qPrintable(error));
+	QVERIFY2(plugin.prepare(TestSampleRate, TestBlockSize, &error), qPrintable(error));
+	QCOMPARE(plugin.parameters()[0].defaultValue, 1.0);
+
+	// The rescan: the fixture renames Gain and reports a new default. Only those change, so the host
+	// refreshes the descriptors in place instead of rebuilding the list behind a deactivated plug-in.
+	qputenv("CLAP_TEST_GAIN_DEFAULT_ON_RESCAN", "0.25");
+	plugin.serviceMainThread();
+	const auto& gain = plugin.parameters()[0];
+	QCOMPARE(gain.title, QStringLiteral("Level"));
+	QVERIFY2(std::abs(gain.defaultValue - 0.25) < 1e-12,
+		qPrintable(QStringLiteral("the info rescan did not reach the descriptor: %1").arg(gain.defaultValue)));
+
+	// A NaN report through an output event falls back to the descriptor's CURRENT default, which the audio
+	// thread reads from the slot's mirror rather than from the field the rescan just wrote.
+	const std::vector<std::vector<float>> noInputs;
+	std::vector<std::vector<float>> outputs(2, std::vector<float>(TestFrames, 0.0f));
+	qputenv("CLAP_TEST_GESTURE", "1 nan");
+	process(plugin, noInputs, outputs, TestFrames);
+	const auto held = plugin.paramPlain(GainParamId);
+	QVERIFY2(std::isfinite(held),
+		qPrintable(QStringLiteral("a NaN the plug-in reported through an output event was stored: %1").arg(held)));
+	QVERIFY2(std::abs(held - 0.25) < 1e-12,
+		qPrintable(QStringLiteral("the fallback did not follow the info rescan: %1 (default %2)")
+			.arg(held).arg(gain.defaultValue)));
+	qunsetenv("CLAP_TEST_GAIN_RESCAN");
+	qunsetenv("CLAP_TEST_GAIN_DEFAULT_ON_RESCAN");
+	qunsetenv("CLAP_TEST_GESTURE");
+}
+
 /*! The per-instance note counters describe THIS instance, so reloading a plug-in that takes no
  *  notes must start them over. scanNotePorts() returned before resetting them when the plug-in had
  *  no clap.note-ports extension at all, so an instance reloaded onto such a plug-in still reported
@@ -1333,6 +1817,251 @@ void lmms::clap::ClapHostTest::testASideChainFirstPluginReadsItsOwnMainInput()
 	QCOMPARE(layout.pluginInputPorts, 2);
 	QCOMPARE(layout.inputPortIndices, (std::vector<int>{1, 0}));
 	qunsetenv("CLAP_TEST_GAIN_LAYOUT");
+}
+
+namespace
+{
+//! Q050-490: the three window systems, with the name and clap.gui api a refusal must carry.
+struct WindowCase
+{
+	lmms::PluginWindowSystem system;
+	const char* name;
+	const char* api;
+};
+constexpr WindowCase WindowCases[] = {
+	{lmms::PluginWindowSystem::X11, "X11", "x11"},
+	{lmms::PluginWindowSystem::Win32, "Windows", "win32"},
+	{lmms::PluginWindowSystem::Cocoa, "macOS", "cocoa"},
+};
+} // namespace
+
+/*! Q050-490: the window system is read from the build's platform and the running Qt platform -
+ *  Windows embeds in an HWND, macOS in an NSView, elsewhere X11 (xcb, and the offscreen platform
+ *  the tests run on) unless the session is native Wayland, which has no X11 window to give. */
+void lmms::clap::ClapHostTest::testTheWindowSystemFollowsThePlatform()
+{
+#if defined(_WIN32)
+	QVERIFY(pluginWindowSystemFor(QStringLiteral("windows")) == PluginWindowSystem::Win32);
+	QVERIFY(pluginWindowSystemFor(QStringLiteral("offscreen")) == PluginWindowSystem::Win32);
+#elif defined(__APPLE__)
+	QVERIFY(pluginWindowSystemFor(QStringLiteral("cocoa")) == PluginWindowSystem::Cocoa);
+	QVERIFY(pluginWindowSystemFor(QStringLiteral("offscreen")) == PluginWindowSystem::Cocoa);
+#else
+	QVERIFY(pluginWindowSystemFor(QStringLiteral("xcb")) == PluginWindowSystem::X11);
+	QVERIFY(pluginWindowSystemFor(QStringLiteral("offscreen")) == PluginWindowSystem::X11);
+	QVERIFY(pluginWindowSystemFor(QStringLiteral("wayland")) == PluginWindowSystem::None);
+	QVERIFY(pluginWindowSystemFor(QStringLiteral("wayland-egl")) == PluginWindowSystem::None);
+#endif
+}
+
+/*! Q050-490: the clap.gui life cycle on each window system - created for x11, win32 or cocoa, the
+ *  parent handed in that api's union member (the fixture reads only that one, so a handle in the
+ *  wrong member is no parent), sized, resized by the host and to its minimum, closed and reopened.
+ *  The window system is chosen explicitly so all three run on every machine; the default (the
+ *  running platform's) is what testTheEditorEmbedsResizesAndCloses runs on each hosted job. */
+void lmms::clap::ClapHostTest::testTheEditorEmbedsOnEveryWindowSystem()
+{
+	void* const standInWindow = reinterpret_cast<void*>(std::uintptr_t{0x2a});
+	for (const WindowCase& each : WindowCases)
+	{
+		// The fixture takes ONLY this api: an editor that opens was created and parented with it.
+		qputenv("CLAP_TEST_GAIN_GUI_API", each.api);
+		m_plugin.setEditorWindowSystem(each.system);
+		QString error;
+		QVERIFY2(m_plugin.openEditor(standInWindow, &error), qPrintable(QStringLiteral("%1: %2").arg(QLatin1String(each.name), error)));
+		QVERIFY(m_plugin.editorOpen());
+		int width = 0;
+		int height = 0;
+		m_plugin.editorSize(&width, &height);
+		QCOMPARE(width, 400);
+		QCOMPARE(height, 300);
+		QVERIFY(m_plugin.resizeEditor(640, 480));
+		m_plugin.editorSize(&width, &height);
+		QCOMPARE(width, 640);
+		QCOMPARE(height, 480);
+		QVERIFY(m_plugin.resizeEditor(10, 10));
+		m_plugin.editorSize(&width, &height);
+		QCOMPARE(width, 100);
+		QCOMPARE(height, 80);
+		m_plugin.closeEditor();
+		QVERIFY(!m_plugin.editorOpen());
+		QVERIFY2(m_plugin.openEditor(standInWindow, &error), qPrintable(QStringLiteral("%1 reopen: %2").arg(QLatin1String(each.name), error)));
+		QVERIFY(m_plugin.editorOpen());
+		m_plugin.closeEditor();
+		std::printf("CLAP_EDITOR_PLATFORM_EVIDENCE %s (%s): open 400x300, resize 640x480, min 100x80, close, reopen\n",
+			each.name, each.api);
+	}
+	qunsetenv("CLAP_TEST_GAIN_GUI_API");
+	m_plugin.setEditorWindowSystem(currentPluginWindowSystem());
+}
+
+/*! Q050-490: a resize the plug-in makes from its own editor (clap.gui request_resize) is granted on
+ *  each window system - the host answers it with set_size, and the editor reports the new size. */
+void lmms::clap::ClapHostTest::testThePluginResizesItsOwnEditorOnEveryWindowSystem()
+{
+	void* const standInWindow = reinterpret_cast<void*>(std::uintptr_t{0x2a});
+	qputenv("CLAP_TEST_GAIN_REQUEST_RESIZE", "520x390");
+	for (const WindowCase& each : WindowCases)
+	{
+		qputenv("CLAP_TEST_GAIN_GUI_API", each.api);
+		HostedPlugin plugin;
+		QString error;
+		QVERIFY2(plugin.load(QStringLiteral(CLAP_TEST_PLUGIN_PATH), QString::fromLatin1(TestPluginId), &error),
+			qPrintable(error));
+		QVERIFY2(plugin.prepare(TestSampleRate, TestBlockSize, &error), qPrintable(error));
+		plugin.setEditorWindowSystem(each.system);
+		QVERIFY2(plugin.openEditor(standInWindow, &error), qPrintable(QStringLiteral("%1: %2").arg(QLatin1String(each.name), error)));
+		plugin.serviceMainThread();  // the plug-in asks for 520x390 from its main-thread callback
+		int width = 0;
+		int height = 0;
+		plugin.editorSize(&width, &height);
+		QCOMPARE(width, 520);
+		QCOMPARE(height, 390);
+		plugin.closeEditor();
+	}
+	qunsetenv("CLAP_TEST_GAIN_GUI_API");
+	qunsetenv("CLAP_TEST_GAIN_REQUEST_RESIZE");
+}
+
+/*! Cluster 5540: the embedding window is asked for the size the plug-in requested, and the request is granted only
+ *  when it takes it - one it refuses leaves the plug-in at the size it had, not at a size no window shows. */
+void lmms::clap::ClapHostTest::testAResizeTheEmbeddingWindowRefusesIsRefused()
+{
+	void* const standInWindow = reinterpret_cast<void*>(std::uintptr_t{0x2a});
+	const struct { bool accept; int expectedWidth; int expectedHeight; } cases[] = {{true, 520, 390}, {false, 400, 300}};
+	for (const auto& each : cases)
+	{
+		qputenv("CLAP_TEST_GAIN_REQUEST_RESIZE", "520x390");
+		HostedPlugin plugin;
+		QString error;
+		QVERIFY2(plugin.load(QStringLiteral(CLAP_TEST_PLUGIN_PATH), QString::fromLatin1(TestPluginId), &error), qPrintable(error));
+		QVERIFY2(plugin.prepare(TestSampleRate, TestBlockSize, &error), qPrintable(error));
+		int askedWidth = 0;
+		int askedHeight = 0;
+		plugin.setEditorResizeHandler([&](int width, int height) {
+			askedWidth = width;
+			askedHeight = height;
+			return each.accept;
+		});
+		QVERIFY2(plugin.openEditor(standInWindow, &error), qPrintable(error));
+		plugin.serviceMainThread();  // the plug-in asks for 520x390 from its main-thread callback
+		QCOMPARE(askedWidth, 520);
+		QCOMPARE(askedHeight, 390);
+		int width = 0;
+		int height = 0;
+		plugin.editorSize(&width, &height);
+		QCOMPARE(width, each.expectedWidth);
+		QCOMPARE(height, each.expectedHeight);
+		plugin.closeEditor();
+	}
+	qunsetenv("CLAP_TEST_GAIN_REQUEST_RESIZE");
+}
+
+/*! Cluster 5540: request_resize is [thread-safe] in CLAP, so a plug-in may make it from any thread. The fixture
+ *  makes it from a thread of its own (and joins it before returning). The host only takes the request there; the
+ *  window handler (a main-thread GUI call) and the plug-in's set_size run later, on the thread that services the
+ *  plug-in, and a window that refuses puts the plug-in back at its old size (CLAP: the host reverts with set_size). */
+void lmms::clap::ClapHostTest::testAResizeRequestedFromAnotherThreadIsAppliedOnTheMainThread()
+{
+	void* const standInWindow = reinterpret_cast<void*>(std::uintptr_t{0x2a});
+	const struct { bool accept; int expectedWidth; int expectedHeight; } cases[] = {{true, 520, 390}, {false, 400, 300}};
+	for (const auto& each : cases)
+	{
+		qputenv("CLAP_TEST_GAIN_REQUEST_RESIZE", "520x390");
+		qputenv("CLAP_TEST_GAIN_REQUEST_RESIZE_THREAD", "1");
+		HostedPlugin plugin;
+		QString error;
+		QVERIFY2(plugin.load(QStringLiteral(CLAP_TEST_PLUGIN_PATH), QString::fromLatin1(TestPluginId), &error), qPrintable(error));
+		QVERIFY2(plugin.prepare(TestSampleRate, TestBlockSize, &error), qPrintable(error));
+		int calls = 0;
+		std::thread::id handlerThread;
+		plugin.setEditorResizeHandler([&](int, int) {
+			++calls;
+			handlerThread = std::this_thread::get_id();
+			return each.accept;
+		});
+		QVERIFY2(plugin.openEditor(standInWindow, &error), qPrintable(error));
+		plugin.serviceMainThread();  // the plug-in's callback makes its request from another thread
+		QCOMPARE(calls, 1);
+		QVERIFY2(handlerThread == std::this_thread::get_id(), "the window was resized on the plug-in's request thread");
+		int width = 0;
+		int height = 0;
+		plugin.editorSize(&width, &height);
+		QCOMPARE(width, each.expectedWidth);
+		QCOMPARE(height, each.expectedHeight);
+		plugin.closeEditor();
+	}
+	qunsetenv("CLAP_TEST_GAIN_REQUEST_RESIZE_THREAD");
+	qunsetenv("CLAP_TEST_GAIN_REQUEST_RESIZE");
+}
+
+/*! Cluster 5540: the host answers a plug-in's request_resize by what the window and the plug-in took. A request on the
+ *  main thread is answered at once and a refusal makes no plug-in call; one from another thread is only queued, the
+ *  latest wins, a main-thread request drops a stale queued one, and a request that fails is put back to the size the
+ *  host window SHOWS (not the size the plug-in adopted on its own, and not the open-time size after a host resize).
+ *  The scenarios are in resizeScenarios(). */
+void lmms::clap::ClapHostTest::testAResizeRequestIsAnsweredAndRevertedToTheSizeTheWindowShows()
+{
+	QTemporaryDir dir;
+	QVERIFY(dir.isValid());
+	int index = 0;
+	QStringList mismatches;  // every scenario runs, so a failure names all the cases that went wrong
+	for (const ResizeScenario& each : resizeScenarios())
+	{
+		ResizeOutcome got;
+		const QString failure = runResizeScenario(each, dir.filePath(QStringLiteral("resize-%1.log").arg(index++)), &got);
+		QVERIFY2(failure.isEmpty(), qPrintable(QStringLiteral("%1: %2").arg(QLatin1String(each.name), failure)));
+		if (const QString mismatch = resizeMismatch(each, got); !mismatch.isEmpty()) { mismatches << mismatch; }
+	}
+	QVERIFY2(mismatches.isEmpty(), qPrintable(mismatches.join(QLatin1Char('\n'))));
+}
+
+/*! Q050-490: a plug-in whose editor cannot embed in this platform's window is refused with the
+ *  platform and the window API named - nothing is created, so no empty window is left behind. A
+ *  session with no window to embed in (native Wayland) is refused before the plug-in is asked. */
+void lmms::clap::ClapHostTest::testAnEditorThatCannotEmbedIsRefusedByName()
+{
+	void* const standInWindow = reinterpret_cast<void*>(std::uintptr_t{0x2a});
+	for (const WindowCase& each : WindowCases)
+	{
+		// A plug-in that embeds only in some OTHER api.
+		qputenv("CLAP_TEST_GAIN_GUI_API", each.system == PluginWindowSystem::X11 ? "win32" : "x11");
+		m_plugin.setEditorWindowSystem(each.system);
+		QString error;
+		QVERIFY2(!m_plugin.openEditor(standInWindow, &error), each.name);
+		QVERIFY(!m_plugin.editorOpen());
+		const QString expected = QStringLiteral("cannot embed on %1 (CLAP window API %2)").arg(QLatin1String(each.name),
+			QLatin1String(each.api));
+		QVERIFY2(error.contains(expected), qPrintable(error));
+		std::printf("CLAP_EDITOR_REFUSAL_EVIDENCE %s\n", qPrintable(error));
+	}
+	qunsetenv("CLAP_TEST_GAIN_GUI_API");
+	m_plugin.setEditorWindowSystem(PluginWindowSystem::None);
+	QString error;
+	QVERIFY(!m_plugin.openEditor(standInWindow, &error));
+	QVERIFY(!m_plugin.editorOpen());
+	QVERIFY2(error.contains(QLatin1String("no native window a plug-in editor can embed in")), qPrintable(error));
+	m_plugin.setEditorWindowSystem(currentPluginWindowSystem());
+}
+
+/*! Q050-490: cocoa forbids set_scale, and win32/x11 must receive the device's zoom. The fixture
+ *  refuses a cocoa set_scale and requires an exact 1.5 set_scale before parenting on win32/x11. */
+void lmms::clap::ClapHostTest::testCocoaIsNeverAskedToScale()
+{
+	void* const standInWindow = reinterpret_cast<void*>(std::uintptr_t{0x2a});
+	m_plugin.setEditorScale(1.5);
+	for (const WindowCase& each : WindowCases)
+	{
+		m_plugin.setEditorWindowSystem(each.system);
+		if (each.system == PluginWindowSystem::Cocoa) { qunsetenv("CLAP_TEST_GAIN_EXPECT_SCALE"); }
+		else { qputenv("CLAP_TEST_GAIN_EXPECT_SCALE", "1.5"); }
+		QString error;
+		QVERIFY2(m_plugin.openEditor(standInWindow, &error), qPrintable(QStringLiteral("%1: %2").arg(QLatin1String(each.name), error)));
+		m_plugin.closeEditor();
+	}
+	qunsetenv("CLAP_TEST_GAIN_EXPECT_SCALE");
+	m_plugin.setEditorScale(1.0);
+	m_plugin.setEditorWindowSystem(currentPluginWindowSystem());
 }
 
 QTEST_GUILESS_MAIN(lmms::clap::ClapHostTest)

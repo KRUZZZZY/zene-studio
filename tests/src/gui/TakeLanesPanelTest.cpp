@@ -32,10 +32,18 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDir>
 #include <QImage>
 #include <QItemSelectionModel>
 #include <QJsonArray>
+#include <QGuiApplication>
+#include <QMdiArea>
+#include <QPointer>
+#include <QPushButton>
+#include <QScreen>
+#include <QRegularExpression>
 #include <QSpinBox>
+#include <QStringList>
 #include <QTableView>
 #include <QToolButton>
 
@@ -50,9 +58,11 @@
 #include "Engine.h"
 #include "ItemList.h"
 #include "MusicalTime.h"
+#include "RecordOptions.h"
 #include "SampleBuffer.h"
 #include "SampleClip.h"
 #include "SampleTrack.h"
+#include "SubWindow.h"
 #include "TakeLanesPanel.h"
 
 using namespace lmms;
@@ -122,7 +132,69 @@ bool commitTouchSequence(QTest::QTouchEventSequence& sequence)
 #endif
 }
 
+//! What a musician never reads in the panel: a raw object id ("clip-12", "trk-3"), a command key
+//! ("clip.split"), snake_case, or a UUID (the T04 shapes of the GUI sweep).
+QStringList internalIdentifiersIn(const QString& text)
+{
+	const std::vector<QRegularExpression> patterns{
+		QRegularExpression(QStringLiteral("\\b(?:clip|trk|fx|ch)-\\d+\\b")),
+		QRegularExpression(QStringLiteral("\\b[a-z][a-z0-9_]*\\.[a-z][a-z0-9_.]*\\b")),
+		QRegularExpression(QStringLiteral("\\b[a-z][a-z0-9]*_[a-z][a-z0-9]*\\b")),
+		QRegularExpression(QStringLiteral("\\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}\\b")),
+	};
+	QStringList found;
+	for (const QRegularExpression& pattern : patterns)
+	{
+		for (auto it = pattern.globalMatch(text); it.hasNext();) { found << it.next().captured(); }
+	}
+	return found;
+}
 
+//! Evidence, not an assertion: with ZENE_GUI_SHOT_DIR set, keep a picture of the panel exactly as
+//! the driven click left it. Unset (every ordinary run) it does nothing.
+void keepPanelShot(TakeLanesPanel& panel, const QString& name)
+{
+	const QString dir = qEnvironmentVariable("ZENE_GUI_SHOT_DIR");
+	if (dir.isEmpty()) { return; }
+	panel.resize(640, 460);
+	panel.show();
+	QCoreApplication::processEvents();
+	panel.grab().save(QDir(dir).filePath(name + QStringLiteral(".png")));
+}
+
+
+
+//! Three loop passes as the recording path delivers them: a loop wrap ends each of the first two
+//! (the clip stays armed), and the third ends the recording.
+void recordLoopPasses(SampleClip* clip)
+{
+	const int rate = static_cast<int>(Engine::audioEngine()->outputSampleRate());
+	clip->setRecord(true);
+	for (int pass = 0; pass < 3; ++pass)
+	{
+		const float level = 0.2f * static_cast<float>(pass + 1);
+		std::vector<SampleFrame> frames(64, SampleFrame(level, level));
+		clip->acceptRecordedTake(std::make_shared<SampleBuffer>(frames.data(), frames.size(), rate), 0,
+			pass < 2, clip->armGeneration());
+	}
+}
+
+//! The composite's segments as comp.get_state reports them: what the panel's Consolidate
+//! button is gated on.
+QJsonArray compSegmentsOf(const QString& trackId)
+{
+	return run(QStringLiteral("comp.get_state"), {{QStringLiteral("track"), trackId}})
+		.result.value(QStringLiteral("composite")).toObject().value(QStringLiteral("segments")).toArray();
+}
+
+//! The single-window shell floats every sub-window, and a floated window closes by its own rule
+//! (SubWindow::eventFilter reads the flag at close time), so the flag stays set for the whole test.
+struct FloatOutsideWorkspace
+{
+	FloatOutsideWorkspace() : before(SubWindow::floatsOutsideWorkspace()) { SubWindow::setFloatOutsideWorkspace(true); }
+	~FloatOutsideWorkspace() { SubWindow::setFloatOutsideWorkspace(before); }
+	bool before;
+};
 
 } // namespace
 
@@ -211,6 +283,101 @@ private slots:
 			QVERIFY2(!button->property("controlCommand").toString().isEmpty(),
 				qPrintable(QStringLiteral("an undeclared button: ") + button->text()));
 		}
+	}
+
+	//! gui-1129 (GUI sweep T04): the status line speaks to the musician. A refused consolidation
+	//! names the clip by its place in the bar and says what to do - not the engine's clip id
+	//! ("clip-12") and not the command behind the button ("clip.split"); the line a consolidation
+	//! that worked leaves names the action, not the command key ("clip.consolidate: done").
+	void theConsolidateStatusShowsNoClipIdOrCommandKey()
+	{
+		const QString id = run(QStringLiteral("track.add"), {{QStringLiteral("type"), QStringLiteral("sample")}})
+			.result.value(QStringLiteral("track")).toString();
+		ControlResult error;
+		Track* track = control::resolveTrack(id, &error);
+		QVERIFY(track != nullptr);
+		SampleClip* take = addTake(track, 0.5f);
+		const int length = take->length().getTicks();
+		QVERIFY(length > 1);
+		TakeLanesPanel panel(id);
+		QTest::mouseClick(panel.addLaneButton(), Qt::LeftButton);
+		QVERIFY(run(QStringLiteral("comp.assign"), {{QStringLiteral("clip"), control::clipIdOf(take)},
+			{QStringLiteral("lane"), 0}}).ok);
+		// The comp covers the first half only, so the take crosses its edge and the button refuses.
+		QVERIFY(run(QStringLiteral("comp.select"), {{QStringLiteral("track"), id}, {QStringLiteral("begin"), 0},
+			{QStringLiteral("end"), length / 2}, {QStringLiteral("lane"), 0}}).ok);
+		panel.refresh();
+		QTest::mouseClick(panel.consolidateButton(), Qt::LeftButton);
+		const QString refused = panel.statusText();
+		const QStringList leaked = internalIdentifiersIn(refused);
+		QVERIFY2(leaked.isEmpty(), qPrintable(QStringLiteral("the refusal shows %1: \"%2\"")
+			.arg(leaked.join(QStringLiteral(", ")), refused)));
+		QVERIFY2(!refused.contains(control::clipIdOf(take)), qPrintable(refused));
+		QVERIFY2(refused.contains(QStringLiteral("split")),  // and it still says the way forward
+			qPrintable(QStringLiteral("the refusal gives no way forward: \"") + refused + QStringLiteral("\"")));
+		keepPanelShot(panel, QStringLiteral("take-lanes-consolidate-refused"));
+
+		// The whole take comped: the same button does the work and says so in words.
+		QVERIFY(run(QStringLiteral("comp.select"), {{QStringLiteral("track"), id}, {QStringLiteral("begin"), 0},
+			{QStringLiteral("end"), length}, {QStringLiteral("lane"), 0}}).ok);
+		panel.refresh();
+		QTest::mouseClick(panel.consolidateButton(), Qt::LeftButton);
+		const QString done = panel.statusText();
+		const QStringList doneLeak = internalIdentifiersIn(done);
+		QVERIFY2(doneLeak.isEmpty(), qPrintable(QStringLiteral("the done line shows %1: \"%2\"")
+			.arg(doneLeak.join(QStringLiteral(", ")), done)));
+		QVERIFY2(done.contains(QStringLiteral("done")), qPrintable(done));
+		keepPanelShot(panel, QStringLiteral("take-lanes-consolidate-done"));
+		QCOMPARE(static_cast<int>(track->getClips().size()), 1);
+	}
+
+	//! new-p17-184-port: "Consolidate the comp" is offered only when there is a comp to consolidate.
+	//! With lanes but no comp it used to be enabled, and a click ran clip.consolidate with no
+	//! start or end - which consolidates EVERY unmuted clip of the track (clip.consolidate's
+	//! "neither means every unmuted clip"), not the comp the button names, right under the line
+	//! that says "No comp yet".
+	void consolidateIsOfferedOnlyWhenTheCompHasSegments()
+	{
+		const QString id = run(QStringLiteral("track.add"), {{QStringLiteral("type"), QStringLiteral("sample")}})
+			.result.value(QStringLiteral("track")).toString();
+		ControlResult error;
+		Track* track = control::resolveTrack(id, &error);
+		QVERIFY(track != nullptr);
+		SampleClip* first = addTake(track, 0.5f);
+		addTake(track, 0.25f);
+		const int length = first->length().getTicks();
+		QVERIFY(length > 1);
+
+		TakeLanesPanel panel(id);
+		QVERIFY2(!panel.consolidateButton()->isEnabled(), "no lanes and no comp, yet Consolidate is offered");
+		QTest::mouseClick(panel.addLaneButton(), Qt::LeftButton);
+		panel.refresh();
+		QCOMPARE(compSegmentsOf(id).size(), 0);
+		QVERIFY2(!panel.consolidateButton()->isEnabled(), "a lane but no comp, yet Consolidate is offered");
+		keepPanelShot(panel, QStringLiteral("take-lanes-consolidate-off"));
+
+		// Off means off: the click sends nothing, so the track keeps both takes and the status
+		// line still says what the last thing that ran said.
+		const QString before = panel.statusText();
+		QTest::mouseClick(panel.consolidateButton(), Qt::LeftButton);
+		QCOMPARE(panel.statusText(), before);
+		QVERIFY2(!before.contains(QStringLiteral("Consolidate")), qPrintable(before));
+		QCOMPARE(static_cast<int>(track->getClips().size()), 2);
+
+		// The comp is what turns the button on ...
+		panel.beginBox()->setValue(0);
+		panel.endBox()->setValue(length / 2);
+		panel.laneBox()->setCurrentIndex(0);
+		QTest::mouseClick(panel.compButton(), Qt::LeftButton);
+		QCOMPARE(compSegmentsOf(id).size(), 1);
+		QVERIFY2(panel.consolidateButton()->isEnabled(), "the comp is there, yet Consolidate is off");
+		keepPanelShot(panel, QStringLiteral("take-lanes-consolidate-on"));
+
+		// ... and undoing the comp turns it off again.
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		panel.refresh();
+		QCOMPARE(compSegmentsOf(id).size(), 0);
+		QVERIFY2(!panel.consolidateButton()->isEnabled(), "the comp was undone, yet Consolidate is offered");
 	}
 
 	void deletingSeveralCompRowsKeepsTheirOriginalRanges()
@@ -355,22 +522,22 @@ private slots:
 		// A tap leaves the comp alone.
 		{
 			auto sequence = QTest::touchEvent(strip, QTest::createTouchDevice(), false);
-			sequence.press(0, QPoint(fromX, rowY));
+			sequence.press(0, QPoint(fromX, rowY), strip);
 			QVERIFY(commitTouchSequence(sequence));
-			sequence.release(0, QPoint(fromX, rowY));
+			sequence.release(0, QPoint(fromX, rowY), strip);
 			QVERIFY(commitTouchSequence(sequence));
 		}
 		QCOMPARE(segmentsOf().size(), 0);
 
 		auto swipe = [strip, rowY](int from, int to) {
 			auto sequence = QTest::touchEvent(strip, QTest::createTouchDevice(), false);
-			sequence.press(0, QPoint(from, rowY));
+			sequence.press(0, QPoint(from, rowY), strip);
 			const bool pressed = commitTouchSequence(sequence);
-			sequence.move(0, QPoint((from + to) / 2, rowY));
+			sequence.move(0, QPoint((from + to) / 2, rowY), strip);
 			const bool moved = commitTouchSequence(sequence);
-			sequence.move(0, QPoint(to, rowY));
+			sequence.move(0, QPoint(to, rowY), strip);
 			const bool movedAgain = commitTouchSequence(sequence);
-			sequence.release(0, QPoint(to, rowY));
+			sequence.release(0, QPoint(to, rowY), strip);
 			const bool released = commitTouchSequence(sequence);
 			return pressed && moved && movedAgain && released;
 		};
@@ -401,6 +568,209 @@ private slots:
 		QCOMPARE(segments.first().toObject().value(QStringLiteral("lane")).toInt(), 1);
 		QCOMPARE(segments.first().toObject().value(QStringLiteral("begin")).toInt(), expectedBegin);
 		QCOMPARE(segments.first().toObject().value(QStringLiteral("end")).toInt(), expectedEnd);
+	}
+
+	//! Loop passes recorded in Overdub or Replace: each take's item says whether it is heard, and
+	//! Play all takes follows that state. In Replace the checkbox turns every take on, through
+	//! comp.play_all_takes, and the take list shows it.
+	void loopTakesSayWhichAreHeardAndPlayAllTakesFollowsThem()
+	{
+		for (const recordoptions::Mode mode : {recordoptions::Mode::Overdub, recordoptions::Mode::Replace})
+		{
+			recordoptions::setOptions({0, 0, mode});
+			const QString id = run(QStringLiteral("track.add"), {{QStringLiteral("type"), QStringLiteral("sample")}})
+				.result.value(QStringLiteral("track")).toString();
+			ControlResult error;
+			Track* track = control::resolveTrack(id, &error);
+			QVERIFY(track != nullptr);
+			auto* clip = dynamic_cast<SampleClip*>(track->createClip(TimePos(0)));
+			QVERIFY(clip != nullptr);
+			clip->changeLength(TimePos(TimePos::ticksPerBar()));
+			clip->setAutoResize(false);
+			recordLoopPasses(clip);
+			QCOMPARE(track->takeLanes().laneCount(), 3);
+
+			TakeLanesPanel panel(id);
+			panel.refresh();
+			QComboBox* choices = panel.takeChoiceBox();
+			QCOMPARE(choices->count(), 3);
+			int heard = 0;
+			int heardLane = -1;
+			for (int i = 0; i < choices->count(); ++i)
+			{
+				const QString text = choices->itemText(i);
+				QVERIFY2(text.endsWith(QStringLiteral(" - audible")) || text.endsWith(QStringLiteral(" - muted")),
+					qPrintable(text));
+				if (text.endsWith(QStringLiteral(" - audible")))
+				{
+					++heard;
+					heardLane = choices->itemData(i, Qt::UserRole + 1).toInt();
+				}
+			}
+
+			if (mode == recordoptions::Mode::Overdub)
+			{
+				QCOMPARE(heard, 3);
+				QVERIFY(panel.playAllTakesBox()->isChecked());
+				continue;
+			}
+
+			// Replace: only the newest pass is heard, and Play all takes is off.
+			QCOMPARE(heard, 1);
+			QCOMPARE(heardLane, track->takeLanes().activeTakeLane(clip->id()));
+			QVERIFY(!panel.playAllTakesBox()->isChecked());
+
+			const ControlResult before = run(QStringLiteral("control.undo_depth"));
+			QVERIFY(before.ok);
+			QTest::mouseClick(panel.playAllTakesBox(), Qt::LeftButton);
+			QVERIFY(track->takeLanes().playAllTakes());
+			const ControlResult after = run(QStringLiteral("control.undo_depth"));
+			QVERIFY(after.ok);
+			QCOMPARE(after.result.value(QStringLiteral("depth")).toInt(),
+				before.result.value(QStringLiteral("depth")).toInt() + 1);
+			panel.refresh();
+			QVERIFY(panel.playAllTakesBox()->isChecked());
+			QCOMPARE(panel.takeChoiceBox()->count(), 3);
+			for (int i = 0; i < panel.takeChoiceBox()->count(); ++i)
+			{
+				QVERIFY2(panel.takeChoiceBox()->itemText(i).endsWith(QStringLiteral(" - audible")),
+					qPrintable(panel.takeChoiceBox()->itemText(i)));
+			}
+			const ControlResult undone = run(QStringLiteral("control.undo"));
+			QVERIFY2(undone.ok, qPrintable(undone.errorMessage));
+			QCOMPARE(undone.result.value(QStringLiteral("undone_command")).toString(),
+				QStringLiteral("comp.play_all_takes"));
+			QCOMPARE(undone.result.value(QStringLiteral("undone_commands")).toInt(), 1);
+			QVERIFY(!track->takeLanes().playAllTakes());
+			panel.refresh();
+			QCOMPARE(panel.takeChoiceBox()->count(), 3);
+			for (int i = 0; i < panel.takeChoiceBox()->count(); ++i)
+			{
+				const bool newest = panel.takeChoiceBox()->itemData(i, Qt::UserRole + 1).toInt() == heardLane;
+				const QString expected = newest ? QStringLiteral(" - audible") : QStringLiteral(" - muted");
+				QVERIFY(panel.takeChoiceBox()->itemText(i).endsWith(expected));
+			}
+		}
+		recordoptions::setOptions({});
+	}
+
+	//! A comp selects which take is heard even when it is not the active take; both the command state and panel say so.
+	void compedLoopTakesReportTheAudibleLane()
+	{
+		recordoptions::setOptions({0, 0, recordoptions::Mode::Replace});
+		const QString id = run(QStringLiteral("track.add"), {{QStringLiteral("type"), QStringLiteral("sample")}})
+			.result.value(QStringLiteral("track")).toString();
+		ControlResult error;
+		Track* track = control::resolveTrack(id, &error);
+		QVERIFY(track != nullptr);
+		auto* clip = dynamic_cast<SampleClip*>(track->createClip(TimePos(0)));
+		QVERIFY(clip != nullptr);
+		clip->changeLength(TimePos(TimePos::ticksPerBar()));
+		clip->setAutoResize(false);
+		recordLoopPasses(clip);
+		QCOMPARE(track->takeLanes().activeTakeLane(clip->id()), 2);
+		QVERIFY(track->takeLanes().selectSegment(0, TimePos::ticksPerBar(), 0));
+
+		const ControlResult state = run(QStringLiteral("comp.get_state"),
+			{{QStringLiteral("track"), control::trackIdOf(track)}});
+		QVERIFY(state.ok);
+		const QJsonArray groups = state.result.value(QStringLiteral("take_groups")).toArray();
+		QCOMPARE(groups.size(), 1);
+		const QJsonArray takes = groups.first().toObject().value(QStringLiteral("takes")).toArray();
+		QCOMPARE(takes.size(), 3);
+		for (const QJsonValue& value : takes)
+		{
+			const QJsonObject take = value.toObject();
+			QCOMPARE(take.value(QStringLiteral("audible")).toBool(), take.value(QStringLiteral("lane")).toInt() == 0);
+		}
+
+		TakeLanesPanel panel(id);
+		panel.refresh();
+		QCOMPARE(panel.takeChoiceBox()->count(), 3);
+		for (int i = 0; i < panel.takeChoiceBox()->count(); ++i)
+		{
+			const bool compLane = panel.takeChoiceBox()->itemData(i, Qt::UserRole + 1).toInt() == 0;
+			const QString expected = compLane ? QStringLiteral(" - audible") : QStringLiteral(" - muted");
+			QVERIFY(panel.takeChoiceBox()->itemText(i).endsWith(expected));
+		}
+		recordoptions::setOptions({});
+	}
+
+	//! gui-1204 B08: the panel opened from a track's "Take lanes..." menu floats as its own window (the
+	//! single-window shell hides the SubWindow frame), and that window had no close button and ignored
+	//! Escape. Opened the menu's way (a SubWindow around the panel, shown), it must show its own Close
+	//! button, and that button closes the window.
+	void aFloatedPanelShowsACloseButtonThatClosesIt()
+	{
+		const FloatOutsideWorkspace floating;
+		QMdiArea area;
+		const QPointer<TakeLanesPanel> panel = openFloatedPanel(area);
+		QVERIFY(panel->isWindow());
+		auto* close = panel->findChild<QPushButton*>(QStringLiteral("takeLanesClose"));
+		QVERIFY(close != nullptr);
+		QVERIFY(close->isVisible());
+		QCoreApplication::processEvents();  // the layout makes room for the button the show revealed
+		keepScreenShot(QStringLiteral("take-lanes-close-1-open"));
+		QTest::mouseClick(close, Qt::LeftButton);
+		QVERIFY(!panel->isVisible());
+		keepScreenShot(QStringLiteral("take-lanes-close-2-closed"));
+	}
+
+	//! Escape closes the floated panel, whichever of its controls holds the keyboard.
+	void escapeClosesAFloatedPanel()
+	{
+		const FloatOutsideWorkspace floating;
+		QMdiArea area;
+		const QPointer<TakeLanesPanel> panel = openFloatedPanel(area);
+		QVERIFY(panel->isWindow());
+		QCoreApplication::processEvents();
+		keepScreenShot(QStringLiteral("take-lanes-escape-1-open"));
+		QTest::keyClick(panel->addLaneButton(), Qt::Key_Escape);
+		QVERIFY(!panel->isVisible());
+		keepScreenShot(QStringLiteral("take-lanes-escape-2-closed"));
+	}
+
+	//! Docked in the Inspector (not a window) the panel shows no Close button and Escape leaves it open.
+	void aDockedPanelHasNoCloseButtonAndIgnoresEscape()
+	{
+		QWidget host;
+		auto* panel = new TakeLanesPanel(addSampleTrackId(), &host);
+		host.show();
+		QVERIFY(!panel->isWindow());
+		auto* close = panel->findChild<QPushButton*>(QStringLiteral("takeLanesClose"));
+		QVERIFY(close != nullptr);
+		QVERIFY(!close->isVisible());
+		QTest::keyClick(panel->addLaneButton(), Qt::Key_Escape);
+		QVERIFY(panel->isVisible());
+	}
+
+private:
+	static QString addSampleTrackId()
+	{
+		return run(QStringLiteral("track.add"), {{QStringLiteral("type"), QStringLiteral("sample")}})
+			.result.value(QStringLiteral("track")).toString();
+	}
+
+	//! Evidence, not an assertion: with ZENE_GUI_SHOT_DIR set, keep a picture of the whole screen, so the
+	//! floated window shows while it is open and is gone once it is closed.
+	static void keepScreenShot(const QString& name)
+	{
+		const QString dir = qEnvironmentVariable("ZENE_GUI_SHOT_DIR");
+		if (dir.isEmpty()) { return; }
+		QGuiApplication::primaryScreen()->grabWindow(0).save(QDir(dir).filePath(name + QStringLiteral(".png")));
+	}
+
+	//! The panel as the track menu opens it: a SubWindow around it, shown while the shell floats windows.
+	static TakeLanesPanel* openFloatedPanel(QMdiArea& area)
+	{
+		area.resize(800, 600);
+		area.show();
+		auto* panel = new TakeLanesPanel(addSampleTrackId());
+		auto* window = new SubWindow(area.viewport());
+		window->setWidget(panel);
+		area.addSubWindow(window);
+		window->show();
+		return panel;
 	}
 };
 

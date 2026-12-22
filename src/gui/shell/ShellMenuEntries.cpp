@@ -32,12 +32,19 @@
 #include "Clip.h"
 #include "ClipEdits.h"
 #include "CommandForm.h"
+#include "ControlMixerSupport.h"
+#include "ControlRegistry.h"
 #include "CrossfadeEditorDialog.h"
 #include "Engine.h"
+#include "ExternalDeviceCard.h"
+#include "GuiApplication.h"
+#include "MainWindow.h"
 #include "InstrumentTrack.h"
 #include "MidiClient.h"
 #include "MidiClip.h"
+#include "Mixer.h"
 #include "SampleClip.h"
+#include "SampleTrack.h"
 #include "Song.h"
 #include "TrackVersions.h"
 
@@ -111,9 +118,10 @@ void clipScoreEntries(QMenu* menu, const QJsonObject& self)
 	QAction* score = menu->addAction(tr("Export as MusicXML..."));
 	score->setProperty("controlCommand", QStringLiteral("clip.export_musicxml"));
 	QObject::connect(score, &QAction::triggered, menu, [menu, self] {
-		const QString path = QFileDialog::getSaveFileName(menu->parentWidget(), tr("Export as MusicXML"), QString(), tr("MusicXML (*.musicxml)"));
+		QWidget* host = hostWidget(menu);
+		const QString path = QFileDialog::getSaveFileName(host, tr("Export as MusicXML"), QString(), tr("MusicXML (*.musicxml)"));
 		if (path.isEmpty()) { return; }
-		runCommand(menu->parentWidget(), CommandCall{QStringLiteral("clip.export_musicxml"),
+		runCommand(host, CommandCall{QStringLiteral("clip.export_musicxml"),
 			with(self, "path", path.endsWith(QLatin1String(".musicxml")) ? path : path + QStringLiteral(".musicxml")), {}, QString(), false});
 	});
 }
@@ -140,6 +148,14 @@ void trackMidiOutEntries(QMenu* menu, Track* track, const QJsonObject& self)
 		none->setEnabled(false);
 	}
 	out->addSeparator();
+	// Q050-252.1: the External MIDI device's card (port, channel, bank, program, presets); each control in it is a device.external_* command
+	QAction* external = out->addAction(tr("External Device..."));
+	external->setProperty("controlCommand", QStringLiteral("device.external_set"));
+	const QString trackId = self.value(QStringLiteral("track")).toString();
+	QObject::connect(external, &QAction::triggered, out, [trackId] {
+		ExternalDeviceCard::open(trackId, getGUI() != nullptr ? static_cast<QWidget*>(getGUI()->mainWindow()) : nullptr);
+	});
+	out->addSeparator();
 	add(out, "Channel...", "track.midi_out", self, true, {{QStringLiteral("channel"), 1}});
 	add(out, "Stop Sending MIDI Out", "track.midi_out", with(self, "enabled", false), false);
 }
@@ -162,8 +178,61 @@ void crossfadeEditorEntries(QMenu* menu, Clip* clip)
 	const QPointer<SampleClip> other = CrossfadeEditorDialog::overlapping(clip);
 	editor->setEnabled(!self.isNull() && !other.isNull());
 	QObject::connect(editor, &QAction::triggered, menu, [self, other, menu] {
-		if (self && other) { CrossfadeEditorDialog::openFor(self, other, menu->parentWidget()); }
+		if (self && other) { CrossfadeEditorDialog::openFor(self, other, hostWidget(menu)); }
 	});
+}
+
+namespace
+{
+
+//! The manual delay of @a target (a track or a channel), its stored value in the entry's name.
+void offsetEntry(QMenu* menu, const QString& label, const QString& target, int samples)
+{
+	QAction* action = menu->addAction(label.arg(samples));
+	action->setProperty("controlCommand", QStringLiteral("pdc.set_offset"));
+	QObject::connect(action, &QAction::triggered, menu, [target, samples, menu] {
+		runCommand(hostWidget(menu), CommandCall{QStringLiteral("pdc.set_offset"), {{QStringLiteral("target"), target}},
+			{{QStringLiteral("offset_samples"), samples}}, QString(), true});
+	});
+}
+
+} // namespace
+
+void trackDelayEntries(QMenu* menu, Track* track, const QString& id)
+{
+	if (auto* instrument = dynamic_cast<InstrumentTrack*>(track))
+	{
+		offsetEntry(menu, tr("Track Delay (%1 samples)..."), id, instrument->audioBusHandle()->offsetFrames());
+	}
+	else if (auto* sample = dynamic_cast<SampleTrack*>(track))
+	{
+		offsetEntry(menu, tr("Track Delay (%1 samples)..."), id, sample->audioBusHandle()->offsetFrames());
+	}
+}
+
+void channelDelayEntries(QMenu* menu, const QString& channel)
+{
+	ControlResult ignored;
+	const MixerChannel* resolved = control::resolveMixerChannel(channel, &ignored);
+	if (resolved != nullptr && resolved->index() != 0) { offsetEntry(menu, tr("Channel Delay (%1 samples)..."), channel, resolved->offsetFrames()); }
+}
+
+void stripEntries(QMenu* strip, const QString& channel)
+{
+	const QJsonObject self{{QStringLiteral("channel"), channel}};
+	choices(strip, "Polarity Left", "mixer.set_strip", "polarity_left", self);
+	choices(strip, "Polarity Right", "mixer.set_strip", "polarity_right", self);
+	choices(strip, "Mono", "mixer.set_strip", "mono", self);
+	choices(strip, "Swap Left and Right", "mixer.set_strip", "swap", self);  // MX-033
+	choices(strip, "Mono Input", "mixer.set_strip", "input_mono", self);  // MX-059
+	add(strip, "EQ...", "mixer.channel_eq", self, true);  // MX-085
+	choices(strip, "Pan Mode", "mixer.set_strip", "pan_mode", self);
+	choices(strip, "Solo Safe", "mixer.set_strip", "solo_safe", self);
+	choices(strip, "Meter Mode", "mixer.set_strip", "meter_mode", self);  // Q050-108: this strip's own meter
+	add(strip, "Trim, Width and Note...", "mixer.set_strip", self, true);
+	channelDelayEntries(strip, channel);  // Q050-339
+	add(strip, "Meters", "mixer.strip_get", self, false, {}, true);
+	add(strip, "Clear All Clip Lights", "mixer.clear_clips", {}, false);
 }
 
 } // namespace lmms::gui::menuparts

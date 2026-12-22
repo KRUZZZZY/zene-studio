@@ -24,6 +24,7 @@
 
 #include "LinkedModelGroupViews.h"
 
+#include <QPointer>
 #include <QPushButton>
 #include "Controls.h"
 #include "ControlLayout.h"
@@ -71,7 +72,7 @@ void LinkedModelGroupView::modelChanged(LinkedModelGroup *group)
 		}
 		else
 		{
-			itr->second->setModel(minf.m_model);
+			itr->second.control->setModel(minf.m_model);
 		}
 	});
 
@@ -96,12 +97,22 @@ void LinkedModelGroupView::addControl(Control* ctrl, const std::string& id,
 			removeBtn->setIcon( embed::getIconPixmap( "discard" ) );
 			QObject::connect(removeBtn, &QPushButton::clicked,
 				this, [this,ctrl](bool){
-					AutomatableModel* controlModel = ctrl->model();
-					// remove control out of model group
-					// (will also remove it from the UI)
-					m_model->removeControl(controlModel);
-					// delete model (includes disconnecting all connections)
-					delete controlModel;
+					// Defer the removal until the click (and its mouse
+					// event) has unwound: removing the model here
+					// synchronously emits modelRemoved, whose handling
+					// can delete this button's parent widget while
+					// QAbstractButton is still using the button. The
+					// queued call is bound to this view, so it is
+					// dropped if the view is destroyed in the meantime.
+					const QPointer<AutomatableModel> controlModel(ctrl->model());
+					QMetaObject::invokeMethod(this, [this, controlModel]{
+						if (!controlModel) { return; }
+						// remove control out of model group
+						// (will also remove it from the UI)
+						m_model->removeControl(controlModel.data());
+						// delete model (includes disconnecting all connections)
+						delete controlModel.data();
+					}, Qt::QueuedConnection);
 				},
 				Qt::DirectConnection);
 			boxLayout->addWidget(removeBtn);
@@ -112,7 +123,7 @@ void LinkedModelGroupView::addControl(Control* ctrl, const std::string& id,
 		m_layout->addWidget(box);
 
 		// take ownership of control and add it
-		m_widgets.emplace(id, std::unique_ptr<Control>(ctrl));
+		m_widgets.emplace(id, ControlEntry{std::unique_ptr<Control>(ctrl), display});
 	}
 
 	if (isHidden()) { setHidden(false); }
@@ -126,7 +137,9 @@ void LinkedModelGroupView::removeControl(const QString& key)
 	auto itr = m_widgets.find(key.toStdString());
 	if (itr != m_widgets.end())
 	{
-		QLayoutItem* item = m_layout->itemByString(key);
+		// the layout names its items by display name, which need not equal the control id
+		const QString layoutName = QString::fromStdString(itr->second.layoutName);
+		QLayoutItem* item = m_layout->itemByString(layoutName);
 		Q_ASSERT(!!item);
 		QWidget* wdg = item->widget();
 		Q_ASSERT(!!wdg);

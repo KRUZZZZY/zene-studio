@@ -23,7 +23,9 @@
  */
 
 #include "AutomatableModel.h"
+#include "ConnectionRestoreScope.h"
 
+#include <algorithm>
 #include <bit>
 #include <chrono>
 #include <new>
@@ -59,6 +61,8 @@ thread_local unsigned s_deferredRegistrations = 0;
 //! The ramp-read probe (see the header). Test builds only, and a plain pointer
 //! test - it allocates nothing, locks nothing and is never set in the product.
 void (*s_valueBufferRampReadProbeForTest)(AutomatableModel*) = nullptr;
+//! The cache-hit probe (Q050-161, see the header): same rules as the ramp probe.
+void (*s_valueBufferCacheHitProbeForTest)(AutomatableModel*) = nullptr;
 #endif
 
 AudioEngine::RequestChangesGuard modelChangeGuard(const AutomatableModel* model)
@@ -154,6 +158,7 @@ AutomatableModel::AutomatableModel(
 
 {
 	m_value = fittedValue( val );
+	storeManualBase( val );
 	m_oldValue = m_value;
 	m_renderValue = m_value;
 	m_publishedValuePair.store(packValuePair(m_value, m_value), std::memory_order_relaxed);
@@ -359,6 +364,7 @@ void AutomatableModel::loadSettings( const QDomElement& element, const QString& 
 
 	QDomNode connectionNode = element.namedItem( "connection" );
 	// reads controller connection
+	bool connectionLoaded = false;
 	if( connectionNode.isElement() )
 	{
 		QDomNode thisConnection = connectionNode.toElement().namedItem( name );
@@ -378,7 +384,14 @@ void AutomatableModel::loadSettings( const QDomElement& element, const QString& 
 			setControllerConnection(new ControllerConnection(nullptr));
 			m_controllerConnection->loadSettings( thisConnection.toElement() );
 			//m_controllerConnection->setTargetName( displayName() );
+			connectionLoaded = true;
 		}
+	}
+	// Q050-331: a journal restore puts the model back exactly as saved, so a connection the saved element does
+	// not carry (one added after the checkpoint) goes. An ordinary load only adds (ConnectionRestoreScope.h).
+	if( !connectionLoaded && m_controllerConnection != nullptr && ConnectionRestoreScope::active() )
+	{
+		setControllerConnection( nullptr );
 	}
 
 	// models can be stored as elements (port00) or attributes (port10):
@@ -437,10 +450,13 @@ void AutomatableModel::loadSettings( const QDomElement& element, const QString& 
 		if( element.hasAttribute( name ) )
 			// attribute => read the element's value from the attribute list
 		{
+			const float initial = m_initValue;
 			setInitValue( LocaleHelper::toFloat( element.attribute( name ) ) );
 			// WF-033: the id an undo snapshot carries (saveSettings); absent from every project file.
 			const QString snapshotId = element.attribute( name + snapshotIdSuffix() );
 			if( !snapshotId.isEmpty() ) { changeID( snapshotId.toInt() ); }
+			// An undo puts a value back; it does not decide what the control resets to.
+			if( UndoRestoreScope::active() ) { m_initValue = initial; }
 		}
 		else
 		{
@@ -452,6 +468,39 @@ void AutomatableModel::loadSettings( const QDomElement& element, const QString& 
 
 
 
+namespace
+{
+//! ConnectionRestoreScope's state (Q050-331): one flag per thread, so no lock and no interference between threads.
+thread_local bool t_connectionRestore = false;
+thread_local bool t_undoRestore = false;
+} // namespace
+
+ConnectionRestoreScope::ConnectionRestoreScope() :
+	m_previous(t_connectionRestore)
+{
+	t_connectionRestore = true;
+}
+
+ConnectionRestoreScope::~ConnectionRestoreScope()
+{
+	t_connectionRestore = m_previous;
+}
+
+bool ConnectionRestoreScope::active()
+{
+	return t_connectionRestore;
+}
+
+UndoRestoreScope::UndoRestoreScope() :
+	m_previous(t_undoRestore)
+{
+	t_undoRestore = true;
+}
+
+UndoRestoreScope::~UndoRestoreScope() { t_undoRestore = m_previous; }
+
+bool UndoRestoreScope::active() { return t_undoRestore; }
+
 std::atomic<jo_id_t> AutomatableModel::s_lastTouched{0};
 
 jo_id_t AutomatableModel::lastTouched()
@@ -462,8 +511,20 @@ jo_id_t AutomatableModel::lastTouched()
 void AutomatableModel::setValue(const float value, const bool isAutomated, const bool journal)
 {
 	auto changeGuard = modelChangeGuard(this);
-	if (fittedValue(value) == m_value)
+	const float fitted = fittedValue(value);
+	if (fitted == m_value)
 	{
+		// A manual write of the value the model already shows still owns that
+		// value: if the model shows it only because a previous run's
+		// automation left it there, adopting it as the manual base is what
+		// stops the next relative run from re-applying its trim on top.
+		if (!isAutomated)
+		{
+			// The raw (unfitted) value goes to the ring helper, which fits
+			// it per model: this model's fitted value may be out of range
+			// for a linked peer with a narrower range.
+			storeManualBaseForRing(value);
+		}
 		// TODO check why we need this signal, is there a better solution?
 		if (!isAutomated) { emit dataUnchanged(); }
 		return;
@@ -484,20 +545,24 @@ void AutomatableModel::setValue(const float value, const bool isAutomated, const
 	}
 
 	// set value for this and the other linked models
-	setValueInternal(value);
+	setValueInternal(value, isAutomated);
 	for (auto model = m_nextLink; model != this; model = model->m_nextLink)
 	{
-		model->setValueInternal(value);
+		model->setValueInternal(value, isAutomated);
 	}
 }
 
 
 
 
-void AutomatableModel::setValueInternal(const float value)
+void AutomatableModel::setValueInternal(const float value, const bool isAutomated)
 {
 	const float oldValue = m_value;
 	m_value = fittedValue(value);
+	// Only a write that is not automation becomes the manual base a relative
+	// clip offsets (see trimBase()); an automated write changes the model's
+	// shown value without touching that base.
+	if (!isAutomated) { storeManualBase(value); }
 	publishValuePair(oldValue, m_value);
 	invalidateValueBufferCache();
 
@@ -672,6 +737,16 @@ void AutomatableModel::linkToModel(AutomatableModel* other)
 	AutomatableModel* otherEnd = other->getLastLinkedModel();
 	thisEnd->m_nextLink = other;
 	otherEnd->m_nextLink = this;
+	// This model just adopted the other's shown value as its own (the
+	// setValue() above), so the other's whole ring adopts it as its manual
+	// base too: linked models must not disagree about the base a relative
+	// clip offsets when the source's shown value came from an earlier
+	// automated run. The rings are merged by now, so the walk from @p other
+	// visits every model of the merged ring exactly once (this ring already
+	// holds the adopted value from the setValue() above; storing the same
+	// fitted value again per model keeps each model's base in its own range).
+	const float adoptedValue = other->publishedValue();
+	other->storeManualBaseForRing(adoptedValue);
 	invalidateLinkedValueBufferCaches();
 }
 
@@ -751,6 +826,11 @@ void AutomatableModel::setValueBufferRampReadProbeForTest(void (*probe)(Automata
 {
 	s_valueBufferRampReadProbeForTest = probe;
 }
+
+void AutomatableModel::setValueBufferCacheHitProbeForTest(void (*probe)(AutomatableModel*))
+{
+	s_valueBufferCacheHitProbeForTest = probe;
+}
 #endif
 
 
@@ -775,6 +855,14 @@ ValueBuffer * AutomatableModel::valueBuffer()
 			engine->recordUnpreparedAutomatableBufferRequest();
 			return nullptr;
 		}
+		// Q050-161: a hit on the period's prepared buffer is a plain read of
+		// render-owned state - no mutex, no change guard, no wait. Control
+		// writes are serialised against the render period by the engine's
+		// change lock (taken by the writer, never here), and the next period's
+		// serial prepass recomputes from what they published.
+#ifdef LMMS_TESTING
+		if (s_valueBufferCacheHitProbeForTest != nullptr) { s_valueBufferCacheHitProbeForTest(this); }
+#endif
 		return cachedValueBuffer();
 	}
 
@@ -899,27 +987,71 @@ void AutomatableModel::prepareValueBufferForRender(bool skipLinkedControllerLook
 	// model's own range - so the per-sample path and the per-tick path agree.
 	if( m_automationRampPeriod == s_periodCounter && m_automationRamp.knotCount() > 0 )
 	{
-		float* nvalues = m_valueBuffer.values();
-		const int length = m_valueBuffer.length();
-		for( int i = 0; i < length; ++i )
-		{
-			nvalues[i] = fittedValue(effectiveAutomationValue(
-				scaledValue(m_automationRamp.valueAt(static_cast<f_cnt_t>(i)))));
-		}
-		m_oldValue = m_renderValue;
-		m_lastUpdatedPeriod = s_periodCounter;
-		m_hasSampleExactData = true;
-#ifdef LMMS_TESTING
-		// Test seam: the ramp has just been read. A regression asks the legacy
-		// value-buffer mutex here; a read that holds it across the ramp is the
-		// render-thread wait cluster 2647 is about.
-		if (s_valueBufferRampReadProbeForTest != nullptr) { s_valueBufferRampReadProbeForTest(this); }
-#endif
+		writeAutomationRampBuffer(skipLinkedControllerLookup);
 		return;
 	}
 
-	const float val = m_renderValue;
+	fillValueBufferOrdinary(skipLinkedControllerLookup);
+}
 
+
+void AutomatableModel::writeAutomationRampBuffer(bool skipLinkedControllerLookup)
+{
+	float* nvalues = m_valueBuffer.values();
+	const int length = m_valueBuffer.length();
+	const int from = std::clamp(static_cast<int>(m_automationRampFrom), 0, length);
+	if (from > 0)
+	{
+		// A ramp that began at a jump inside the block: the frames before it are what the model's
+		// ordinary path produces, a constant fill of its value when that path has no per-sample data.
+		fillValueBufferOrdinary(skipLinkedControllerLookup);
+		if (!m_hasSampleExactData) { std::fill_n(nvalues, from, m_renderValue); }
+	}
+	for( int i = from; i < length; ++i )
+	{
+		nvalues[i] = fittedValue(effectiveAutomationValue(
+			scaledValue(m_automationRamp.valueAt(static_cast<f_cnt_t>(i)))));
+	}
+	m_oldValue = m_renderValue;
+	m_lastUpdatedPeriod = s_periodCounter;
+	m_hasSampleExactData = true;
+#ifdef LMMS_TESTING
+	// Test seam: the ramp has just been read. A regression asks the legacy
+	// value-buffer mutex here; a read that holds it across the ramp is the
+	// render-thread wait cluster 2647 is about.
+	if (s_valueBufferRampReadProbeForTest != nullptr) { s_valueBufferRampReadProbeForTest(this); }
+#endif
+}
+
+
+void AutomatableModel::fillFromControllerBuffer(const ValueBuffer& source)
+{
+	const float* values = source.values();
+	float* nvalues = m_valueBuffer.values();
+	switch( m_scaleType )
+	{
+	case ScaleType::Linear:
+		for( int i = 0; i < m_valueBuffer.length(); i++ )
+		{
+			nvalues[i] = minValue<float>() + ( range() * values[i] );
+		}
+		break;
+	case ScaleType::Logarithmic:
+		for( int i = 0; i < m_valueBuffer.length(); i++ )
+		{
+			nvalues[i] = logToLinearScale( values[i] );
+		}
+		break;
+	default:
+		qFatal("AutomatableModel::valueBuffer() "
+			"lacks implementation for a scale type");
+		break;
+	}
+}
+
+
+bool AutomatableModel::fillFromOwnController()
+{
 	// TODO
 	// Let the Controller set the value of connected Models,
 	// instead of each Model checking the Controller value every time.
@@ -934,33 +1066,18 @@ void AutomatableModel::prepareValueBufferForRender(bool skipLinkedControllerLook
 		auto vb = m_controllerConnection->valueBuffer();
 		if( vb )
 		{
-			float * values = vb->values();
-			float * nvalues = m_valueBuffer.values();
-			switch( m_scaleType )
-			{
-			case ScaleType::Linear:
-				for( int i = 0; i < m_valueBuffer.length(); i++ )
-				{
-					nvalues[i] = minValue<float>() + ( range() * values[i] );
-				}
-				break;
-			case ScaleType::Logarithmic:
-				for( int i = 0; i < m_valueBuffer.length(); i++ )
-				{
-					nvalues[i] = logToLinearScale( values[i] );
-				}
-				break;
-			default:
-				qFatal("AutomatableModel::valueBuffer() "
-					"lacks implementation for a scale type");
-				break;
-			}
+			fillFromControllerBuffer(*vb);
 			m_lastUpdatedPeriod = s_periodCounter;
 			m_hasSampleExactData = true;
-			return;
+			return true;
 		}
 	}
+	return false;
+}
 
+
+bool AutomatableModel::fillFromLinkedController(bool skipLinkedControllerLookup)
+{
 	// Get value buffer from one of the linked models' controller
 	if (m_useControllerValue && !skipLinkedControllerLookup)
 	{
@@ -980,10 +1097,20 @@ void AutomatableModel::prepareValueBufferForRender(bool skipLinkedControllerLook
 					}
 					m_lastUpdatedPeriod = s_periodCounter;
 					m_hasSampleExactData = true;
-					return;
+					return true;
 				}
 		}
 	}
+	return false;
+}
+
+
+void AutomatableModel::fillValueBufferOrdinary(bool skipLinkedControllerLookup)
+{
+	const float val = m_renderValue;
+
+	if (fillFromOwnController()) { return; }
+	if (fillFromLinkedController(skipLinkedControllerLookup)) { return; }
 
 	// Note: if there are linked models but no controller, `setValue()` will have
 	// published the same old/new pair to all linked models, so the `valueBuffer()`
@@ -1015,7 +1142,48 @@ void AutomatableModel::publishAutomationRamp(const AutomationRamp& ramp) noexcep
 	// byte-identical.
 	m_automationRamp = ramp;
 	m_automationRampPeriod = s_periodCounter;
+	m_automationRampFrom = 0;
 	invalidateValueBufferCache();
+}
+
+
+void AutomatableModel::rebaseAutomationRamp(f_cnt_t frame, const AutomationRamp* tail) noexcept
+{
+	if (m_automationRampPeriod != s_periodCounter || m_automationRamp.knotCount() == 0)
+	{
+		if (tail != nullptr && tail->knotCount() > 0) { beginAutomationRampAt(frame, *tail); }
+		return;
+	}
+	if (tail != nullptr) { m_automationRamp.spliceFrom(frame, *tail); }
+	else { m_automationRamp.holdFrom(frame); }
+	invalidateValueBufferCache();
+}
+
+
+void AutomatableModel::beginAutomationRampAt(f_cnt_t frame, const AutomationRamp& tail) noexcept
+{
+	if (frame <= 0)
+	{
+		publishAutomationRamp(tail);
+		return;
+	}
+	// Only the ramp is recorded: the frames before the jump are the model's ordinary per-sample output,
+	// which prepareValueBufferForRender fills when it reads m_automationRampFrom.
+	m_automationRamp.reset(0);
+	m_automationRamp.spliceFrom(frame, tail);
+	m_automationRampPeriod = s_periodCounter;
+	m_automationRampFrom = frame;
+	invalidateValueBufferCache();
+}
+
+
+bool AutomatableModel::linkRampTarget(AutomatableModel*& head, std::uint64_t generation) noexcept
+{
+	if (m_rampTargetGeneration == generation) { return false; }
+	m_rampTargetGeneration = generation;
+	m_nextRampTarget = head;
+	head = this;
+	return true;
 }
 
 
@@ -1218,11 +1386,14 @@ AutomatableModel::AutomationMode AutomatableModel::automationMode() const
 
 void AutomatableModel::setAutomationMode( AutomationMode mode )
 {
-	// Leaving Latch ends the engagement. A latch is bound to the transport run
+	// Any mode change ends the engagement. A latch is bound to the transport run
 	// it was made in, so it survives the control being released - but a mode
-	// change is not the run ending, and coming back to Latch must need a fresh
-	// touch rather than resume the engagement a mode change interrupted.
-	if( mode != AutomationMode::Latch )
+	// change is not the run ending: leaving Latch must not let the old
+	// engagement resume on return, and entering Latch must not convert a
+	// touch made in Read/Touch into an engagement. Either way a fresh touch
+	// in Latch is required. Re-setting the mode already in force is not a
+	// change and keeps a live engagement.
+	if( mode != automationMode() )
 	{
 		m_latchRun.store( 0, std::memory_order_relaxed );
 	}

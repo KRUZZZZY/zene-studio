@@ -27,6 +27,7 @@
 
 #include <vector>
 
+#include <QJsonObject>
 #include <QString>
 
 #include "lmms_export.h"
@@ -39,13 +40,15 @@ namespace lmms::gui::sessiongrid
  *  and every scene carries a launch affordance - a play mark - and the mark's SHAPE says the state, so colour is
  *  never the only cue:
  *    ▷ stopped (press to launch)   ▷… queued (launches on the next quantum)   ▶ playing   ■ stopping
- *  A scene's state is its row's: queued while any of its cells waits to launch, else playing while any plays, else
- *  empty when it holds no clip, else stopped. Pure functions of session.get_state's reading, so a test can check
- *  them without a window. UI thread only. */
+ *  A scene's state is its row's: queued while any of its cells waits to launch, else playing while any
+ *  plays, else stopping while any of its slots waits for its quantised stop, else empty when it holds no
+ *  clip, else stopped. Pure functions of session.get_state's reading, so a test can check them without a
+ *  window. UI thread only. */
 enum class SceneState
 {
 	Empty,
 	Stopped,
+	Stopping,
 	Queued,
 	Playing
 };
@@ -56,9 +59,9 @@ enum class SceneState
 LMMS_EXPORT SceneState sceneState(int scene, int scenes, const std::vector<QString>& names,
 	const std::vector<int>& playingScene, const std::vector<QString>& phases);
 
-//! "empty", "stopped", "queued", "playing" - what a screen reader hears after the scene's name.
+//! "empty", "stopped", "stopping", "queued", "playing" - what a screen reader hears after the scene's name.
 LMMS_EXPORT QString stateText(SceneState state);
-//! A scene button's play mark for @a state, with the space after it.
+//! A scene button's play mark for @a state, with the space after it; a stopping scene keeps its cell's stop square.
 LMMS_EXPORT QString sceneMark(SceneState state);
 //! A cell's play mark for its column's @a phase on it (empty when its column is not on it), with the space after
 //! it; nothing for an empty cell.
@@ -78,6 +81,14 @@ LMMS_EXPORT QString columnTitle(int track);
 //! What launching the cell named @a name will do to its column, for its tooltip: it replaces @a playing (the clip
 //! the column plays now, in another scene) - or empty when the column is idle or already on this cell.
 LMMS_EXPORT QString launchReplaces(const QString& name, const QString& playing);
+
+/*! Q050-493: what an AUDIO cell's playback settings (@a slot, its session.get_state entry) do to it, shown on the
+ *  cell after its name - only the ones off their defaults, short: "-6.0dB +12st +50ct ⟲ W128" (gain, transpose,
+ *  detune, a loop region, warped from 128 BPM). Empty for a MIDI or empty cell, or one at every default. */
+LMMS_EXPORT QString playbackBadge(const QJsonObject& slot);
+//! The same settings in words, for the cell's accessible name and tooltip ("gain -6.0 dB, transposed +12
+//! semitones, ..."); empty when the badge is.
+LMMS_EXPORT QString playbackWords(const QJsonObject& slot);
 
 } // namespace lmms::gui::sessiongrid
 

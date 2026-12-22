@@ -24,6 +24,7 @@
 
 #include <QDomDocument>
 #include <QLibrary>
+#include <QPointer>
 #include <QTimer>
 
 #include <algorithm>
@@ -42,6 +43,7 @@
 #include "AudioEngine.h"
 #include "Engine.h"
 #include "Effect.h"
+#include "FixedRateAudioDevice.h"
 #include "GranularPitchShifterEffect.h"
 #include "Plugin.h"
 #include "RealtimeScope.h"
@@ -59,20 +61,6 @@ constexpr std::size_t CaptureFrames = 24000;
 constexpr std::size_t IgnoreFrames = 2400;
 constexpr double InputFrequency = 440.0;
 constexpr double ExpectedShiftedFrequency = InputFrequency * 1.0594630943592953;
-
-class FixedRateAudioDevice final : public AudioDevice
-{
-public:
-	FixedRateAudioDevice(AudioEngine* engine, sample_rate_t sampleRate) :
-		AudioDevice(DEFAULT_CHANNELS, engine)
-	{
-		setSampleRateForTesting(sampleRate);
-	}
-
-private:
-	void startProcessingImpl() override {}
-	void stopProcessingImpl() override {}
-};
 
 struct RenderState
 {
@@ -159,7 +147,9 @@ private slots:
 	void initTestCase();
 	void cleanupTestCase();
 	void sampleRateHandoffDoesNotAllocateAndKeepsPitchShift();
+	void sampleRateHandoffCompletesBeforeTheNextBlock();
 	void retiredBuffersAreReclaimedWithoutAnotherUpdate();
+	void destructorStopsReclaimTimerFirst();
 	void savedOutOfRangeValueIsBoundedByTheControlModel();
 
 private:
@@ -177,7 +167,7 @@ void GranularPitchShifterRealtimeTest::initTestCase()
 	Engine::init(true);
 	Engine::audioEngine()->audioDev()->stopProcessing();
 	Engine::audioEngine()->setAudioDevice(
-		new FixedRateAudioDevice(Engine::audioEngine(), InitialRate), false);
+		new test::FixedRateAudioDevice(Engine::audioEngine(), InitialRate), false);
 
 	m_plugin.setFileName(QStringLiteral(GRANULAR_PLUGIN_PATH));
 	m_plugin.setLoadHints(QLibrary::PreventUnloadHint);
@@ -209,7 +199,7 @@ void GranularPitchShifterRealtimeTest::sampleRateHandoffDoesNotAllocateAndKeepsP
 	const bool warmed = state.blocksProcessed.load(std::memory_order_acquire) >= 32;
 
 	Engine::audioEngine()->setAudioDevice(
-		new FixedRateAudioDevice(Engine::audioEngine(), ChangedRate), false);
+		new test::FixedRateAudioDevice(Engine::audioEngine(), ChangedRate), false);
 	state.inputRate.store(ChangedRate, std::memory_order_release);
 	QCoreApplication::processEvents();
 	// Changing the persisted range invokes the same control path as a UI change.
@@ -254,6 +244,61 @@ void GranularPitchShifterRealtimeTest::sampleRateHandoffDoesNotAllocateAndKeepsP
 		qPrintable(QStringLiteral("pitch render measured %1 Hz; expected near %2 Hz")
 			.arg(measuredFrequency).arg(ExpectedShiftedFrequency)));
 }
+
+void GranularPitchShifterRealtimeTest::sampleRateHandoffCompletesBeforeTheNextBlock()
+{
+	// The finding's ordering, without a device thread and without the event loop: the rate is
+	// injected and the blocks are rendered by hand, so a handoff that only reaches the effect
+	// through a queued call is still pending when the first new-rate block runs.
+	Engine::audioEngine()->setAudioDevice(
+		new test::FixedRateAudioDevice(Engine::audioEngine(), InitialRate), false);
+	QCOMPARE(Engine::audioEngine()->outputSampleRate(), InitialRate);
+
+	auto effect = std::unique_ptr<Effect>(
+		static_cast<Effect*>(m_pluginEntry(nullptr, nullptr)));
+	QVERIFY(effect != nullptr);
+	auto* granular = static_cast<GranularPitchShifterEffect*>(effect.get());
+
+	std::array<SampleFrame, RenderFrames> samples{};
+	renderOneBlock(granular, samples); // applies the constructor's state
+	QCOMPARE(granular->m_sampleRate, static_cast<float>(InitialRate));
+	QCOMPARE(granular->m_ringBuf.size(),
+		static_cast<std::size_t>(static_cast<double>(InitialRate) * RangeSeconds[0]));
+
+	// The device swap.  AudioEngine::setAudioDevice() and restoreAudioDevice() stop the
+	// backend, swap the device, announce the rate and only then let audio run again
+	// (src/core/AudioEngine.cpp:1420-1429 and :1446-1456); that is why every slot connected
+	// to sampleRateChanged must run in the emitting thread (src/core/ProjectRenderer.cpp:265).
+	Engine::audioEngine()->setAudioDevice(
+		new test::FixedRateAudioDevice(Engine::audioEngine(), ChangedRate), false);
+	QCOMPARE(Engine::audioEngine()->outputSampleRate(), ChangedRate);
+
+	// The first block after the announce is already governed by the new rate: the grain
+	// length (:145), the minimum latency (:132) and the glide coefficient (:141) are derived
+	// from it, and the ring buffer must cover the chosen range at the new rate.
+	renderOneBlock(granular, samples);
+	QCOMPARE(granular->m_sampleRate, static_cast<float>(ChangedRate));
+	QCOMPARE(granular->m_ringBuf.size(),
+		static_cast<std::size_t>(static_cast<double>(ChangedRate) * RangeSeconds[0]));
+
+	// Reconfiguration: two announces before the next block.  The pending state is replaced,
+	// not dropped, so the block still runs at the newest rate.
+	Engine::audioEngine()->setAudioDevice(
+		new test::FixedRateAudioDevice(Engine::audioEngine(), InitialRate), false);
+	Engine::audioEngine()->setAudioDevice(
+		new test::FixedRateAudioDevice(Engine::audioEngine(), ChangedRate), false);
+	renderOneBlock(granular, samples);
+	QCOMPARE(granular->m_sampleRate, static_cast<float>(ChangedRate));
+	QCOMPARE(granular->m_ringBuf.size(),
+		static_cast<std::size_t>(static_cast<double>(ChangedRate) * RangeSeconds[0]));
+
+	// Leave the shared device at the rate the other slots set up.
+	Engine::audioEngine()->setAudioDevice(
+		new test::FixedRateAudioDevice(Engine::audioEngine(), InitialRate), false);
+	renderOneBlock(granular, samples);
+	QCOMPARE(granular->m_sampleRate, static_cast<float>(InitialRate));
+}
+
 
 void GranularPitchShifterRealtimeTest::retiredBuffersAreReclaimedWithoutAnotherUpdate()
 {
@@ -306,6 +351,56 @@ void GranularPitchShifterRealtimeTest::retiredBuffersAreReclaimedWithoutAnotherU
 	QMetaObject::invokeMethod(reclaimTimer, "timeout", Qt::DirectConnection);
 	test::tlCountAllocations = false;
 	QCOMPARE(test::tlFreeCount, std::uint64_t{0});
+}
+
+
+void GranularPitchShifterRealtimeTest::destructorStopsReclaimTimerFirst()
+{
+	auto effect = std::unique_ptr<Effect>(
+		static_cast<Effect*>(m_pluginEntry(nullptr, nullptr)));
+	QVERIFY(effect != nullptr);
+
+	std::array<SampleFrame, RenderFrames> samples{};
+	renderOneBlock(effect.get(), samples); // applies the constructor's 5 s buffer
+
+	QDomDocument settings;
+	QVERIFY(settings.setContent(QStringLiteral(
+		"<effect><GranularPitchShifterControls><range value=\"4\"/></GranularPitchShifterControls></effect>")));
+	effect->loadSettings(settings.documentElement()); // prepares the 120 s buffer off the audio thread
+	renderOneBlock(effect.get(), samples); // applies it and retires the old 5 s ring buffer
+
+	QTimer* reclaimTimer = effect->findChild<QTimer*>(
+		QStringLiteral("granularRetiredBufferReclaimTimer"));
+	QVERIFY2(reclaimTimer != nullptr,
+		"the named retired-buffer reclamation timer is missing");
+	QVERIFY2(reclaimTimer->isActive(),
+		"the reclamation timer must be running before destruction, otherwise this test observes nothing");
+	const QPointer<QTimer> reclaimTimerGuard = reclaimTimer;
+
+	// Qt emits QObject::destroyed() after the derived destructor body and its member
+	// destructors have run, and destroys child objects only afterwards, so this
+	// handler sees the timer exactly as the destructor left it: still active if the
+	// body never stopped it, inactive only if the body stopped it before reclaiming.
+	// No event loop, sleep or wall-clock timing is involved.
+	bool destroyedObserved = false;
+	bool reclaimTimerAliveAtDestroyed = false;
+	bool reclaimTimerActiveAtDestroyed = false;
+	QObject::connect(effect.get(), &QObject::destroyed, this, [&] {
+		destroyedObserved = true;
+		reclaimTimerAliveAtDestroyed = !reclaimTimerGuard.isNull();
+		reclaimTimerActiveAtDestroyed =
+			reclaimTimerAliveAtDestroyed && reclaimTimerGuard->isActive();
+	});
+
+	effect.reset(); // frees the prepared buffers and reclaims the retired ring buffer
+
+	QVERIFY2(destroyedObserved, "the effect's destroyed() signal was not observed");
+	QVERIFY2(reclaimTimerAliveAtDestroyed,
+		"the child timer was already gone at destroyed(): Qt destroys children after "
+		"this signal, so the observation point would be invalid");
+	QVERIFY2(!reclaimTimerActiveAtDestroyed,
+		"the reclamation timer was still active when the destructor finished freeing "
+		"the prepared/retired buffers; it must be stopped before that reclaim starts");
 }
 
 

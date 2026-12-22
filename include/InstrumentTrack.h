@@ -26,7 +26,9 @@
 #ifndef LMMS_INSTRUMENT_TRACK_H
 #define LMMS_INSTRUMENT_TRACK_H
 
+#include <array>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 
 #include <memory>
@@ -41,10 +43,12 @@
 #include "MidiEventProcessor.h"
 #include "MidiInputTransform.h"
 #include "MidiPort.h"
+#include "MidiTakeCapture.h"
 #include "MpeExpression.h"
 #include "NotePlayHandle.h"
 #include "Piano.h"
 #include "Plugin.h"
+#include "RenderDiagnostics.h"
 #include "Track.h"
 
 //! cluster 5186: the modulation-lifetime regression installs a watchable instrument in a track.
@@ -98,6 +102,10 @@ public:
 	const MpeExpression& mpeExpression() const { return m_mpeExpression; }
 	//! 0.5.0 L07 (ED-145): what this track does to live MIDI input (MidiInputTransform.h).
 	MidiInputTransform& inputTransform() { return m_inputTransform; }
+	//! Q050-054.1: the arrangement MIDI take capture this track's live input feeds while armed
+	//! (track.set_midi_arm) and transport.record runs (MidiTakeRecorder).
+	MidiTakeCapture& midiTakeCapture() { return m_midiTakeCapture; }
+	const MidiTakeCapture& midiTakeCapture() const { return m_midiTakeCapture; }
 	//! 0.5.0 L09 (MX-035): every note of the track started this many milliseconds later (0..500) - a
 	//! manual offset for a slow instrument or to sit a part behind the beat. Saved only when set.
 	int delayMs() const { return m_delayMs.load(std::memory_order_relaxed); }
@@ -116,10 +124,7 @@ public:
 	/*! The live note handle playing \a key, or nullptr. Readback for the
 	 *  captured expression (and what a piano-roll expression editor would
 	 *  read while the note sounds). */
-	NotePlayHandle* playingNote( int key ) const
-	{
-		return ( key >= 0 && key < NumKeys ) ? m_notes[key] : nullptr;
-	}
+	NotePlayHandle* playingNote( int key ) const;
 
 	/*! Mark every NotePlayHandle this track is currently driving for a
 	 *  frequency recomputation (board card #712). The session-wide tuning
@@ -134,7 +139,10 @@ public:
 	{
 		for (int key = 0; key < NumKeys; ++key)
 		{
-			if (m_notes[key] != nullptr) { m_notes[key]->setFrequencyUpdate(); }
+			for (auto& channelNotes : m_notes)
+			{
+				if (channelNotes[key] != nullptr) { channelNotes[key]->setFrequencyUpdate(); }
+			}
 		}
 		for (NotePlayHandle* handle : m_processHandles)
 		{
@@ -143,7 +151,13 @@ public:
 	}
 
 	// silence all running notes played by this track
-	void silenceAllNotes( bool removeIPH = false );
+	/*! Silences every sounding note of this track and returns how many
+	 *  top-level NotePlayHandles were actually removed (cluster new-p11-39):
+	 *  chord/arpeggio sub-notes belong to their parent and are not counted,
+	 *  and a removed PresetPreviewHandle is not a note. Counted under the
+	 *  model-change guard this function already holds, so the read cannot
+	 *  race the render thread's own edits of the handle list. */
+	std::size_t silenceAllNotes( bool removeIPH = false );
 
 	bool isSustainPedalPressed() const
 	{
@@ -158,6 +172,12 @@ public:
 	void playNote( NotePlayHandle * _n, std::span<SampleFrame> workingBuffer );
 
 	QString instrumentName() const;
+#ifdef LMMS_TESTING
+	/*! Q050-311 test seam: install an instrument the test constructed itself (a built-in compiled into
+	 *  the test executable, because a Windows test host cannot load plug-in modules) the same way
+	 *  loadInstrument() installs one. The track takes ownership. */
+	void setInstrumentForTest( Instrument* instrument );
+#endif
 	//! 0.5.0 Q050-018: the original `<instrument>` XML the file carried, kept while the instrument is a placeholder
 	//! (its module or hosted plug-in binary is missing) and written back unchanged on save; null otherwise.
 	const QDomElement& preservedInstrument() const { return m_preservedInstrument; }
@@ -198,11 +218,17 @@ public:
 	//! R3.3: whether a note of @a clip at @a songTick plays under the track's
 	//! composite (and audition). True for every note of a track with neither.
 	bool compPlays(const MidiClip* clip, int songTick) const;
+	//! Q050-054.1: whether a loop-recorded take @a clip plays under the active-take model - an ordinary
+	//! clip always does; a take only when it is its group's active take, or a composite, an audition or
+	//! "play all takes" decides instead (the SampleTrack rule). Lock-free: the render thread calls it.
+	bool takePlays(const MidiClip* clip) const;
 	//! What play() applies to a fresh note play handle beyond the note itself: velocity jitter,
 	//! the slide source, the song-global offset (@a songOffset: the song position of the clip's own
-	//! time 0 for the pass playing) and the clip's transpose (InstrumentTrackNotes.cpp).
+	//! time 0 for the pass playing), the clip's transpose and chord follow at @a chordTick - the
+	//! song tick the note actually starts sounding at on this pass (the playhead for a chased or
+	//! clip-start note, its own onset otherwise; InstrumentTrackNotes.cpp).
 	void decorateNoteHandle(NotePlayHandle* handle, const MidiClip* clip, NoteVector::const_iterator note,
-		NoteVector::const_iterator first, bool songGlobal, const TimePos& songOffset, uint32_t midiSeed) const;
+		NoteVector::const_iterator first, bool songGlobal, const TimePos& songOffset, tick_t chordTick, uint32_t midiSeed) const;
 	//! 0.5.0 L07 (ED-130): the clip's controller lanes at @a tick (clip time), each sent to the
 	//! instrument when its value changed or the playback jumped (InstrumentTrackNotes.cpp).
 	void playClipControllers(const MidiClip* clip, tick_t tick, f_cnt_t offset);
@@ -251,6 +277,7 @@ public:
 	// called by track
 	void saveTrackSpecificSettings(QDomDocument& doc, QDomElement& parent, bool presetMode) override;
 	void loadTrackSpecificSettings( const QDomElement & _this ) override;
+	void loadTrackSpecificSettings(const QDomElement& _this, bool presetMode) override;
 
 	using Track::setJournalling;
 
@@ -290,6 +317,10 @@ public:
 		return &m_lastKeyModel;
 	}
 
+	//! Q050-074.1: this track's share of the engine's synthesis stage (its play handles feed it).
+	SynthesisLoad& synthesisLoad() { return m_synthesisLoad; }
+	const SynthesisLoad& synthesisLoad() const { return m_synthesisLoad; }
+
 	bool keyRangeImport() const;
 	bool isKeyMapped(int key) const;
 	int firstKey() const;
@@ -306,6 +337,10 @@ public:
 	{
 		return &m_microtuner;
 	}
+
+	//! Every knob of the track's window - its own, then a page per prefix (env.*, filter.*, chord.*, arp.*, midi.*,
+	//! tuning.*) - by the control surface's names (track.param_*).
+	NamedModels namedModels();
 
 	bool isArpeggioEnabled() const
 	{
@@ -406,6 +441,8 @@ protected slots:
 
 
 private:
+	bool loadConvertedInstrument(const QDomElement& instrumentNode);
+
 	struct NoteActivitySnapshot
 	{
 		int activeNotes;
@@ -428,16 +465,31 @@ private:
 	void processOutEventImpl(const MidiEvent& event, const TimePos& time, f_cnt_t offset,
 		std::atomic_bool* baseInstrumentAccepted);
 
-	// MPE capture (task #601). Both run on the MIDI-input thread and only
-	// touch fixed arrays plus plain int writes on live note handles.
+	// MPE capture (task #601). Runs on whatever thread delivered the event and never writes a
+	// note handle: the capture is published in this track's atomics and applied by the render
+	// thread (cluster 3192 - the JACK backend dispatches MIDI from its audio callback BEFORE the
+	// render owner scope is entered, so this path may not wait for the engine's model lock, and it
+	// may not reach through a note pointer the render thread can retire).
 	bool trackMpeInputEvent( const MidiEvent& event );
-	//! 0.5.0 Q050-039: stores the release velocity an MPE note-off arrived with
-	//! on the released note's handle, so playback (and a record pass) keeps it.
-	void captureMpeReleaseVelocity( const MidiEvent& event );
+	//! 0.5.0 Q050-039: the release velocity a note-off carried (MPE or standard MIDI,
+	//! new-p16-87), converted to the note's own volume scale
+	//! (Note::releaseVelocityFromMidi), or -1 when the event carries none. Pure: it
+	//! touches no note. The caller stores it on the note it resolves under the engine guard
+	//! (processInEvent's MidiNoteOff branch), gated on that note's channel matching.
+	int captureReleaseVelocity( const MidiEvent& event );
+	//! processInEvent's note-off: resolves the live note on the event's key under the engine guard,
+	//! stores the release velocity on it, releases it and drops the track's reference.
+	void releaseLiveNote( const MidiEvent& event, f_cnt_t offset );
+	//! Cluster 3192: publishes channel @a channel's current expression for the render thread - one
+	//! atomic store, any thread, no lock and no note pointer.
+	void publishLiveMpeExpression( int channel );
+	//! Cluster 3192: AUDIO THREAD ONLY. Applies the published expression of @a note's own channel
+	//! to the handle, so the pitch, pressure and timbre the render path reads are written by the
+	//! render thread alone.
+	void applyLiveMpeExpression( NotePlayHandle& note );
 	//! Live input through the track's MIDI input transform (InstrumentTrackNotes.cpp): true when
 	//! the event was handled here - transformed and played, or dropped.
 	bool handleInputTransform( const MidiEvent& event, const TimePos& time, f_cnt_t offset );
-	void loadMpeExpressionOntoChannelNotes( int channel );
 
 	// 0.5.0 MX-112/MX-114/MX-120 (InstrumentTrackNotes.cpp)
 	//! processOutEvent's note-on, note-off and other messages to the instrument (@a fallbackChannel is the
@@ -455,23 +507,57 @@ private:
 	void noteVoiceChanged( bool on, int channel, int key, f_cnt_t offset );
 	//! The layers, MIDI parts and output-bus routes, saved beside the instrument.
 	void saveZeneInstrumentSettings( QDomDocument& doc, QDomElement& element, bool presetMode );
-	void loadZeneInstrumentSettings( const QDomElement& element );
+	void loadZeneInstrumentSettings(const QDomElement& element, bool presetMode);
 	//! Whether @a name is one of those elements (the loader must not take it for an instrument plug-in).
 	static bool isZeneInstrumentNode( const QString& name );
 
+	//! Before the port: destroyed after it, so no event the port delivers reaches a freed capture.
+	MidiTakeCapture m_midiTakeCapture;
 	MidiPort m_midiPort;
 
 	MpeExpression m_mpeExpression;
+	/*! Cluster 3192: each member channel's live expression as the render thread reads it - the
+	 *  three axes packed into ONE atomic word (so a period never sees one axis of a message and
+	 *  another of the next: pitch 14 bits, pressure 7, timbre 7), written by the MIDI input thread
+	 *  and applied by NotePlayHandle::play(). Never serialized: with MPE off it stays zero and the
+	 *  input path behaves exactly as it did before this feature. */
+	std::array<std::atomic<std::uint32_t>, MpeExpression::ChannelCount> m_mpeLive{};
+	//! Cluster 3192: the packed word's "this channel has published" bit, so the value-initialised
+	//! zero means "nothing published" and a real all-neutral capture (pitch -48 st) is distinct
+	//! from it. Layout: bit 31 published, bits 14-27 pitch + MaxPitchCents, bits 7-13 pressure,
+	//! bits 0-6 timbre.
+	static constexpr std::uint32_t MpeLivePublished = 1u << 31;
 	MidiInputTransform m_inputTransform;
 	ArticulationMap m_articulations;
 	std::atomic<int> m_delayMs{0};
 	std::atomic<int> m_activeUiNotes{0};
 	std::atomic<std::uint32_t> m_noteOnGeneration{0};
 
-	NotePlayHandle* m_notes[NumKeys];
+	/*! Cluster 5078: the live MIDI-input notes by [channel][key]. With MPE on, each sounding note
+	 *  owns a member channel, so the same key can sound on two channels and a note-off or key
+	 *  message belongs to the channel it arrived on. Whenever the message's channel is not an MPE
+	 *  member channel the old rule holds - one voice per key, any channel resolves it (liveNote()). */
+	NotePlayHandle* m_notes[MpeExpression::ChannelCount][NumKeys];
+	//! The channel's row in m_notes (a channel outside 0..15 shares row 0).
+	static int liveRow( int channel ) { return ( channel >= 0 && channel < MpeExpression::ChannelCount ) ? channel : 0; }
+	//! The live note a message on \a channel for \a key refers to, or nullptr (InstrumentTrackNotes.cpp).
+	NotePlayHandle* liveNote( int channel, int key ) const;
+	//! The first live note on \a key whatever its channel, or nullptr.
+	NotePlayHandle* anyLiveNote( int key ) const;
+	//! Drops every m_notes reference to \a note (its destructor: the audio thread, no lock).
+	void forgetLiveNote( const NotePlayHandle* note );
 	NotePlayHandleList m_sustainedNotes;
 
-	int m_runningMidiNotes[NumKeys];
+	/*! cluster new-p9-189: how many note-ons of each key are sounding. sendNoteOn()/
+	 *  sendNoteOff() run on the AUDIO thread and silenceAllNotes() runs on the control
+	 *  thread, so the count is atomic and never guarded by a mutex: a waiting audio
+	 *  thread would stall a period. */
+	std::array<std::atomic<int>, NumKeys> m_runningMidiNotes{};
+	/*! cluster new-p9-189: legacy lock, retained only as a test sentinel. The note paths
+	 *  publish their state through the atomics above and Piano's own atomic key state, so
+	 *  product code never acquires this lock; the regression test takes it with
+	 *  tryLock(0) to prove the audio path does not. Like AutomatableModel's
+	 *  m_valueBufferMutex, it must stay un-acquired. */
 	QMutex m_midiNotesMutex;
 
 	bool m_sustainPedalPressed;
@@ -487,6 +573,7 @@ private:
 	IntModel m_baseNoteModel;	//!< The "A4" or "440 Hz" key (default 69)
 	IntModel m_firstKeyModel;	//!< First key the instrument reacts to
 	IntModel m_lastKeyModel;	//!< Last key the instrument reacts to
+	SynthesisLoad m_synthesisLoad;	//!< Q050-074.1: written by the render workers, read by mixer.cpu_load
 
 	bool m_hasAutoMidiDev;
 	static InstrumentTrack *s_autoAssignedTrack;

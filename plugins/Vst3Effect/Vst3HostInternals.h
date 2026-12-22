@@ -59,6 +59,21 @@ namespace lmms::vst3
 using namespace Steinberg;
 using namespace Steinberg::Vst;
 
+/*! The text a plug-in wrote into a String128, as Qt sees it. Untrimmed: the host trims the
+ * parameter titles it builds from this, and a note-expression title is kept as the plug-in wrote
+ * it. The one conversion both host translation units use (Vst3Host.cpp, Vst3HostReports.cpp).
+ *
+ * A plug-in may fill all 128 units and leave no terminator, so the text ends at the buffer's
+ * width, never at the first zero that happens to lie past it: Qt is handed the length the scan
+ * found inside the 128 units instead of searching for one itself. */
+inline auto string128ToQString(const String128 text) -> QString
+{
+	constexpr int String128Units = 128;  //!< `typedef TChar String128[128]` (pluginterfaces/vst/vsttypes.h)
+	int length = 0;
+	while (length < String128Units && text[length] != 0) { ++length; }
+	return QString::fromUtf16(reinterpret_cast<const char16_t*>(text), length);
+}
+
 struct HostedPlugin::Impl
 {
 	VST3::Hosting::Module::Ptr module;
@@ -69,6 +84,11 @@ struct HostedPlugin::Impl
 	IPtr<IComponentHandler> handler;
 	//! Called when the plug-in reports kLatencyChanged (set by the effect that hosts it).
 	std::function<void()> onLatencyChanged;
+	/*! The latency latency() reports instead of the plug-in's own, or -1 for the plug-in's own
+	 * (setReportedLatencyForTest). Never guarded out: this struct is built by one translation unit and
+	 * read by another (the instrument module allocates it, its tests call into it), so a member that
+	 * existed only in test builds would give the two halves different layouts. */
+	std::int32_t testLatency = -1;
 	//! The handler `handler` holds, to clear its callback at teardown (non-owning).
 	Vst3ComponentHandler* handlerImpl = nullptr;
 	bool singleComponent = false;
@@ -111,6 +131,8 @@ struct HostedPlugin::Impl
 	std::vector<Vst3ParamDescriptor> params;
 	std::vector<std::pair<std::uint32_t, std::size_t>> indexById; // sorted by id
 	std::unique_ptr<std::atomic<float>[]> paramValues;
+	//! The editor's gesture reports of each parameter (Q050-214), same order as paramValues.
+	std::unique_ptr<PluginParamGesture[]> paramGestures;
 	std::vector<float> lastParamValues;
 
 	BusLayout layout;
@@ -164,6 +186,10 @@ struct HostedPlugin::Impl
 	int maxBlockSize = 0;
 	bool prepared = false;
 	std::int64_t continuousSamples = 0;
+	//! The project position (frames) the host reported for the request being processed, and
+	//! whether it reported one since prepare() (HostedPlugin::setTransportPosition).
+	std::int64_t projectTimeSamples = 0;
+	bool projectTimeValid = false;
 };
 
 } // namespace lmms::vst3

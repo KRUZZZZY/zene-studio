@@ -65,8 +65,11 @@ protected:
 
 private:
 	//! A row's label: the track's name for @a key (key_names.*) at any row height, else the
-	//! key's note name on every C and wherever the rows are tall enough.
-	void paintLabel(QPainter& p, const QRect& row, int key) const;
+	//! key's note name on every C, on @a reference's row, and wherever the rows are tall enough.
+	void paintLabel(QPainter& p, const QRect& row, int key, bool reference) const;
+	//! The one row that carries a name when the rows are too short to name them all and no fully shown
+	//! row names itself, or -1 when the screen names itself (gui-1201).
+	int referenceRow(int firstRow, int lastRow) const;
 
 	NoteEditor* m_editor;
 	NoteEditorState& m_state;
@@ -107,9 +110,9 @@ private:
 
 //! The expression lane below the notes: one bar per visible note for the chosen lane
 //! (velocity, pan, chance, timbre, pressure, micro-pitch, release velocity, velocity spread,
-//! repeats). Dragging across notes draws values; on release they are written as one note.edit
-//! (velocity, pan, chance, release velocity, spread, repeats) or one
-//! note.expression_set per note (the MPE axes, which note.edit does not carry).
+//! repeats). Dragging across notes draws values; on release they are written as one batched
+//! note.edit (every lane, the MPE axes included - note.edit carries timbre/pressure/pitch), so
+//! one stroke is one undo step.
 class LMMS_EXPORT NoteLaneView : public QWidget
 {
 	Q_OBJECT

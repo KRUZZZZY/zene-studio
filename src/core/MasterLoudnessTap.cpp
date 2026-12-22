@@ -27,7 +27,9 @@
 
 #include "MasterLoudnessTap.h"
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <thread>
 
 namespace lmms
@@ -41,7 +43,30 @@ namespace
 //! spin a core while an audio period finishes.
 constexpr int QuietPollMicroseconds = 200;
 
+#ifdef LMMS_TESTING
+std::atomic<int> nextQuietWaitResultForTesting{-1};
+std::atomic<MasterLoudnessFeedHook> feedHookForTesting{nullptr};
+std::atomic<MasterLoudnessSnapshotHook> snapshotHookForTesting{nullptr};
+#endif
+
 } // namespace
+
+#ifdef LMMS_TESTING
+void setMasterLoudnessTapNextQuietWaitResultForTesting(bool quiet) noexcept
+{
+	nextQuietWaitResultForTesting.store(quiet ? 1 : 0, std::memory_order_relaxed);
+}
+
+void setMasterLoudnessTapFeedHookForTesting(MasterLoudnessFeedHook hook) noexcept
+{
+	feedHookForTesting.store(hook, std::memory_order_relaxed);
+}
+
+void setMasterLoudnessTapSnapshotHookForTesting(MasterLoudnessSnapshotHook hook) noexcept
+{
+	snapshotHookForTesting.store(hook, std::memory_order_relaxed);
+}
+#endif
 
 MasterLoudnessTap::MasterLoudnessTap(sample_rate_t sampleRate, ch_cnt_t channelCount) :
 	m_meter(sampleRate, channelCount)
@@ -51,32 +76,25 @@ MasterLoudnessTap::MasterLoudnessTap(sample_rate_t sampleRate, ch_cnt_t channelC
 	// on the audio thread (AGENTS.md rule 4).
 }
 
-void MasterLoudnessTap::setEnabled(bool enabled) noexcept
+bool MasterLoudnessTap::setEnabled(bool enabled) noexcept
 {
-	if (!enabled)
-	{
-		m_enabled.store(false, std::memory_order_seq_cst);
-		// Not required for correctness (nothing below touches the meter), but it
-		// makes the contract simple to state: once setEnabled(false) returns, the
-		// last feed() that could have been running has finished, so the reading a
-		// caller sees next is final.
-		(void) waitForQuiet();
-		return;
-	}
-
-	// ARMING (or RE-ARMING) STARTS A MEASUREMENT, every time. The tap is taken
-	// out of the audio path first, so the meter is only ever touched while the
-	// audio thread is not inside it; the quiesce wait is bounded, and a wait that
-	// expires leaves the tap exactly as it was rather than resetting under a feed
-	// in flight.
+	const bool wasEnabled = m_enabled.load(std::memory_order_seq_cst);
 	m_enabled.store(false, std::memory_order_seq_cst);
+
 	if (!waitForQuiet())
 	{
-		m_enabled.store(true, std::memory_order_release);
-		return;
+		// Keep failed state changes atomic from a caller's point of view. The
+		// false return warns that an in-flight feed may still publish after this
+		// call, so the caller must not treat its snapshot as final.
+		m_enabled.store(wasEnabled, std::memory_order_release);
+		return false;
 	}
-	clearMeasurement();
-	m_enabled.store(true, std::memory_order_release);
+
+	// ARMING (or RE-ARMING) STARTS A MEASUREMENT, every time. Clearing is safe
+	// only after the audio thread has left the tap.
+	if (enabled) { clearMeasurement(); }
+	m_enabled.store(enabled, std::memory_order_release);
+	return true;
 }
 
 bool MasterLoudnessTap::reset() noexcept
@@ -102,7 +120,12 @@ bool MasterLoudnessTap::reset() noexcept
 //! only two, and both wait first).
 void MasterLoudnessTap::clearMeasurement() noexcept
 {
+	// Seqlock: odd while the fields below are being replaced, even again after.
+	// A snapshot that starts or ends inside this batch retries instead of mixing
+	// the reset counters with the loudness of the measurement being dropped.
+	m_publishSequence.fetch_add(1, std::memory_order_seq_cst);
 	m_meter.reset();
+	m_publishedSubBlocks = 0;
 	m_shortTermMax = LufsMeter::MinusInfinity;
 	m_blocksFed.store(0, std::memory_order_relaxed);
 	m_framesFed.store(0, std::memory_order_relaxed);
@@ -113,6 +136,8 @@ void MasterLoudnessTap::clearMeasurement() noexcept
 	m_truePeakDbtp.store(LufsMeter::MinusInfinity, std::memory_order_relaxed);
 	m_loudnessRangeLu.store(LufsMeter::MinusInfinity, std::memory_order_relaxed);
 	m_peakToLoudnessRatioDb.store(LufsMeter::MinusInfinity, std::memory_order_relaxed);
+	m_samplePeak.store(0.f, std::memory_order_relaxed);
+	m_publishSequence.fetch_add(1, std::memory_order_seq_cst);
 }
 
 void MasterLoudnessTap::feed(const SampleFrame* frames, f_cnt_t frameCount) noexcept
@@ -124,40 +149,91 @@ void MasterLoudnessTap::feed(const SampleFrame* frames, f_cnt_t frameCount) noex
 	// zero in flight and started clearing it. Both sides are seq_cst (the store
 	// of false and waitForQuiet's load too): store-then-load on each side.
 	m_inFlight.fetch_add(1, std::memory_order_seq_cst);
+	// Q050-100: the sample peak is measured even while the loudness meter is disarmed.
+	// A peak watch must see the master before anyone arms the LUFS tap, and this loop
+	// is the same fixed work the loudness meter's own peak scan does: no allocation,
+	// no lock and no write to the samples.
+	float peak = 0.f;
+	for (f_cnt_t frame = 0; frame < frameCount; ++frame)
+	{
+		peak = std::max(peak, std::max(std::abs(frames[frame][0]), std::abs(frames[frame][1])));
+	}
+	const float previousPeak = m_samplePeak.load(std::memory_order_relaxed);
+	if (peak > previousPeak) { m_samplePeak.store(peak, std::memory_order_relaxed); }
 	if (!m_enabled.load(std::memory_order_seq_cst))
 	{
 		m_inFlight.fetch_sub(1, std::memory_order_release);
 		return;
 	}
 
+	// One writer inside the meter at a time. The claim is a single exchange, never a wait,
+	// so this is realtime-safe; the production audio thread is the only writer and always
+	// wins it uncontended. A second, contract-breaking writer is dropped here, before it
+	// can interleave with the first on the meter's plain state.
+	if (m_writing.exchange(true, std::memory_order_acq_rel))
+	{
+		m_inFlight.fetch_sub(1, std::memory_order_release);
+		return;
+	}
+#ifdef LMMS_TESTING
+	if (MasterLoudnessFeedHook hook = feedHookForTesting.load(std::memory_order_relaxed)) { hook(); }
+#endif
 	// The measurement itself: LufsMeter::processBlock reads the frames and
 	// nothing else (it takes them `const`), allocates nothing and locks
 	// nothing. There is no copy of the audio anywhere in this path.
 	m_meter.processBlock(frames, frameCount);
 
+	// Seqlock batch: the counters and publish()'s stores below are one snapshot
+	// generation. Two seq_cst increments, nothing else - no allocation, lock,
+	// wait or log, so feed() stays realtime-safe; the reader that finds the
+	// sequence odd (or changed across its read) is on a control thread and retries.
+	m_publishSequence.fetch_add(1, std::memory_order_seq_cst);
 	m_blocksFed.fetch_add(1, std::memory_order_relaxed);
 	m_framesFed.fetch_add(frameCount, std::memory_order_relaxed);
 	publish();
+	m_publishSequence.fetch_add(1, std::memory_order_seq_cst);
 
+	m_writing.store(false, std::memory_order_release);
 	m_inFlight.fetch_sub(1, std::memory_order_release);
 }
 
 void MasterLoudnessTap::publish() noexcept
 {
-	// One read per period. `read()` computes the gated integrated value from
-	// the meter's 1501-bin histogram and the two window sums; at the smallest
-	// supported period (DEFAULT_BUFFER_SIZE frames) that is a few hundred
-	// thousand bin looks per second - the same work the render path already
-	// does per block, and no allocation either way.
+	// The true peak moves with every sample, and reading it is a loop over the
+	// channels: it is published every period.
+	const float truePeak = m_meter.truePeakDbtp();
+	m_truePeakDbtp.store(truePeak, std::memory_order_relaxed);
+
+	// Everything else comes off the meter's gating histograms (1501 + 3200 bins,
+	// scanned several times) and only changes when a 100 ms sub-block closes, so a
+	// period that closed none has nothing new to publish. The closed count is
+	// derived from the frames fed, which clearMeasurement() zeroes together with
+	// the meter, so the two never disagree. Scanning on every period put that work
+	// on the render deadline for no new information.
+	const std::uint64_t closed = m_framesFed.load(std::memory_order_relaxed) /
+		static_cast<std::uint64_t>(m_meter.subBlockFrames());
+	if (closed != m_publishedSubBlocks)
+	{
+		m_publishedSubBlocks = closed;
+		publishWindowedReadings();
+	}
+
+	// Peak-to-loudness: this period's peak against the integrated loudness
+	// published at the last close (the same pair LufsMeter::peakToLoudnessRatioDb()
+	// subtracts).
+	const float integrated = m_integratedLufs.load(std::memory_order_relaxed);
+	const bool hasBoth = integrated != LufsMeter::MinusInfinity && truePeak != LufsMeter::MinusInfinity;
+	m_peakToLoudnessRatioDb.store(hasBoth ? truePeak - integrated : LufsMeter::MinusInfinity,
+		std::memory_order_relaxed);
+}
+
+void MasterLoudnessTap::publishWindowedReadings() noexcept
+{
 	const LufsMeter::Reading reading = m_meter.read();
 	m_integratedLufs.store(reading.integratedLufs, std::memory_order_relaxed);
 	m_momentaryLufs.store(reading.momentaryLufs, std::memory_order_relaxed);
 	m_shortTermLufs.store(reading.shortTermLufs, std::memory_order_relaxed);
-	m_truePeakDbtp.store(reading.truePeakDbtp, std::memory_order_relaxed);
-	// The two distribution measures are derived, not incremental: they are read
-	// off the meter's histograms, so they cost nothing to publish here.
 	m_loudnessRangeLu.store(m_meter.loudnessRangeLu(), std::memory_order_relaxed);
-	m_peakToLoudnessRatioDb.store(m_meter.peakToLoudnessRatioDb(), std::memory_order_relaxed);
 
 	if (reading.shortTermLufs > m_shortTermMax) { m_shortTermMax = reading.shortTermLufs; }
 	m_shortTermMaxLufs.store(m_shortTermMax, std::memory_order_relaxed);
@@ -165,6 +241,12 @@ void MasterLoudnessTap::publish() noexcept
 
 bool MasterLoudnessTap::waitForQuiet() noexcept
 {
+#ifdef LMMS_TESTING
+	const int forcedResult = nextQuietWaitResultForTesting.exchange(-1,
+		std::memory_order_relaxed);
+	if (forcedResult >= 0) { return forcedResult != 0; }
+#endif
+
 	const auto deadline = std::chrono::steady_clock::now() +
 		std::chrono::milliseconds(QuietWaitMs);
 	while (m_inFlight.load(std::memory_order_seq_cst) != 0)
@@ -177,20 +259,42 @@ bool MasterLoudnessTap::waitForQuiet() noexcept
 
 MasterLoudnessTap::Snapshot MasterLoudnessTap::snapshot() const noexcept
 {
-	Snapshot out;
-	out.enabled = m_enabled.load(std::memory_order_acquire);
-	out.sampleRate = m_meter.sampleRate();
-	out.channels = m_meter.channelCount();
-	out.blocksFed = m_blocksFed.load(std::memory_order_relaxed);
-	out.framesFed = m_framesFed.load(std::memory_order_relaxed);
-	out.integratedLufs = m_integratedLufs.load(std::memory_order_relaxed);
-	out.momentaryLufs = m_momentaryLufs.load(std::memory_order_relaxed);
-	out.shortTermLufs = m_shortTermLufs.load(std::memory_order_relaxed);
-	out.shortTermMaxLufs = m_shortTermMaxLufs.load(std::memory_order_relaxed);
-	out.truePeakDbtp = m_truePeakDbtp.load(std::memory_order_relaxed);
-	out.loudnessRangeLu = m_loudnessRangeLu.load(std::memory_order_relaxed);
-	out.peakToLoudnessRatioDb = m_peakToLoudnessRatioDb.load(std::memory_order_relaxed);
-	return out;
+	// Seqlock read: accept the fields only if no publish/clear batch was in flight
+	// at the start (odd sequence) or landed during the read (changed sequence).
+	// A batch is a few stores on another thread, so a retry is immediate; yield
+	// while a writer is mid-batch rather than busy-spinning against it. The
+	// seq_cst fences keep the field loads between the two sequence loads.
+	for (;;)
+	{
+		const std::uint64_t sequence = m_publishSequence.load(std::memory_order_seq_cst);
+		if ((sequence & 1u) != 0)
+		{
+			std::this_thread::yield();
+			continue;
+		}
+		std::atomic_thread_fence(std::memory_order_seq_cst);
+
+		Snapshot out;
+		out.enabled = m_enabled.load(std::memory_order_acquire);
+		out.sampleRate = m_meter.sampleRate();
+		out.channels = m_meter.channelCount();
+		out.blocksFed = m_blocksFed.load(std::memory_order_relaxed);
+		out.framesFed = m_framesFed.load(std::memory_order_relaxed);
+#ifdef LMMS_TESTING
+		if (MasterLoudnessSnapshotHook hook = snapshotHookForTesting.load(std::memory_order_relaxed)) { hook(); }
+#endif
+		out.integratedLufs = m_integratedLufs.load(std::memory_order_relaxed);
+		out.momentaryLufs = m_momentaryLufs.load(std::memory_order_relaxed);
+		out.shortTermLufs = m_shortTermLufs.load(std::memory_order_relaxed);
+		out.shortTermMaxLufs = m_shortTermMaxLufs.load(std::memory_order_relaxed);
+		out.truePeakDbtp = m_truePeakDbtp.load(std::memory_order_relaxed);
+		out.loudnessRangeLu = m_loudnessRangeLu.load(std::memory_order_relaxed);
+		out.peakToLoudnessRatioDb = m_peakToLoudnessRatioDb.load(std::memory_order_relaxed);
+		out.samplePeak = m_samplePeak.load(std::memory_order_relaxed);
+
+		std::atomic_thread_fence(std::memory_order_seq_cst);
+		if (m_publishSequence.load(std::memory_order_seq_cst) == sequence) { return out; }
+	}
 }
 
 } // namespace lmms

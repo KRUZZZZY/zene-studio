@@ -55,8 +55,15 @@ public:
 	//! True while clip updates are suspended (see setClipUpdatesSuspended). Read on the render thread too.
 	bool clipUpdatesSuspended() const noexcept { return m_clipUpdatesSuspended.load( std::memory_order_relaxed ); }
 
-	//! Clip starts the per-pass cap deferred to a later pass, process-wide (see play()).
+	//! Clip starts deferred past the pass that entered their span, process-wide. play() completes
+	//! every start of a pass, so this stays 0; kept for record.get_state's counter.
 	static std::uint64_t deferredClipStarts() noexcept;
+	//! Steps the composite's per-lane lookup took on the playback path since the last reset, process-wide.
+	//! A pass asks "is this take's lane comped" once per muted clip (namedByComposite), and the model
+	//! answers it from a published per-lane index (TakeLaneModel::laneInComposite), so this stays bounded
+	//! by the lane count instead of growing with the composite's segment count (cluster new-p12-220).
+	static std::uint64_t compositeLaneLookupProbes() noexcept;
+	static void resetCompositeLaneLookupProbes() noexcept;
 	SampleTrack( TrackContainer* tc );
 	~SampleTrack() override;
 

@@ -241,6 +241,10 @@ void ZynAddSubFxInstrument::loadSettings( const QDomElement & _this )
 
 	if( !_this.hasChildNodes() )
 	{
+		// No patch data: nothing else re-applies the track's pitch bend range
+		// (a freshly initialized synth above is at its default), so do it here
+		// rather than leaving the synth at the default range.
+		updatePitchRange();
 		return;
 	}
 
@@ -305,6 +309,10 @@ void ZynAddSubFxInstrument::loadSettings( const QDomElement & _this )
 
 		emit settingsChanged();
 	}
+	// Loading the patch reset the parts to the bend range saved in it (or to
+	// the default when it carries none); the track's range is the one the
+	// pitch-range control shows, so re-apply it after the load.
+	updatePitchRange();
 	emit instrumentTrack()->pitchModel()->dataChanged();
 }
 
@@ -380,9 +388,14 @@ auto ZynAddSubFxInstrument::processImpl(PlanarBufferView<const float, 0> in, Pla
 
 void ZynAddSubFxInstrument::forwardQueuedMidi()
 {
+	// A cut has to follow the events queued before the refusal. Those can be waiting at a later frame of
+	// this period, and a cut applied at once would end nothing and leave their notes stuck, so it is placed
+	// at the latest frame forwarded so far.
+	f_cnt_t latestOffset = 0;
 	drainMidi(m_midiHandoff, m_midiOverflow, m_midiHandoff.capacity(),
-		[this](const HandoffMidiEvent& queued) -> bool
+		[this, &latestOffset](const HandoffMidiEvent& queued) -> bool
 		{
+			if (static_cast<f_cnt_t>(queued.offset) > latestOffset) { latestOffset = static_cast<f_cnt_t>(queued.offset); }
 			const MidiEvent event(static_cast<MidiEventTypes>(queued.type), queued.channel, queued.param1, queued.param2);
 #ifdef LMMS_TESTING
 			m_testLastForwardedOffset = static_cast<int>(queued.offset);
@@ -394,11 +407,11 @@ void ZynAddSubFxInstrument::forwardQueuedMidi()
 			else { m_localPlugin->processMidiEvent(event, queued.offset); }
 			return true;
 		},
-		[this](int channel) -> bool
+		[this, &latestOffset](int channel) -> bool
 		{
 			const MidiEvent allNotesOff(MidiControlChange, static_cast<int8_t>(channel), 123, 0);
-			if (m_remotePlugin) { m_remotePlugin->processMidiEvent(allNotesOff, 0); }
-			else { m_localPlugin->processMidiEvent(allNotesOff); }
+			if (m_remotePlugin) { m_remotePlugin->processMidiEvent(allNotesOff, latestOffset); }
+			else { m_localPlugin->processMidiEvent(allNotesOff, latestOffset); }
 			return true;
 		});
 }
@@ -660,6 +673,12 @@ void ZynAddSubFxInstrument::initPlugin()
 	}
 
 	m_pluginMutex.unlock();
+
+	// A new synth starts at its default bend range, and the track's pitch
+	// range is not re-announced after this point (it was set before the
+	// instrument existed, or does not change across a reload), so apply the
+	// range the track currently carries to the instance just created.
+	updatePitchRange();
 }
 
 

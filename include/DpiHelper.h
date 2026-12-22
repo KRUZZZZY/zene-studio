@@ -28,32 +28,41 @@
 #include <QGuiApplication>
 #include <QScreen>
 
-#include <cmath>
-
 namespace lmms::gui
 {
 
 //! Returns the factor by which the display scaling enlarges the UI, i.e. the
 //! device pixel ratio of the primary screen. Qt keeps widget geometry in
-//! device-independent pixels, so hard-coded design sizes have to be scaled by
-//! this factor to follow the display scaling. Returns 1.0 if there is no
-//! screen, e.g. when running headless.
+//! device-independent pixels: a 20 px widget covers 20 logical pixels at
+//! every scale factor and the compositor renders it at 20 * factor physical
+//! pixels, so a design size handed to a geometry API must NOT be multiplied
+//! by this factor - doing so applies the display scale twice (cluster 5054).
+//! The factor is kept for the callers that genuinely need physical pixels:
+//! pixel buffers (QImage/QPixmap) that must carry the display's resolution.
+//! Returns 1.0 if there is no screen, e.g. when running headless.
 inline float displayScaleFactor()
 {
 	const auto screen = QGuiApplication::primaryScreen();
 	return screen ? static_cast<float>(screen->devicePixelRatio()) : 1.0f;
 }
 
-//! Scales a hard-coded design size in pixels to the current display scaling.
+//! A hard-coded design size for a widget geometry API (setFixedHeight,
+//! setFixedSize, a style-sheet px length, ...). Widget geometry is already
+//! in device-independent pixels, so the design size IS the logical size and
+//! no scaling is applied; Qt renders it at factor * designPixels physical
+//! pixels. Kept as the one seam every hard-coded size goes through so the
+//! logical-vs-physical contract lives in one place.
 inline int scaledPixels(int designPixels)
 {
-	return static_cast<int>(std::lround(designPixels * displayScaleFactor()));
+	return designPixels;
 }
 
-//! Inverse of scaledPixels(): converts a display size back to a design size.
+//! Inverse of scaledPixels(): a widget geometry value is already a logical
+//! (device-independent) size, so no unscaling is applied either. Kept next
+//! to scaledPixels() so a round trip stays visibly a pair.
 inline int unscaledPixels(int displayPixels)
 {
-	return static_cast<int>(std::lround(displayPixels / displayScaleFactor()));
+	return displayPixels;
 }
 
 } // namespace lmms::gui

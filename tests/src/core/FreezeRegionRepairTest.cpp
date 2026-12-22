@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 #include "ArrangementEdits.h"
@@ -208,6 +209,97 @@ private slots:
 		QVERIFY(track->frozenTakeSilencesSource(500));
 	}
 
+	//! BUG 14: a region take must end past its start. An inverted or empty window has no end boundary in
+	//! frozenTakeSilencesSource(), so the source would stay silent from the start onward. Such a take is
+	//! refused when it is made (freezeTo) and when a project carries it (loadFrozenTake).
+	void reversedRegionTakeIsRefusedWhenCreatedAndLoaded()
+	{
+		QTemporaryDir scratch;
+		QVERIFY(scratch.isValid());
+		SampleTrack* track = trackWithOneClip(scratch.path());
+		QVERIFY(track != nullptr);
+		const QString wav = taketest::writeToneWav(scratch.filePath(QStringLiteral("reversed.wav")), 330.0);
+
+		// Made: an inverted and an empty window are refused, and the track keeps its own clips.
+		QString why;
+		QVERIFY(!track->freezeTo(wav, 200, 100, {}, &why, true));
+		QVERIFY(!why.isEmpty());
+		QVERIFY(!track->freezeTo(wav, 50, 50, {}, &why, true));
+		QVERIFY(!track->isFrozen());
+		// A whole-track take has no region window, so it is still accepted.
+		QVERIFY2(track->freezeTo(wav, 0, 0, {}, &why, false), qPrintable(why));
+		track->unfreeze();
+
+		// Loaded: a project whose region take is inverted does not install the take.
+		QVERIFY2(track->freezeTo(wav, 10, 50, {}, &why, true), qPrintable(why));
+		QDomDocument doc;
+		QDomElement parent = doc.createElement(QStringLiteral("track"));
+		QDomElement element = track->saveState(doc, parent);
+		element.setAttribute(QStringLiteral("frozenStart"), QStringLiteral("200"));
+		element.setAttribute(QStringLiteral("frozenEnd"), QStringLiteral("100"));
+		Track* loaded = Track::create(element, Engine::getSong());
+		QVERIFY(loaded != nullptr);
+		QVERIFY2(!loaded->isFrozen(), "a region take that ends before it starts must not load");
+		QVERIFY2(!loaded->frozenTakeSilencesSource(250), "the source must not be silenced from the start onward");
+	}
+
+	//! BUG 11 (cluster 5412): a preset carries no frozen state (saveTrack returns before it), so loading one
+	//! must leave a frozen take, and the clips it muted, exactly as they were. Before the fix loadTrack()
+	//! cleared the take but nothing unmuted the clips, so the track went silent.
+	void loadingAPresetKeepsTheFrozenTakeAndItsMutedClips()
+	{
+		QTemporaryDir scratch;
+		QVERIFY(scratch.isValid());
+		SampleTrack* track = trackWithOneClip(scratch.path());
+		QVERIFY(track != nullptr);
+		const QString wav = taketest::writeToneWav(scratch.filePath(QStringLiteral("take.wav")), 330.0);
+
+		QDomDocument presetDoc;
+		QDomElement preset = presetDoc.createElement(QStringLiteral("instrumenttrack"));
+		track->savePreset(presetDoc, preset);  // taken while the track is not frozen
+
+		std::vector<std::pair<tick_t, tick_t>> cut;
+		const auto inside = arrangement::isolateRegion(track, 60, 120, &cut);
+		QCOMPARE(inside.size(), std::size_t{1});
+		QString why;
+		QVERIFY2(track->freezeTo(wav, 60, 120, asMuted(inside), &why, true), qPrintable(why));
+		QVERIFY(track->isFrozen());
+		QVERIFY(!noClipMuted(track));
+
+		track->loadPreset(preset);
+
+		QVERIFY2(track->isFrozen(), "loading a preset must not discard the frozen take");
+		QCOMPARE(track->frozenTake().startTicks, tick_t{60});
+		QCOMPARE(track->frozenTake().endTicks, tick_t{120});
+		QVERIFY2(!noClipMuted(track), "the clips the freeze muted must stay muted under the take");
+		track->unfreeze();
+		QVERIFY2(noClipMuted(track), "unfreeze must still release the clips");
+	}
+
+	//! Cluster 5428: freezeTo() over an existing take replaced the muted-clip record without releasing the clips
+	//! it named, so unfreezing the new take left the old freeze's clip muted for good.
+	void replacingAFreezeReleasesTheClipsTheOldOneMuted()
+	{
+		QTemporaryDir scratch;
+		QVERIFY(scratch.isValid());
+		SampleTrack* track = trackWithOneClip(scratch.path());
+		QVERIFY(track != nullptr);
+		const QString wav = taketest::writeToneWav(scratch.filePath(QStringLiteral("take.wav")), 330.0);
+
+		std::vector<std::pair<tick_t, tick_t>> cut;
+		const auto inside = arrangement::isolateRegion(track, 60, 120, &cut);
+		QCOMPARE(inside.size(), std::size_t{1});
+		QString why;
+		QVERIFY2(track->freezeTo(wav, 60, 120, asMuted(inside), &why, true), qPrintable(why));
+		QCOMPARE(track->frozenTake().mutedClips.size(), std::size_t{1});
+
+		// Freeze B (a whole-track take) replaces A and mutes nothing.
+		QVERIFY2(track->freezeTo(wav, 0, 200, {}, &why, false), qPrintable(why));
+		QVERIFY2(noClipMuted(track), "replacing a freeze must hand back the clips the old one muted");
+		track->unfreeze();
+		QVERIFY2(noClipMuted(track), "unfreezing the replacement must leave no clip muted");
+	}
+
 	//! A2: with a tempo map in force, the take's playback frames at the region's START and END equal the
 	//! frames the render actually cuts for those ticks (BounceInPlace::prepareRenderTracks' window) and the
 	//! timeline frames the tempo map gives; the one-rate arithmetic would be off by thousands of frames.
@@ -250,37 +342,41 @@ private slots:
 
 		// The playback side: where in the take the voice starts at the region's start and at its end.
 		AudioEngine* const audio = Engine::audioEngine();
-		const auto playbackFrame = [&](tick_t position) -> qint64 {
+		// The frames this pass renders: from the frame the render cut for this tick to the take's
+		// declared end (cluster 5418 - a take whose file runs past its end no longer plays to the
+		// file's end), so the length pins both where the pass starts and where it stops.
+		const auto playbackFrames = [&](tick_t position) -> qint64 {
 			if (!track->play(TimePos(position), audio->framesPerPeriod(), 0, -1)) { return -1; }
 			audio->renderNextPeriod();  // the queued voice joins the engine's handle list
-			qint64 frame = -1;
+			qint64 frames = -1;
 			for (PlayHandle* handle : audio->playHandles())
 			{
 				auto* voice = handle->type() == PlayHandle::Type::SamplePlayHandle
 					? static_cast<SamplePlayHandle*>(handle) : nullptr;
 				if (voice != nullptr && voice->isFromTrack(track) && voice->isFrozenTakePoolVoice())
 				{
-					frame = static_cast<qint64>(SampleBuffer::fromFile(wav)->size()) - voice->totalFrames();
+					frames = static_cast<qint64>(voice->totalFrames());
 				}
 			}
 			audio->removePlayHandlesOfTypes(track, PlayHandle::Type::SamplePlayHandle);
 			QTest::qWait(130);
 			QMetaObject::invokeMethod(song, "playbackPositionJumped", Qt::DirectConnection);
-			return frame;
+			return frames;
 		};
-		QCOMPARE(playbackFrame(regionStart), qint64{0});
-		// What the voice is actually fed, after the tempo event and at the last tick: the render's own frame
-		// offset for that tick (timeline frame minus the frame the render cut the region at).
+		// The render's own frame offset for that tick (timeline frame minus the frame the render cut
+		// the region at), which a pass that starts there does not render again.
 		const auto renderOffset = [&](tick_t tick) {
 			return static_cast<qint64>(std::llround(map.framesAtTick(tick, rate, globalTempo))) - renderStart;
 		};
-		QCOMPARE(playbackFrame(96), renderOffset(96));
-		QCOMPARE(playbackFrame(regionEnd - 1), renderOffset(regionEnd - 1));
+		QCOMPARE(playbackFrames(regionStart), renderLength);
+		// What the voice is actually fed, after the tempo event and at the last tick.
+		QCOMPARE(playbackFrames(96), renderLength - renderOffset(96));
+		QCOMPARE(playbackFrames(regionEnd - 1), renderLength - renderOffset(regionEnd - 1));
 		// The end is exclusive: the pass AT the take's end tick is not the take's, the last tick before it
-		// starts inside the rendered length, and the end tick itself maps to exactly the rendered length.
-		QCOMPARE(playbackFrame(regionEnd), qint64{-1});
-		const qint64 lastFrame = playbackFrame(regionEnd - 1);
-		QVERIFY2(lastFrame >= 0 && lastFrame < renderLength, qPrintable(QString::number(lastFrame)));
+		// still sounds, and the end tick itself maps to exactly the rendered length.
+		QCOMPARE(playbackFrames(regionEnd), qint64{-1});
+		const qint64 lastFrames = playbackFrames(regionEnd - 1);
+		QVERIFY2(lastFrames > 0 && lastFrames <= renderLength, qPrintable(QString::number(lastFrames)));
 		QCOMPARE(Track::frozenTakeSourceFrame(map, globalTempo, regionStart, regionEnd, rate,
 			Engine::framesPerTick(rate)), renderLength);
 		song->tempoMap().edit([](TempoMap& m) { m.clear(); return true; });
@@ -328,6 +424,7 @@ private slots:
 		SampleTrack* track = trackWithOneClip(scratch.path());
 		const QString wav = taketest::writeToneWav(scratch.filePath(QStringLiteral("t.wav")), 330.0);
 		constexpr tick_t takeStart = 24;
+		constexpr tick_t takeEnd = 190;
 		constexpr tick_t position = 96;
 		Song* const song = Engine::getSong();
 		TempoMapPublisher& publisher = song->tempoMap();
@@ -343,7 +440,7 @@ private slots:
 		};
 		if (mapBeforeFreeze) { activate(); }
 		QString why;
-		QVERIFY2(track->freezeTo(wav, takeStart, 190, {}, &why, true), qPrintable(why));
+		QVERIFY2(track->freezeTo(wav, takeStart, takeEnd, {}, &why, true), qPrintable(why));
 		if (!mapBeforeFreeze) { activate(); }
 
 		AudioEngine* const audio = Engine::audioEngine();
@@ -356,17 +453,25 @@ private slots:
 		QVERIFY2(track->play(TimePos(position), audio->framesPerPeriod(), 0, -1), "an exhausted read must still start the take");
 		publisher.setPinProbeForTest(nullptr);
 		const double first = rms(audio->renderNextPeriod());  // the master buffer lags one period
-		qint64 frame = -1;
+		qint64 frames = -1;
 		for (PlayHandle* handle : audio->playHandles())
 		{
 			auto* voice = handle->type() == PlayHandle::Type::SamplePlayHandle ? static_cast<SamplePlayHandle*>(handle) : nullptr;
-			if (voice != nullptr && voice->isFrozenTakePoolVoice()) { frame = static_cast<qint64>(SampleBuffer::fromFile(wav)->size()) - voice->totalFrames(); }
+			if (voice != nullptr && voice->isFrozenTakePoolVoice()) { frames = static_cast<qint64>(voice->totalFrames()); }
 		}
 		const int globalTempo = static_cast<int>(song->getTempo());
 		const double mapped = publisher.map().framesAtTick(position, 44100, globalTempo)
 			- publisher.map().framesAtTick(takeStart, 44100, globalTempo);
 		QVERIFY(std::abs(mapped - (position - takeStart) * Engine::framesPerTick(44100)) > 1000.0);
-		QCOMPARE(frame, static_cast<qint64>(std::llround(mapped)));
+		// The pass runs from that mapped start to the take's declared end - or to the end of its file
+		// when the take is longer than the audio it holds (cluster 5418) - so its length is what
+		// proves where on the map the take was started.
+		const double fileFrames = static_cast<double>(taketest::kRate) * taketest::kSeconds;
+		const double takeLength = std::min(fileFrames, publisher.map().framesAtTick(takeEnd, 44100, globalTempo)
+			- publisher.map().framesAtTick(takeStart, 44100, globalTempo));
+		QVERIFY2(std::abs(static_cast<double>(frames) - (takeLength - mapped)) <= 1.0,
+			qPrintable(QStringLiteral("the pass ran %1 frames; the map gives %2 from its start")
+				.arg(frames).arg(takeLength - mapped)));
 		const double level = std::max(first, rms(audio->renderNextPeriod()));
 		QVERIFY2(level > 0.01, qPrintable(QStringLiteral("the take was silent: %1").arg(level)));
 		audio->removePlayHandlesOfTypes(track, PlayHandle::Type::SamplePlayHandle);
@@ -488,6 +593,37 @@ private slots:
 		control::ProjectAssetScan after;
 		QVERIFY(control::controlScanProjectAssets(project, &after, &error));
 		QCOMPARE(after.missingCount(), 0);
+	}
+
+	//! A saved take can start below tick 0 (parseTick takes the whole tick_t range) and transport.seek reaches
+	//! tick 0x7fffffff. The span between them is 2^31 ticks, past tick_t, so the no-tempo-map pass must map it
+	//! wide and find the pass past the take's audio: no voice is queued. Subtracted in tick_t, the span wraps to
+	//! a negative source frame that passes the end check and queues a voice from it.
+	void negativeTakeStartAndHugeSeekDoNotWrapTheSourceFrame()
+	{
+		QTemporaryDir scratch;
+		QVERIFY(scratch.isValid());
+		SampleTrack* track = trackWithOneClip(scratch.path());
+		const QString wav = taketest::writeToneWav(scratch.filePath(QStringLiteral("t.wav")), 330.0);
+		const TempoMap map = Engine::getSong()->tempoMap().map();
+		QVERIFY2(!map.active() || map.empty(), "the fixture must take the no-tempo-map path");
+
+		constexpr tick_t takeStart = -1;
+		constexpr tick_t hugeSeek = std::numeric_limits<tick_t>::max();  // transport.seek's top tick, 0x7fffffff
+		QString why;
+		// A whole-track take (end <= start): the track's pass is the take's alone, so play() reports the take's result.
+		QVERIFY2(track->freezeTo(wav, takeStart, takeStart, {}, &why, false), qPrintable(why));
+		AudioEngine* const audio = Engine::audioEngine();
+		const bool queued = track->play(TimePos(hugeSeek), audio->framesPerPeriod(), 0, -1);
+		audio->removePlayHandlesOfTypes(track, PlayHandle::Type::SamplePlayHandle);
+		QVERIFY2(!queued, "a pass past the take's audio queued a voice from a wrapped source frame");
+
+		// A pass refused for lying past the take's audio must release its pass latch, as the window check does: the
+		// next pass inside the take still plays, with no playback jump and no re-freeze in between. A wrapped pass
+		// takes the voice branch instead, which leaves the latch set and blocks that next pass.
+		const bool next = track->play(TimePos(10), audio->framesPerPeriod(), 0, -1);
+		audio->removePlayHandlesOfTypes(track, PlayHandle::Type::SamplePlayHandle);
+		QVERIFY2(next, "the pass after a refused pass past the take's audio was blocked by its latch");
 	}
 };
 

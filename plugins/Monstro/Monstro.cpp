@@ -698,6 +698,10 @@ inline void MonstroSynth::updateModulators(float * env1, float * env2, float * l
 
 	for( int i = 0; i < 2; ++i )
 	{
+		// the random modes take their period in whole frames; a rate under one frame
+		// (0.1 ms at 8 kHz) would truncate to zero and divide by it, so it is held at one
+		const int lfoPeriod = std::max( 1, static_cast<int>( m_lfo_rate[i] ) );
+
 		switch( m_lfovalue[i] )
 		{
 			case WAVE_SINE:
@@ -766,7 +770,7 @@ inline void MonstroSynth::updateModulators(float * env1, float * env2, float * l
 			case WAVE_RANDOM:
 				for( f_cnt_t f = 0; f < frames; ++f )
 				{
-					if( ( tfp + f ) % static_cast<int>( m_lfo_rate[i] ) == 0 ) m_lfo_last[i] = Oscillator::noiseSample( 0.0f );
+					if( ( tfp + f ) % lfoPeriod == 0 ) m_lfo_last[i] = Oscillator::noiseSample( 0.0f );
 					lfo[i][f] = m_lfo_last[i];
 					m_lfo_phase[i] += m_lfo_inc[i];
 				}
@@ -774,7 +778,7 @@ inline void MonstroSynth::updateModulators(float * env1, float * env2, float * l
 			case WAVE_RANDOM_SMOOTH:
 				for( f_cnt_t f = 0; f < frames; ++f )
 				{
-					const f_cnt_t tm = ( tfp + f ) % static_cast<int>( m_lfo_rate[i] );
+					const f_cnt_t tm = ( tfp + f ) % lfoPeriod;
 					if( tm == 0 )
 					{
 						m_lfo_last[i] = m_lfo_next[i];
@@ -1044,8 +1048,13 @@ MonstroInstrument::MonstroInstrument( InstrumentTrack * _instrument_track ) :
 	connect( Engine::audioEngine(), SIGNAL( sampleRateChanged() ), this, SLOT( updateSamplerate() ) );
 
 	m_fpp = Engine::audioEngine()->framesPerPeriod();
+	// cluster new-p20-86: one scratch slot per render context, plus one for the caller that is not
+	// on a render thread - the control side and the tests. That is the rule MixerChannel already
+	// follows for the same render slots (m_inputPartials, cluster new-p10-249). With only one slot
+	// per render context, a voice rendered off a render job while every context held a lease found
+	// none, returned before rendering, and lost that period's audio and its state advance.
 	m_modulationScratchCount = static_cast<std::size_t>(
-		std::max(1, Engine::audioEngine()->renderThreadCount()));
+		std::max(1, Engine::audioEngine()->renderThreadCount())) + 1;
 	m_modulationScratch = std::make_unique<ModulationScratch[]>(m_modulationScratchCount);
 	for (std::size_t slot = 0; slot < m_modulationScratchCount; ++slot)
 	{
@@ -1082,6 +1091,8 @@ void MonstroInstrument::playNoteImpl(NotePlayHandle* nph, std::span<SampleFrame>
 			break;
 		}
 	}
+	// cluster new-p20-86: report the lease attempt to a probe a test installs (null in production).
+	if (auto probe = voiceScratchProbe()) { probe(scratch != nullptr); }
 	if (scratch == nullptr) { return; }
 
 	if (!nph->m_pluginData)
@@ -1357,8 +1368,11 @@ QString MonstroInstrument::nodeName() const
 
 float MonstroInstrument::desiredReleaseTimeMs() const
 {
-	const auto maxEnvelope = std::max(m_env1_rel, m_env2_rel);
-	return std::max(1.5f, maxEnvelope);
+	// m_env1_rel / m_env2_rel are per-sample envelope increments
+	// (1 / (ms / 1000) / rate), not durations: report the configured
+	// release time the envelopes were derived from.
+	const auto maxReleaseMs = std::max(m_env1Rel.value(), m_env2Rel.value());
+	return std::max(1.5f, maxReleaseMs);
 }
 
 gui::PluginView* MonstroInstrument::instantiateView( QWidget * _parent )

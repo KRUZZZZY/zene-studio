@@ -111,8 +111,10 @@ Shape:
   always re-scanned.
 * Failure tolerance is the contract: a missing file, an unreadable file, invalid JSON, a wrong
   format version or an individually malformed record all degrade to a full scan — `load()` returns
-  false and the cache stays empty. `save()` writes through `QSaveFile`, so a failed write leaves the
-  previous cache intact. Nothing in the discovery result depends on the cache file's state; it only
+  false and the cache stays empty. A file larger than 64 MiB (`s_maxCacheFileBytes`) is refused
+  before it is read, and `save()` refuses to write one, so a cache `load()` cannot read back is never
+  left on disk. `save()` writes through `QSaveFile`, so a failed write leaves the previous cache
+  intact. Nothing in the discovery result depends on the cache file's state; it only
   decides how much work a scan repeats.
 
 ### 2.2 Where discovery changes — `src/core/PluginFactory.cpp`
@@ -126,8 +128,9 @@ Shape:
    candidate set, counted, and remembered in `ScanStats.quarantinedPaths` /
    `quarantinedReasons` — the "what did you skip and why" report;
 4. **planning pass**: each remaining file is either *loaded* (no record, a changed record, or a
-   record that cannot be rebuilt faithfully), *served from the cache*, or *skipped* (remembered as
-   `not-a-plugin` / `load-failed`);
+   record that cannot be rebuilt faithfully, or a remembered `load-failed`: its cause, such as a
+   missing dependency, can be fixed without changing the file's fingerprint), *served from the
+   cache*, or *skipped* (remembered as `not-a-plugin`);
 5. the cheap pre-load pass (still there, unchanged in shape) covers only the files this run loads;
 6. the resolve loop: cache-served entries get a rebuilt descriptor and a `QLibrary` that is
    **pointed at the file but not loaded**; everything else takes the original code path verbatim and
@@ -208,10 +211,13 @@ Every line of the new code runs on the thread that calls `PluginFactory::discove
 
 `plugin.scan_start` runs the same scan without blocking the window: the run marks itself active, shows
 itself in the task area and returns BEFORE touching a directory or a library - the first turn plans the
-candidate files, each following pre-load turn loads ONE library, and each scan turn scans ONE file
-(`PluginFactoryBackgroundScan.cpp`), committing the staged catalogue only when the last file is done.
-The chunks and every control handler run on the same main thread (§2.5), so there is no worker thread, no
-mutex and nothing for the audio thread to meet - the realtime argument above holds unchanged, and the
+candidate files, each following pre-load turn hands ONE library's load to a pool worker, and each scan turn
+scans ONE file (`PluginFactoryBackgroundScan.cpp`), committing the staged catalogue only when the last file is done.
+The chunks and every control handler run on the same main thread (§2.5). The worker (Q050-010) gets the path and
+nothing of the factory: it calls `QLibrary::load()` and reports with a queued call that names its run, so no member
+needs a lock, a cancel during a load ends the run at once, and the report of an ended run is dropped. A static
+initialiser in a plug-in therefore runs on that worker when the background run is the first to load the library.
+Nothing here meets the audio thread - the realtime argument above holds unchanged, and the
 task, the active status and `plugin.scan_cancel` exist before the first potentially slow plug-in load.
 Three deliberate differences from the synchronous run: the quarantine list is snapshotted when the run
 plans (its first turn, after the start returns - an edit made before that takes effect, one made later

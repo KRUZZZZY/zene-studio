@@ -25,6 +25,9 @@
 #ifndef LMMS_GUI_MIXER_SENDS_BANNER_H
 #define LMMS_GUI_MIXER_SENDS_BANNER_H
 
+#include <QList>
+#include <QPair>
+#include <QString>
 #include <QWidget>
 
 #include "lmms_export.h"
@@ -64,7 +67,9 @@ private:
 	QLabel* m_message;
 	QComboBox* m_picker;
 	QPushButton* m_exit;
-	QString m_pickerSignature;  //!< what the picker was last filled from (ids and names)
+	//!< what the picker was last filled from: (channel id, name) pairs. Structured, not a
+	//!< delimited string, so a name containing "=...;..." cannot impersonate another entry.
+	QList<QPair<QString, QString>> m_pickerEntries;
 };
 
 } // namespace lmms::gui

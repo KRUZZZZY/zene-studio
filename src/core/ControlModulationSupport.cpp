@@ -199,7 +199,10 @@ QJsonObject modulationSourceJson(const ModulatorSource& source)
 	if (source.shape == ModulationShape::Steps)
 	{
 		QJsonArray steps;
-		for (int i = 0; i < source.stepCount; ++i) { steps.append(static_cast<double>(source.steps[static_cast<std::size_t>(i)])); }
+		// Bounded to the array: this also serializes project-loaded state, so
+		// an oversized stepCount must not read past steps[] here either.
+		const int count = std::clamp(source.stepCount, 0, ModulatorSource::MaxSteps);
+		for (int i = 0; i < count; ++i) { steps.append(static_cast<double>(source.steps[static_cast<std::size_t>(i)])); }
 		out.insert(QStringLiteral("steps"), steps);
 	}
 	if (source.shape == ModulationShape::Envelope) { out.insert(QStringLiteral("attack"), static_cast<double>(source.attack)); }

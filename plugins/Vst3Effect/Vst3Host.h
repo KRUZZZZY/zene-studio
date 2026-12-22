@@ -30,6 +30,7 @@
 #include <functional>
 #include <memory>
 #include <cstddef>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -37,11 +38,13 @@
 #include <QString>
 
 #include "PluginHostChunking.h"
+#include "PluginParamGesture.h"
 #include "Vst3BusMap.h"
 #include "Vst3MidiQueue.h"
 #include "Vst3ParamDescriptor.h"
 
 namespace Steinberg::Vst { class IEditController; }
+namespace lmms { enum class PluginWindowSystem; }  // PluginWindowSystem.h
 
 namespace lmms::vst3
 {
@@ -172,6 +175,11 @@ public:
 	 *  bus indexes - and re-reads the layout. GUI thread, and only while not prepared (VST3 activates
 	 *  buses on an inactive component). False when the component refuses one. */
 	auto activateOutputBuses(int upTo) -> bool;
+	/*! Switches output bus @a bus off again - the undo of a route that activated it, cluster new-p8-90 -
+	 *  and re-reads the layout. GUI thread, and only while not prepared (like activateOutputBuses). Any bus
+	 *  can go off, whatever later buses are active: the undo restores the activation from before the route.
+	 *  True when the bus is off already; false when the component refuses or the bus does not exist. */
+	auto deactivateOutputBuses(int bus) -> bool;
 	/*! 0.5.0 MX-120: reads the note-expression types the plug-in declares on its event input bus
 	 *  (INoteExpressionController, channel 0). GUI thread; none when it has no such controller. */
 	void refreshNoteExpressions();
@@ -208,6 +216,8 @@ public:
 	void setParamNormalized(std::uint32_t id, float normalized);
 	//! Lock free, any thread
 	auto paramNormalized(std::uint32_t id) const -> float;
+	//! Lock free, GUI thread only: the editor's gesture reports since the last call, and the value (Q050-214)
+	void readParamEdits(std::uint32_t id, PluginParamGesture::Edits* edits);
 	//! -1 if the plug-in has no such parameter
 	auto paramIndex(std::uint32_t id) const -> int;
 	//! GUI thread: also informs the edit controller (GUI-side value mirror)
@@ -237,6 +247,27 @@ public:
 
 	void setTempo(double bpm);
 	void setTransportPlaying(bool playing);
+	//! Audio thread. Where the block being rendered starts on the project timeline, in frames -
+	//! not a count of the frames this host has processed.
+	/**
+	 * VST3 reads ProcessContext::projectTimeSamples as the project's own position, and the
+	 * interface documents it as ALWAYS valid (ivstprocesscontext.h:124), so this is the one field
+	 * this call fills: the position of the block's first frame, which the engine captured before the
+	 * song advanced for the period. Without it the field carried the host's own counter - the frames
+	 * processed since prepare(), reset by every prepare() - so a transport-synced plug-in was told a
+	 * position unrelated to the song (cluster 5458).
+	 *
+	 * ProcessContext::continousTimeSamples is NOT filled from it and kContTimeValid is NOT set: that
+	 * field means "project time, without loop" (ivstprocesscontext.h:127), and this host has one
+	 * clock - the project timeline, which follows the loop - so a plug-in trusting the flag would
+	 * see the continuous clock jump BACKWARDS at a loop wrap. The optional field keeps the host's own
+	 * frame count, exactly as it always did, and stays unmarked.
+	 *
+	 * The value is only used until the next prepare(): a re-prepared plug-in is not handed the
+	 * position of the activation before it. A host that never calls this keeps the old behaviour -
+	 * projectTimeSamples carries the counter too - and sets no sample-time validity flag.
+	 */
+	void setTransportPosition(std::int64_t projectTimeSamples);
 
 	//! Audio thread. `inputs`/`outputs` hold `numInputs`/`numOutputs` planar
 	//! channels of `frames` samples each.
@@ -285,14 +316,28 @@ public:
 	//! Test-only: sample offset of that chunk's event @a index, or -1 when there is none. A VST3
 	//! event offset is always in [0, chunk length).
 	auto lastChunkEventOffset(int index) const -> int;
+	//! Test-only: how many parameters the LAST process() call sent the plug-in a change for.
+	auto lastParameterChangeCount() const -> int;
+	/*! Test-only: the latency latency() reports instead of the plug-in's own (nullopt restores the
+	 * plug-in's answer). A VST3 fixture that has no latency of its own cannot otherwise drive the
+	 * kLatencyChanged path, whose whole subject is the value read back after the report. */
+	void setReportedLatencyForTest(std::optional<std::uint32_t> frames);
+	/*! Test-only: deliver the plug-in's kLatencyChanged the way the plug-in does - through the
+	 * component handler's callback - on the CALLING thread, so a test can raise it from a thread
+	 * that is not the GUI thread (the audio thread is one such thread). */
+	void raiseLatencyChangedForTest();
 #endif
 
 	//! GUI thread: plug-in rendered string for a normalized value
 	auto paramDisplayValue(std::uint32_t id, float normalized) const -> QString;
 
 	// ---- R4.2: the plug-in's own editor (Vst3EditorSession.h) --------------------------
-	//! Main thread: attach the plug-in's editor to @a parentWindow (an X11 window id).
+	//! Main thread: attach the plug-in's editor to @a parentWindow - the platform's native window
+	//! (Q050-490: an X11 window id, an HWND or an NSView*, whatever QWidget::winId() gives there).
 	auto openEditor(void* parentWindow, QString* error) -> bool;
+	//! Q050-490: the window system the next openEditor() embeds in, instead of the running one, so a
+	//! test proves the Windows and macOS selection on any machine. Nothing in the product calls it.
+	void setEditorWindowSystem(PluginWindowSystem system);
 	void closeEditor();
 	auto editorOpen() const -> bool;
 	auto resizeEditor(int width, int height) -> bool;
@@ -314,6 +359,7 @@ private:
 	//! reset explicitly in the destructor before the controller is released.
 	std::unique_ptr<Vst3EditorSession> m_editor;
 	double m_editorScale = 1.0;
+	std::optional<PluginWindowSystem> m_editorWindowSystem;
 };
 
 } // namespace lmms::vst3

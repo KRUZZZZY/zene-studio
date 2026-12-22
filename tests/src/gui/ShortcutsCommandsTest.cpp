@@ -29,7 +29,11 @@
 
 #include <QtTest>
 
+#include <QAction>
+#include <QFileInfo>
 #include <QJsonArray>
+#include <QJsonDocument>
+#include <QMap>
 #include <QTemporaryDir>
 
 #include "ControlRegistry.h"
@@ -71,6 +75,21 @@ Row binding(const QString& id)
 	return {};
 }
 
+//! The first binding of @a command, as shortcuts.list reports it (the command, not a menu path, is stable).
+Row commandBinding(const QString& command)
+{
+	for (const QJsonValue& value : run(QStringLiteral("shortcuts.list")).result.value(QStringLiteral("bindings")).toArray())
+	{
+		const QJsonObject row = value.toObject();
+		if (row.value(QStringLiteral("command")).toString() == command)
+		{
+			return {row.value(QStringLiteral("id")).toString(), row.value(QStringLiteral("keys")).toString(),
+				row.value(QStringLiteral("default")).toString(), row.value(QStringLiteral("overridden")).toBool()};
+		}
+	}
+	return {};
+}
+
 //! Two real actions that carry a key of their own - the ones these cases rebind.
 QPair<Row, Row> twoBoundActions()
 {
@@ -86,6 +105,16 @@ QPair<Row, Row> twoBoundActions()
 	}
 	if (ids.size() != 2) { return {}; }
 	return {binding(ids.at(0).toString()), binding(ids.at(1).toString())};
+}
+
+//! Disables the main window's action named @a text, as an empty undo or redo stack leaves it; false if none.
+bool greyOutEditAction(const QString& text)
+{
+	for (QAction* action : gui::getGUI()->mainWindow()->findChildren<QAction*>())
+	{
+		if (action->text() == text) { action->setEnabled(false); return true; }
+	}
+	return false;
 }
 
 bool listed(QJsonArray array, const QString& id)
@@ -110,6 +139,8 @@ private slots:
 		QVERIFY(gui::getGUI() != nullptr);
 		ControlRegistry::setReady(true);
 		gui::getGUI()->mainWindow()->show();
+		QVERIFY(QTest::qWaitForWindowExposed(gui::getGUI()->mainWindow()));
+		QTest::qWait(100);
 	}
 
 	void cleanupTestCase()
@@ -206,6 +237,79 @@ private slots:
 		QVERIFY2(!after.overridden, "a value that is not key text was counted as an override");
 	}
 
+	//! Q050-202: the four shipped maps apply to real menu actions, each leaves a recoverable
+	//! safety copy, and export/import round-trips every one.
+	void theShippedMapsApplyRoundTripAndLeaveABackup()
+	{
+		const ControlResult presets = run(QStringLiteral("shortcuts.preset_list"));
+		QVERIFY2(presets.ok, qPrintable(presets.errorMessage));
+		QCOMPARE(presets.result.value(QStringLiteral("count")).toInt(), 4);
+		QStringList ids;
+		for (const QJsonValue& value : presets.result.value(QStringLiteral("presets")).toArray())
+		{
+			ids << value.toObject().value(QStringLiteral("preset")).toString();
+		}
+		QCOMPARE(ids, (QStringList{QStringLiteral("accessibility"), QStringLiteral("ableton-live"),
+			QStringLiteral("fl-studio"), QStringLiteral("logic-pro")}));
+
+		for (const QString& id : ids)
+		{
+			QVERIFY(run(QStringLiteral("shortcuts.reset")).ok);
+			const ControlResult applied = run(QStringLiteral("shortcuts.preset_apply"), {{QStringLiteral("preset"), id}});
+			QVERIFY2(applied.ok, qPrintable(applied.errorMessage));
+			const QString backup = applied.result.value(QStringLiteral("backup")).toString();
+			QVERIFY2(!backup.isEmpty() && QFileInfo::exists(backup), qPrintable(backup));
+			QVERIFY(applied.result.value(QStringLiteral("imported")).toInt() > 0);
+			QVERIFY(applied.result.value(QStringLiteral("invalid")).toArray().isEmpty());
+			const QMap<QString, QString> expectedKeys{{QStringLiteral("accessibility"), QStringLiteral("Ctrl+R")},
+				{QStringLiteral("ableton-live"), QStringLiteral("F9")}, {QStringLiteral("fl-studio"), QStringLiteral("R")},
+				{QStringLiteral("logic-pro"), QStringLiteral("R")}};
+			QCOMPARE(commandBinding(QStringLiteral("transport.record")).keys, expectedKeys.value(id));
+
+			// The safety copy restores the map the preset replaced.
+			QVERIFY(run(QStringLiteral("shortcuts.import"), {{QStringLiteral("file"), backup},
+				{QStringLiteral("replace"), true}}).ok);
+			QCOMPARE(commandBinding(QStringLiteral("transport.record")).keys, commandBinding(QStringLiteral("transport.record")).defaults);
+
+			// Export and re-import the preset itself: the bindings survive unchanged.
+			QVERIFY(run(QStringLiteral("shortcuts.preset_apply"), {{QStringLiteral("preset"), id}}).ok);
+			const QString exported = m_home.filePath(QStringLiteral("%1.json").arg(id));
+			QVERIFY(run(QStringLiteral("shortcuts.export"), {{QStringLiteral("file"), exported}}).ok);
+			QVERIFY(run(QStringLiteral("shortcuts.reset")).ok);
+			QVERIFY(run(QStringLiteral("shortcuts.import"), {{QStringLiteral("file"), exported},
+				{QStringLiteral("replace"), true}}).ok);
+			QCOMPARE(commandBinding(QStringLiteral("transport.record")).keys, expectedKeys.value(id));
+		}
+		QVERIFY(run(QStringLiteral("shortcuts.preset_apply"), {{QStringLiteral("preset"), QStringLiteral("no-such-map")}}).errorKind
+			== ControlErrorKind::NotFound);
+	}
+
+	//! cluster gui-1203: Edit > Undo and Redo declare control.undo / control.redo, so every shipped map finds
+	//! them: both are mapped, none is reported unknown, and shortcuts.list names the command on their rows.
+	void everyShippedMapFindsUndoAndRedo()
+	{
+		QVERIFY2(greyOutEditAction(QStringLiteral("Undo")) && greyOutEditAction(QStringLiteral("Redo")),
+			"the Edit menu has no Undo / Redo action");  // a fresh project: nothing to undo or redo
+		for (const QString& command : {QStringLiteral("control.undo"), QStringLiteral("control.redo")})
+		{
+			QVERIFY2(!commandBinding(command).id.isEmpty(),
+				qPrintable(QStringLiteral("shortcuts.list has no row for %1").arg(command)));
+		}
+		for (const QString& id : {QStringLiteral("accessibility"), QStringLiteral("ableton-live"),
+			QStringLiteral("fl-studio"), QStringLiteral("logic-pro")})
+		{
+			QVERIFY(run(QStringLiteral("shortcuts.reset")).ok);
+			const ControlResult applied = run(QStringLiteral("shortcuts.preset_apply"), {{QStringLiteral("preset"), id}});
+			QVERIFY2(applied.ok, qPrintable(applied.errorMessage));
+			const QJsonArray unknown = applied.result.value(QStringLiteral("unknown")).toArray();
+			QVERIFY2(unknown.isEmpty(), qPrintable(id + QStringLiteral(" left unknown: ")
+				+ QJsonDocument(unknown).toJson(QJsonDocument::Compact)));
+			const QJsonArray mapped = applied.result.value(QStringLiteral("mapped")).toArray();
+			QVERIFY2(listed(mapped, QStringLiteral("control.undo")) && listed(mapped, QStringLiteral("control.redo")),
+				qPrintable(id + QStringLiteral(" did not map Undo and Redo")));
+		}
+	}
+
 	//! BUG 7 (cluster 4014): an id no menu has is refused, not reported as a reset of nothing.
 	void resettingAnActionNoMenuHasIsRefused()
 	{
@@ -237,6 +341,82 @@ private slots:
 		QVERIFY(!binding(two.second.id).overridden);
 		QCOMPARE(binding(two.first.id).keys, two.first.defaults);
 		QCOMPARE(binding(two.second.id).keys, two.second.defaults);
+	}
+
+	//! Menu rows pass an explicit empty scope; the command schema must still accept the menu map.
+	void anExplicitEmptyScopeCanRebindAMenuAction()
+	{
+		const QPair<Row, Row> two = twoBoundActions();
+		QVERIFY(!two.first.id.isEmpty());
+		const QString chosen = QStringLiteral("Ctrl+Alt+F8");
+		const ControlResult set = run(QStringLiteral("shortcuts.set"), {{QStringLiteral("id"), two.first.id},
+			{QStringLiteral("scope"), QString()}, {QStringLiteral("keys"), chosen}});
+		QVERIFY2(set.ok, qPrintable(set.errorMessage));
+		QCOMPARE(binding(two.first.id).keys, chosen);
+		const ControlResult reset = run(QStringLiteral("shortcuts.reset"), {{QStringLiteral("id"), two.first.id},
+			{QStringLiteral("scope"), QString()}});
+		QVERIFY2(reset.ok, qPrintable(reset.errorMessage));
+		QCOMPARE(binding(two.first.id).keys, two.first.defaults);
+	}
+
+	//! Q050-055.1 x Q050-202: a shipped preset maps menu actions only, so a panel binding survives
+	//! it and its undo, and the preset's safety copy carries the panel map so it restores that too.
+	void aPresetKeepsPanelBindingsAndItsBackupCarriesThem()
+	{
+		const QJsonArray arranger = run(QStringLiteral("shortcuts.list"), {{QStringLiteral("scope"), QStringLiteral("arranger")}})
+			.result.value(QStringLiteral("bindings")).toArray();
+		QVERIFY(!arranger.isEmpty());
+		const QString id = arranger.first().toObject().value(QStringLiteral("id")).toString();
+		const QString chosen = QStringLiteral("Ctrl+Alt+F7");
+		const auto panelKeys = [&id] {
+			for (const QJsonValue& value : run(QStringLiteral("shortcuts.list"), {{QStringLiteral("scope"), QStringLiteral("arranger")}})
+				.result.value(QStringLiteral("bindings")).toArray())
+			{
+				if (value.toObject().value(QStringLiteral("id")).toString() == id) { return value.toObject().value(QStringLiteral("keys")).toString(); }
+			}
+			return QString();
+		};
+		QVERIFY(run(QStringLiteral("shortcuts.set"), {{QStringLiteral("id"), id}, {QStringLiteral("scope"), QStringLiteral("arranger")},
+			{QStringLiteral("keys"), chosen}}).ok);
+
+		const ControlResult applied = run(QStringLiteral("shortcuts.preset_apply"), {{QStringLiteral("preset"), QStringLiteral("ableton-live")}});
+		QVERIFY2(applied.ok, qPrintable(applied.errorMessage));
+		QVERIFY2(panelKeys() == chosen, qPrintable(QStringLiteral("the preset left the arranger binding on '%1'").arg(panelKeys())));
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(panelKeys(), chosen);
+
+		QVERIFY(run(QStringLiteral("shortcuts.reset")).ok);
+		QVERIFY(panelKeys() != chosen);
+		QVERIFY(run(QStringLiteral("shortcuts.import"), {{QStringLiteral("file"), applied.result.value(QStringLiteral("backup")).toString()},
+			{QStringLiteral("replace"), true}}).ok);
+		QVERIFY2(panelKeys() == chosen, "the preset's safety copy did not restore the panel binding");
+	}
+
+	//! cluster gui-1211: a same-scope clash refusal names BOTH commands - the one that already
+	//! holds the key and the destination the user tried to bind - so the conflict can be resolved
+	//! from the message alone. The forced move still lands on the destination only.
+	void aClashRefusalNamesBothCommands()
+	{
+		const QPair<Row, Row> two = twoBoundActions();
+		QVERIFY(!two.first.id.isEmpty() && !two.second.id.isEmpty());
+		const QString key = QStringLiteral("Ctrl+Alt+F9");
+		QVERIFY(run(QStringLiteral("shortcuts.set"), {{QStringLiteral("id"), two.first.id}, {QStringLiteral("keys"), key}}).ok);
+		const ControlResult refused = run(QStringLiteral("shortcuts.set"), {{QStringLiteral("id"), two.second.id}, {QStringLiteral("keys"), key}});
+		QVERIFY2(!refused.ok, "the same-scope clash was accepted without being resolved");
+		QCOMPARE(refused.errorKind, ControlErrorKind::Refused);
+		QVERIFY2(refused.errorMessage.contains(two.first.id),
+			qPrintable(QStringLiteral("the refusal does not name the existing holder '%1': %2").arg(two.first.id, refused.errorMessage)));
+		QVERIFY2(refused.errorMessage.contains(two.second.id),
+			qPrintable(QStringLiteral("the refusal does not name the destination '%1': %2").arg(two.second.id, refused.errorMessage)));
+		QVERIFY2(refused.errorMessage.contains(key),
+			qPrintable(QStringLiteral("the refusal does not name the key: %1").arg(refused.errorMessage)));
+		QCOMPARE(binding(two.first.id).keys, key);
+		QVERIFY(binding(two.second.id).keys != key);
+		const ControlResult forced = run(QStringLiteral("shortcuts.set"), {{QStringLiteral("id"), two.second.id},
+			{QStringLiteral("keys"), key}, {QStringLiteral("force"), true}});
+		QVERIFY2(forced.ok, qPrintable(forced.errorMessage));
+		QCOMPARE(binding(two.second.id).keys, key);
+		QVERIFY(binding(two.first.id).keys != key);
 	}
 };
 

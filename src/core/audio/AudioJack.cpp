@@ -164,7 +164,7 @@ void AudioJack::restartAfterZombified()
 
 AudioJack* AudioJack::addMidiClient(MidiJack* midiClient)
 {
-	if (m_client == nullptr) { return nullptr; }
+	if (!publishesMidiClients()) { return nullptr; }
 
 	m_midiClient = midiClient;
 
@@ -205,7 +205,9 @@ bool AudioJack::initJackClient()
 	// set buffer-size callback
 	jack_set_buffer_size_callback(m_client,
 		[](jack_nframes_t nframes, void* udata) -> int {
-			static_cast<AudioJack*>(udata)->resizeInputBuffer(nframes);
+			auto* self = static_cast<AudioJack*>(udata);
+			self->resizeInputBuffer(nframes);
+			self->queueRecordingLatencyRefresh();
 			return 0;
 		},
 		this);
@@ -215,6 +217,9 @@ bool AudioJack::initJackClient()
 
 	// set shutdown-callback
 	jack_on_shutdown(m_client, shutdownCallback, this);
+
+	// Q050-074.2: the server's xruns, counted for the diagnostics
+	jack_set_xrun_callback(m_client, xrunCallback, this);
 
 	if (jack_get_sample_rate(m_client) != sampleRate()) { setSampleRate(jack_get_sample_rate(m_client)); }
 
@@ -263,6 +268,20 @@ void AudioJack::resizeInputBuffer(jack_nframes_t nframes)
 {
 	prepareCapture(static_cast<f_cnt_t>(nframes));
 	m_captureWide.assign(static_cast<std::size_t>(nframes) * static_cast<std::size_t>(m_inputChannels), 0.f);
+}
+
+
+void AudioJack::queueRecordingLatencyRefresh()
+{
+	// Cluster 4599 (round 2): the server renegotiated the period under a running engine, so the capture
+	// block the round trip adds (captureBlockFrames()) just changed. JACK calls this from its buffer-size
+	// callback, where the engine must not be touched, so the re-read is posted to this object's thread -
+	// the control thread - and is dropped with the device if that thread never gets to it. Nothing is
+	// added to the process callback, which never calls this.
+	if (audioEngine() == nullptr) { return; }
+	QMetaObject::invokeMethod(this, [this] {
+		if (AudioEngine* engine = audioEngine()) { engine->refreshRecordingLatency(); }
+	}, Qt::QueuedConnection);
 }
 
 void AudioJack::attemptToConnect(size_t index, const char *lmms_port_type, const char *source_port, const char *destination_port)
@@ -411,6 +430,11 @@ void AudioJack::renamePort(AudioBusHandle* port)
 int AudioJack::processCallback(jack_nframes_t nframes)
 {
 	crashreporter::installAlternateStackForCurrentThread();
+	// Open for the whole callback, whether or not the device runs: stopProcessing() waits for it, so
+	// no render or capture publish from this callback is still running once a stop has returned.
+	// JACK keeps the callback alive while the client is active, and a stopped device keeps its client
+	// active so that a restore reuses it (cluster new-p14-402).
+	const CallbackScope callback(*this);
 	// do midi processing first so that midi input can
 	// add to the following sound processing
 	if (m_midiClient && nframes > 0)
@@ -463,8 +487,9 @@ int AudioJack::processCallback(jack_nframes_t nframes)
 	// publisher (AudioDevice::publishCaptured), which feeds the N-channel path, the stereo
 	// bus and the capture counter - the stereo copy that indexed a SampleFrame per port
 	// (BUGS_FOUND 10.11) is gone with it.
+	// Only while running: a stopped device stages no input, and a restore discards what it staged.
 	const int width = static_cast<int>(m_inputPorts.size());
-	if (m_captureWide.size() >= static_cast<std::size_t>(nframes) * static_cast<std::size_t>(width))
+	if (isRunning() && m_captureWide.size() >= static_cast<std::size_t>(nframes) * static_cast<std::size_t>(width))
 	{
 		for (int c = 0; c < width; ++c)
 		{
@@ -490,10 +515,24 @@ int AudioJack::staticProcessCallback(jack_nframes_t nframes, void* udata)
 
 
 
+int AudioJack::xrunCallback(void* udata)
+{
+	static_cast<AudioJack*>(udata)->countBackendXrun();
+	return 0;
+}
+
+
+
+
 void AudioJack::shutdownCallback(void* udata)
 {
 	auto thisClass = static_cast<AudioJack*>(udata);
 	thisClass->m_client = nullptr;
+	// Cluster 4598: the capture went with the client. Say so before the restart is queued, so a
+	// restart that fails (or never runs) leaves capture closed, not the dead device reported open.
+	// JACK calls this once per client and no process cycle of it follows (jack2 drops the thread's
+	// RT priority first); the queued emit below already locks and allocates in the same place.
+	AudioInputPath::publishClosed(QStringLiteral("JACK server shut the client down"));
 	emit thisClass->zombified();
 }
 
@@ -713,6 +752,40 @@ f_cnt_t AudioJack::outputLatencyFrames() const
 	jack_latency_range_t range{};
 	jack_port_get_latency_range(m_outputPorts[0], JackPlaybackLatency, &range);
 	return static_cast<f_cnt_t>(range.max);
+}
+
+
+f_cnt_t AudioJack::captureBlockFrames() const
+{
+	// Cluster 4599: JACK's process callback is handed one SERVER period per call (processCallback's
+	// nframes), so that - not the engine's configured buffer - is the block a pushed capture block
+	// carries. Reading it live reports the size the server runs at NOW, after a restart or a
+	// buffer-size change alike. Realtime-safe, like the latency ranges above; no client, no capture.
+	if (m_client == nullptr) { return 0; }
+	return static_cast<f_cnt_t>(jack_get_buffer_size(m_client));
+}
+
+
+AudioDevice::DeviceTiming AudioJack::deviceTiming() const
+{
+	DeviceTiming timing;
+	timing.backend = name();
+	if (m_client == nullptr) { return timing; }
+	timing.sampleRate = static_cast<sample_rate_t>(jack_get_sample_rate(m_client));
+	timing.inputSampleRate = timing.sampleRate;  // one server clock for every port
+	timing.periodFrames = static_cast<f_cnt_t>(jack_get_buffer_size(m_client));
+	if (!m_inputPorts.empty() && m_inputPorts[0] != nullptr)
+	{
+		timing.inputLatencyFrames = inputLatencyFrames();
+		timing.inputLatencyBasis = QStringLiteral("jack_capture_latency_range");
+	}
+	if (!m_outputPorts.empty() && m_outputPorts[0] != nullptr)
+	{
+		timing.outputLatencyFrames = outputLatencyFrames();
+		timing.outputLatencyBasis = QStringLiteral("jack_playback_latency_range");
+	}
+	timing.countsXruns = true;
+	return timing;
 }
 
 

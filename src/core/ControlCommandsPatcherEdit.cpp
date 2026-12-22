@@ -156,14 +156,14 @@ auto wiringReachesOutput(const std::vector<std::pair<int, int>>& ids, int inputI
 	return false;
 }
 
-//! Repeated and self edges. connect() refuses both, but a refusal that names
-//! the edge is worth more than one that says "the graph refused it".
-//! Kept (and marked unused) by the merge train: PatchWiring::connect's own
-//! refusal currently reports the duplicate, so nothing calls this helper yet -
-//! and -Werror=unused-function made the TU fail to build without this marker.
-//! The check is retained rather than deleted: it is the edge-name diagnostic a
-//! caller would use, and deleting fork-authored code is not the merge's call.
-[[maybe_unused]] auto wiringEdgesAreDistinct(const PatchWiring& wiring, QString* reason) -> bool
+//! Repeated and self edges - the check validateWiring() runs second, before the
+//! port arity and the DAG walk (the order ControlCommandsPatcherShared.h states
+//! and docs/PATCHER-GRAPH.md section 4 lists). A refusal that names the edge is
+//! worth more than the graph's own: RoutingGraph::connect() refuses a repeated
+//! edge after the write path has started, typed `refused` rather than
+//! `invalid_args`, and a self edge would reach the DAG walk, which answers
+//! "the wiring has a cycle" for an edge that is not one.
+auto wiringEdgesAreDistinct(const PatchWiring& wiring, QString* reason) -> bool
 {
 	const std::vector<PatchEdge>& edges = wiring.edges();
 	for (std::size_t i = 0; i < edges.size(); ++i)
@@ -272,6 +272,7 @@ bool validateWiring(const EffectChain& chain, const PatchWiring& wiring, QString
 {
 	if (wiring.isEmpty()) { return true; }  // "the derived wiring" is always valid
 	if (!wiringRefsExist(chain, wiring, reason)) { return false; }
+	if (!wiringEdgesAreDistinct(wiring, reason)) { return false; }
 	if (!wiringOutputExists(chain, wiring, reason)) { return false; }
 
 	const RoutingGraph& graph = chain.routingGraph();

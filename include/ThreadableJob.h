@@ -61,9 +61,24 @@ public:
 		m_state = ProcessingState::Unstarted;
 	}
 
+	/*! Offer this job to a worker.
+	 *
+	 * Only a state no worker owns moves to Queued: forcing a job that is InProgress back
+	 * to Queued lets a second worker claim it and run doProcessing() while the first one
+	 * is still inside it (cluster new-p12-262). A requeue that arrives during that window
+	 * is dropped - the work it asks for is already running - and a queue that arrives just
+	 * after the run ends is honoured, because the compare-exchange re-reads the state.
+	 */
 	inline void queue()
 	{
-		m_state = ProcessingState::Queued;
+		auto expected = m_state.load();
+		while (expected != ProcessingState::InProgress)
+		{
+			if (m_state.compare_exchange_weak(expected, ProcessingState::Queued))
+			{
+				return;
+			}
+		}
 	}
 	
 	inline void done()
@@ -71,13 +86,32 @@ public:
 		m_state = ProcessingState::Done;
 	}
 
+	/*! Run the job if it is Queued, and leave it Done.
+	 *
+	 *  The claim is rolled back to Queued when doProcessing() throws, and the
+	 *  exception still reaches the caller: the work is unfinished, so the job stays
+	 *  claimable. Without that, the throw unwound past the Done store and left the
+	 *  job InProgress for good - the state Mixer::masterMix and
+	 *  InstrumentPlayHandle::play read as "still pending", and no later process()
+	 *  call can claim it again (cluster new-p12-261). The guard only stores to an
+	 *  atomic: the audio path neither allocates nor locks. */
 	void process()
 	{
 		auto expected = ProcessingState::Queued;
 		if (m_state.compare_exchange_strong(expected, ProcessingState::InProgress))
 		{
+			struct ClaimGuard
+			{
+				std::atomic<ProcessingState>& state;
+				bool completed = false;
+				~ClaimGuard()
+				{
+					if (!completed) { state = ProcessingState::Queued; }
+				}
+			} claim{m_state};
 			doProcessing();
 			m_state = ProcessingState::Done;
+			claim.completed = true;
 		}
 	}
 

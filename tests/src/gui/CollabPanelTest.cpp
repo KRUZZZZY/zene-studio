@@ -21,16 +21,23 @@
  * Boston, MA 02110-1301 USA.
  *
  */
-/*! 0.5.0 F6: collab.show_panel declares requires: display, so a headless instance refuses it, typed;
- *  with a display it shows the panel beside the REAL main window (GuiApplication: the panel has no
+/*! 0.5.0 F6: collab.show_panel shows the panel beside the REAL main window (GuiApplication: the panel has no
  *  window to sit beside without it), creating it once and showing the same panel on a second call.
- *  The panel reads the idle session: Host is offered, Stop hosting is not. */
+ *  The panel reads the idle session: Host is offered, Stop hosting is not.
+ *  gui-1106: like every other non-modal panel (window.tempo_map, window.undo_history, ...) it declares no
+ *  `requires: display` - an agent or offscreen GUI session (the registry's headless flag) still has the
+ *  main window, and Edit > Collaborate... discards the command's result, so a refusal there was a menu
+ *  that closed and showed nothing. With no main window the handler itself answers `requires`. */
 
 #include <QtTest>
 
+#include <QAction>
+#include <QGuiApplication>
 #include <QPushButton>
 #include <QLineEdit>
 #include <QScopeGuard>
+#include <QScreen>
+#include <QSignalSpy>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -50,6 +57,10 @@ using namespace lmms::gui;
 namespace
 {
 
+//! The room a placed window keeps above itself for its title bar, which lies outside the geometry a window reports
+//! (the product's own rule: MainWindowGeometry.cpp:44, ToolWindowMemory.cpp:53).
+constexpr int kTitleRoom = 32;
+
 //! The panel's button labelled @a text, or nullptr.
 QPushButton* buttonOf(QWidget* panel, const QString& text)
 {
@@ -58,6 +69,72 @@ QPushButton* buttonOf(QWidget* panel, const QString& text)
 		if (button->text() == text) { return button; }
 	}
 	return nullptr;
+}
+
+//! The screen @a window opens on, else the primary one.
+QScreen* screenOf(QWidget* window)
+{
+	return window->screen() != nullptr ? window->screen() : QGuiApplication::primaryScreen();
+}
+
+//! Edit > Collaborate..., the real action the menu holds.
+QAction* collaborateAction(QWidget* window)
+{
+	for (QAction* action : window->findChildren<QAction*>())
+	{
+		if (action->property("controlCommand").toString() == QStringLiteral("collab.show_panel")
+			&& action->text() == MainWindow::tr("Collaborate...")) { return action; }
+	}
+	return nullptr;
+}
+
+//! The collaboration panel shown over the real main window (collab.show_panel), or nullptr.
+CollabPanel* shownCollabPanel()
+{
+	ControlRegistry* registry = ControlRegistry::instance();
+	const bool headless = registry->isHeadless();
+	registry->setHeadless(false);
+	const ControlResult shown = registry->invoke(QStringLiteral("collab.show_panel"));
+	registry->setHeadless(headless);
+	if (!shown.ok) { return nullptr; }
+	return getGUI()->mainWindow()->findChild<CollabPanel*>();
+}
+
+//! The peer's own client state ("connecting", "joined", "failed"), or an empty string when this instance hosts.
+QString peerState(collab::CollabSession* session)
+{
+	return session->state().value(QStringLiteral("peer")).toObject().value(QStringLiteral("state")).toString();
+}
+
+//! An invite to @a host's port, which holds the port and drops whatever connects to it: the join is attempted
+//! against a real, reachable address and then fails (the same shape as joinKeepsInviteWhenConnectionFails).
+QString droppingHostInvite(QTcpServer* host)
+{
+	if (!host->listen(QHostAddress::LocalHost, 0)) { return QString(); }
+	QObject::connect(host, &QTcpServer::newConnection, host, [host] {
+		while (host->hasPendingConnections())
+		{
+			QTcpSocket* connection = host->nextPendingConnection();
+			connection->abort();
+			connection->deleteLater();
+		}
+	});
+	collab::Invite invite;
+	invite.address = QHostAddress::LocalHost;
+	invite.port = host->serverPort();
+	invite.key = QByteArray(collab::InviteKeyBytes, 'x');
+	return invite.encode();
+}
+
+//! Spins the event loop until the peer's own state is @a wanted, on the session's `changed` signal (a
+//! synchronisation hook, not a clock: the timeout only turns a hang into a failure).
+bool waitForPeerState(collab::CollabSession* session, QSignalSpy* changed, const QString& wanted)
+{
+	while (peerState(session) != wanted)
+	{
+		if (!changed->wait(2000)) { return false; }
+	}
+	return true;
 }
 
 } // namespace
@@ -88,15 +165,15 @@ private slots:
 		ControlRegistry* registry = ControlRegistry::instance();
 		const bool headless = registry->isHeadless();
 
-		registry->setHeadless(true);  // an agent instance: no person to show a panel to
-		const ControlResult refused = registry->invoke(QStringLiteral("collab.show_panel"));
-		registry->setHeadless(false);  // the offscreen platform is a display (requires: display)
+		registry->setHeadless(true);  // an agent / offscreen GUI session: the main window is still there
+		const ControlResult headlessShown = registry->invoke(QStringLiteral("collab.show_panel"));
+		registry->setHeadless(false);
 		const ControlResult shown = registry->invoke(QStringLiteral("collab.show_panel"));
 		const ControlResult again = registry->invoke(QStringLiteral("collab.show_panel"));
 		registry->setHeadless(headless);
 
-		QVERIFY(!refused.ok);
-		QCOMPARE(refused.errorKind, ControlErrorKind::Requires);
+		QVERIFY2(headlessShown.ok, qPrintable(headlessShown.errorMessage));
+		QVERIFY(headlessShown.result.value(QStringLiteral("shown")).toBool());
 		QVERIFY2(shown.ok, qPrintable(shown.errorMessage));
 		QVERIFY(shown.result.value(QStringLiteral("shown")).toBool());
 		QVERIFY2(again.ok, qPrintable(again.errorMessage));
@@ -112,6 +189,70 @@ private slots:
 		QVERIFY(host != nullptr && stop != nullptr);
 		QVERIFY(host->isEnabled());   // idle: hosting is on offer
 		QVERIFY(!stop->isEnabled());  // and there is nothing to stop
+		panel->close();
+	}
+
+	//! gui-1201: Edit > Collaborate... opens the panel inside the screen. The panel is a Qt::Tool shown without a
+	//! place of its own, so the window system opened its frame (title bar, left border) above and left of the screen
+	//! edge, clipped. It now opens centred over the main window, fitted to the screen with room above it for its
+	//! title bar (the product's rule for every placed window, MainWindowGeometry.cpp:44).
+	void theMenuOpensThePanelInsideTheScreen()
+	{
+		MainWindow* window = getGUI()->mainWindow();
+		// A first open: the panel an earlier case made would keep the place it was given then.
+		for (CollabPanel* existing : window->findChildren<CollabPanel*>()) { delete existing; }
+		const QRect area = screenOf(window) != nullptr ? screenOf(window)->availableGeometry() : QRect();
+		QVERIFY(!area.isEmpty());
+		window->showNormal();
+		window->setGeometry(area);  // a fresh project: the main window fills the screen
+		QAction* collaborate = collaborateAction(window);
+		QVERIFY2(collaborate != nullptr, "Edit > Collaborate... is not in the main window");
+		collaborate->trigger();
+
+		CollabPanel* panel = window->findChild<CollabPanel*>();
+		QVERIFY(panel != nullptr);
+		const QRect frame = panel->frameGeometry();
+		const QRect room = area.adjusted(0, kTitleRoom, 0, 0);
+		qInfo() << "screen" << area << "main" << window->frameGeometry() << "panel" << panel->geometry()
+			<< "frame" << frame;
+		QVERIFY2(frame.left() >= area.left() && frame.top() >= room.top() && room.contains(panel->geometry()),
+			qPrintable(QStringLiteral("the panel opens clipped: its frame %1,%2 %3x%4 is not inside the screen "
+				"%5,%6 %7x%8 with room for its title bar")
+				.arg(frame.x()).arg(frame.y()).arg(frame.width()).arg(frame.height())
+				.arg(area.x()).arg(area.y()).arg(area.width()).arg(area.height())));
+		panel->close();
+	}
+
+	//! gui-1106: Edit > Collaborate... in an agent / offscreen GUI session opens the panel. The menu runs the
+	//! command and discards its result, so a refusal was invisible: the menu closed and nothing appeared.
+	void theEditMenuOpensThePanelInAHeadlessSession()
+	{
+		MainWindow* window = getGUI()->mainWindow();
+		for (CollabPanel* existing : window->findChildren<CollabPanel*>()) { existing->close(); }
+		QAction* collaborate = nullptr;
+		for (QAction* action : window->findChildren<QAction*>())
+		{
+			if (action->property("controlCommand").toString() == QStringLiteral("collab.show_panel")
+				&& action->text() == MainWindow::tr("Collaborate...")) { collaborate = action; }
+		}
+		QVERIFY2(collaborate != nullptr, "Edit > Collaborate... is not in the main window");
+		QVERIFY(collaborate->isEnabled());
+
+		ControlRegistry* registry = ControlRegistry::instance();
+		const bool headless = registry->isHeadless();
+		registry->setHeadless(true);  // what --control-socket or QT_QPA_PLATFORM=offscreen makes it
+		collaborate->trigger();
+		registry->setHeadless(headless);
+
+		const QList<CollabPanel*> panels = window->findChildren<CollabPanel*>();
+		QCOMPARE(panels.size(), 1);
+		CollabPanel* panel = panels.first();
+		QVERIFY2(panel->isVisible(), "the menu closed but no Collaborate window appeared");
+		QCOMPARE(panel->windowTitle(), CollabPanel::tr("Collaborate"));
+		QPushButton* host = buttonOf(panel, QStringLiteral("Host..."));
+		QPushButton* join = buttonOf(panel, QStringLiteral("Join"));
+		QVERIFY(host != nullptr && join != nullptr);
+		QVERIFY(host->isEnabled());  // idle session: host and join controls are offered
 		panel->close();
 	}
 
@@ -159,6 +300,61 @@ private slots:
 		QTRY_COMPARE_WITH_TIMEOUT(collab::CollabSession::instance()->state().value(QStringLiteral("peer")).toObject()
 			.value(QStringLiteral("state")).toString(), QStringLiteral("failed"), 5000);
 		QCOMPARE(inviteField->text(), inviteText);
+	}
+
+	//! new-p17-259: Re-sync was live for every non-idle mode, so it was live for a peer that was still connecting
+	//! or whose join had failed - states in which CollabSession::resync refuses ("not connected to a session",
+	//! src/core/CollabSession.cpp:287-291). The button is now offered for a host, or for a peer whose client state
+	//! is joined: exactly the states the command accepts. Every click below is the panel's own button.
+	void resyncIsOfferedOnlyWhenTheSessionCanResync()
+	{
+		collab::CollabSession* session = collab::CollabSession::instance();
+		CollabPanel* panel = shownCollabPanel();
+		QVERIFY2(panel != nullptr, "collab.show_panel did not show the collaboration panel");
+		QPushButton* resync = buttonOf(panel, QStringLiteral("Re-sync"));
+		QPushButton* join = buttonOf(panel, QStringLiteral("Join"));
+		QPushButton* leave = buttonOf(panel, QStringLiteral("Leave"));
+		QLineEdit* inviteField = panel->findChild<QLineEdit*>();
+		QVERIFY(resync != nullptr && join != nullptr && leave != nullptr && inviteField != nullptr);
+		const auto cleanup = qScopeGuard([panel, session] {
+			if (session->mode() == collab::CollabSession::Mode::Joined) { session->leave(); }
+			panel->close();
+		});
+
+		// idle: there is nothing to re-sync, and resync() says so
+		QVERIFY(session->mode() == collab::CollabSession::Mode::Idle);
+		QVERIFY(!resync->isEnabled());
+		QVERIFY(!session->resync().ok);
+
+		// a peer that is still connecting: resync() refuses, so the button must be off (it was on: the bug)
+		QTcpServer droppingHost;
+		const QString invite = droppingHostInvite(&droppingHost);
+		QVERIFY(!invite.isEmpty());
+		inviteField->setText(invite);
+		QSignalSpy changed(session, &collab::CollabSession::changed);
+		join->click();
+		QCOMPARE(peerState(session), QStringLiteral("connecting"));
+		QVERIFY2(!resync->isEnabled(), "Re-sync is live while the peer is still connecting, which resync() refuses");
+		QVERIFY2(!session->resync().ok, "resync() accepted a peer that is still connecting: the test asserts the wrong state");
+
+		// a peer whose join failed: the same
+		QVERIFY2(waitForPeerState(session, &changed, QStringLiteral("failed")), "the join to a dropping host never failed");
+		QVERIFY2(!resync->isEnabled(), "Re-sync is live after the join failed, which resync() refuses");
+		QVERIFY2(!session->resync().ok, "resync() accepted a peer whose join failed: the test asserts the wrong state");
+
+		// leaving returns to idle, and there is nothing to re-sync again
+		leave->click();
+		QVERIFY(session->mode() == collab::CollabSession::Mode::Idle);
+		QVERIFY(!resync->isEnabled());
+
+		// a host can always ask its peers for their copy, so the button stays on
+		const ControlResult hosted = session->host(0, false, QStringLiteral("panel test"));
+		QVERIFY2(hosted.ok, qPrintable(hosted.errorMessage));
+		QVERIFY(session->mode() == collab::CollabSession::Mode::Hosting);
+		QVERIFY2(resync->isEnabled(), "Re-sync is off for a host, which resync() accepts");
+		QVERIFY(session->resync().ok);
+		session->stop();
+		QVERIFY(!resync->isEnabled());
 	}
 
 private:

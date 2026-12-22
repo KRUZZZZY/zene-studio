@@ -43,6 +43,7 @@ class QComboBox;
 class QSpinBox;
 class QFormLayout;
 class QGroupBox;
+class QScrollArea;
 
 namespace lmms::gui {
 
@@ -74,12 +75,21 @@ private:
 	void onFileFormatChanged(int index);
 	//! 0.5.0 F7: a surround export carries no loudness report, so choosing it turns the report off.
 	void onChannelModeChanged(int index);
+	//! Cluster new-p14-102-port: the loudness report is unavailable exactly for an effective
+	//! surround export (WAV format with the Surround channel mode). Both the channel mode and
+	//! the file format decide that, so both handlers recompute it here: switching the format
+	//! away from WAV re-enables the report, and switching back to WAV with Surround still
+	//! chosen disables (and clears) it again.
+	void updateLoudnessReportAvailability();
 	//! The channels row, for a WAV export: Stereo always, Surround when the master is surround.
 	void fillChannelModes();
 	void onStartButtonClicked();
 	void updateTitleBar(int prog);
 	//! Shows the loudness report when one was produced, otherwise closes.
 	void onRenderFinished();
+	//! gui-1129: the room this dialog may take on the screen it is on - the available geometry less
+	//! a title bar and frame; empty when there is no screen to measure.
+	QRect availableRoom() const;
 	//! 0.5.0 L12 (Q050-009): the preset picker - "Default Settings" and one entry per stored
 	//! render preset, the applied one selected; selecting one applies it and moves the combos.
 	void rebuildPresetList();
@@ -123,13 +133,23 @@ private:
 
 	QGroupBox* m_fileFormatSettingsGroupBox = nullptr;
 	QFormLayout* m_fileFormatSettingsLayout = nullptr;
+	//! Dither and Resampling (makeExportQualityControls). Dither sets the process-wide selection
+	//! at once; Resampling is staged in its combo and handed to the render through
+	//! exportSettings() (cluster gui-1211), so choosing it does not rebuild the retained
+	//! converter pool outside a render. Both are disabled once Start begins one.
+	QGroupBox* m_qualityControls = nullptr;
+	//! The staged Resampling choice (makeExportQualityControls). exportSettings() reads it.
+	QComboBox* m_resamplingCombo = nullptr;
 
 	QCheckBox* m_exportAsLoopBox = nullptr;
 	QCheckBox* m_exportBetweenLoopMarkersBox = nullptr;
 	//! Ask the render for an EBU R128 loudness report (OutputSettings).
 	QCheckBox* m_loudnessReportBox = nullptr;
-	//! The report itself, shown once the render finished.
+	//! The report itself, shown once the render finished - inside the scroll area, because a wrapped
+	//! report laid out directly made the dialog taller than the screen (gui-1129).
 	QLabel* m_loudnessResultLabel = nullptr;
+	//! The bounded, scrollable home of that label (gui-1129).
+	QScrollArea* m_loudnessResultArea = nullptr;
 	QLabel* m_loopRepeatLabel = nullptr;
 	QSpinBox* m_loopRepeatBox = nullptr;
 	QPushButton* m_startButton = nullptr;

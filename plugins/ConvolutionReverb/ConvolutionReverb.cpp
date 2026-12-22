@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <exception>
 #include <new>
 
 #include <QDomElement>
@@ -34,6 +35,7 @@
 #include "Engine.h"
 #include "SampleBuffer.h"
 #include "SampleBufferResample.h"
+#include "Song.h"
 #include "embed.h"
 #include "lmms_math.h"
 #include "plugin_export.h"
@@ -85,21 +87,35 @@ std::vector<float> generatedHall(float rate, std::uint32_t seed)
 	return impulse;
 }
 
-//! @a impulse scaled to unit energy, so a long and a short response sound about as loud.
+//! A non-finite sample (NaN, infinity) of a decoded response has no meaning as a filter tap: it becomes silence.
+void dropNonFinite(std::vector<float>* channel)
+{
+	for (float& x : *channel)
+	{
+		if (!std::isfinite(x)) { x = 0.f; }
+	}
+}
+
+//! @a impulse scaled to unit energy, so a long and a short response sound about as loud. The gain of a very
+//! quiet response (a denormal one-frame impulse) is far beyond the largest float, so it is applied in double
+//! and only each scaled sample, which is back in range, is narrowed.
 void normalise(std::vector<float>* left, std::vector<float>* right)
 {
+	dropNonFinite(left);
+	dropNonFinite(right);
 	double energy = 0.0;
 	for (const float x : *left) { energy += static_cast<double>(x) * x; }
 	for (const float x : *right) { energy += static_cast<double>(x) * x; }
-	const auto gain = static_cast<float>(energy > 0.0 ? 1.0 / std::sqrt(energy / 2.0) : 1.0);
-	for (float& x : *left) { x *= gain; }
-	for (float& x : *right) { x *= gain; }
+	const double gain = energy > 0.0 ? 1.0 / std::sqrt(energy / 2.0) : 1.0;
+	for (float& x : *left) { x = static_cast<float>(x * gain); }
+	for (float& x : *right) { x = static_cast<float>(x * gain); }
 }
 
 //! @a decoded at @a rate Hz, through the engine's band-limited (windowed-sinc) resampler: a linear one folds a
 //! high-rate response's content above the new Nyquist frequency back into the audible band (review lane10 #4).
 //! Only the frames that can be kept are converted - a few more for the filter's reach - and a response so short
-//! that it would resample to nothing stays as it is: one frame, not silence.
+//! that it would resample to nothing stays as it is: one frame, not silence. Returns nullptr when the resampler
+//! fails: it throws (std::bad_alloc included), returns nothing, or returns empty although frames were expected.
 std::shared_ptr<const SampleBuffer> atRate(const std::shared_ptr<const SampleBuffer>& decoded, float rate, std::size_t limit)
 {
 	const double ratio = static_cast<double>(decoded->sampleRate()) / static_cast<double>(rate);
@@ -109,8 +125,24 @@ std::shared_ptr<const SampleBuffer> atRate(const std::shared_ptr<const SampleBuf
 	{
 		source = std::make_shared<const SampleBuffer>(decoded->data(), wanted, decoded->sampleRate());
 	}
-	const std::shared_ptr<const SampleBuffer> resampled = resampleBuffer(source, static_cast<sample_rate_t>(rate));
-	return resampled != nullptr && resampled->size() > 0 ? resampled : source;
+	const auto expected = static_cast<std::size_t>(std::llround(static_cast<double>(source->size()) * rate / source->sampleRate()));
+	std::shared_ptr<const SampleBuffer> resampled;
+	try
+	{
+		resampled = resampleBuffer(source, static_cast<sample_rate_t>(rate));
+	}
+	catch (const std::exception&)
+	{
+		return nullptr;
+	}
+	// Unsupported ratios are passed through by resampleBuffer. Never install those samples
+	// as though they were at the engine rate.
+	if (resampled != nullptr && resampled->size() > 0)
+	{
+		return resampled->sampleRate() == static_cast<sample_rate_t>(rate) ? resampled : nullptr;
+	}
+	if (expected == 0) { return source; }
+	return nullptr;
 }
 
 //! One channel of @a buffer, at most @a limit long.
@@ -148,7 +180,16 @@ void ConvolutionReverbControls::loadSettings(const QDomElement& parent)
 {
 	ParameterControls::loadSettings(parent);
 	const QString path = parent.attribute(QStringLiteral("impulse"));
-	if (path != m_effect->impulsePath()) { m_effect->loadImpulse(path); }
+	if (path == m_effect->impulsePath()) { return; }
+	if (m_effect->loadImpulse(path) || path.isEmpty()) { return; }
+	// The saved impulse response is gone or unreadable: the effect keeps the one it had (a new effect: the
+	// generated hall), which sounds different from what the project was made with. Say so in the project's
+	// load report instead of switching sounds silently (cluster 4109).
+	if (Song* song = Engine::getSong())
+	{
+		song->collectError(tr("Convolution reverb: the impulse response %1 could not be loaded; "
+			"the previous impulse response (by default the generated hall) stays in use.").arg(path));
+	}
 }
 
 ConvolutionReverbEffect::ConvolutionReverbEffect(Model* parent, const Descriptor::SubPluginFeatures::Key* key) :
@@ -159,13 +200,23 @@ ConvolutionReverbEffect::ConvolutionReverbEffect(Model* parent, const Descriptor
 	for (std::vector<float>& line : m_predelay) { line.assign(longest, 0.f); }
 	loadImpulse(QString());
 	// The kernel is resampled to the engine's rate when it is built; a new rate (another device, an export at another
-	// rate) builds it again, on this side, under the engine's change lock (review W3-agent-devices #2).
-	connect(Engine::audioEngine(), &AudioEngine::sampleRateChanged, this, [this] { loadImpulse(m_impulsePath); });
+	// rate) builds it again, on this side, under the engine's change lock (review W3-agent-devices #2). The state the
+	// kernel reads was measured in frames of the old rate, so the same lock drops it (cluster 5036).
+	connect(Engine::audioEngine(), &AudioEngine::sampleRateChanged, this, [this] {
+		if (buildKernel(m_impulsePath, true)) { return; }
+		// The impulse cannot be rebuilt at the new rate (its file is unreadable now), so the old
+		// kernel stays installed. Its overlap and frequency-domain history, and the effect's own
+		// delay lines, still hold old-rate audio: drop them together, under the same guard.
+		Engine::audioEngine()->requestChangeInModel();
+		if (m_kernel != nullptr) { m_kernel->resetHistory(); }
+		resetRateDependentState();
+		Engine::audioEngine()->doneChangeInModel();
+	});
 }
 
 ConvolutionReverbEffect::~ConvolutionReverbEffect() = default;
 
-void ConvolutionReverbEffect::install(std::unique_ptr<ConvolutionKernel> kernel)
+void ConvolutionReverbEffect::install(std::unique_ptr<ConvolutionKernel> kernel, bool rateChanged)
 {
 	m_tail.store(kernel->length() + ConvolutionKernel::Partition, std::memory_order_relaxed);
 	// The swap is the only edit the audio thread can see: under the model-change guard, a block
@@ -173,10 +224,30 @@ void ConvolutionReverbEffect::install(std::unique_ptr<ConvolutionKernel> kernel)
 	// plans die in the scope that quiesces the audio thread (ConvolutionKernel's destructor).
 	Engine::audioEngine()->requestChangeInModel();
 	m_kernel.swap(kernel);
+	if (rateChanged) { resetRateDependentState(); }
 	Engine::audioEngine()->doneChangeInModel();
 }
 
+void ConvolutionReverbEffect::resetRateDependentState()
+{
+	for (std::vector<float>& line : m_predelay) { std::fill(line.begin(), line.end(), 0.f); }
+	m_predelayWrite = 0;
+	for (std::array<float, ConvolutionKernel::Partition>& block : m_in) { block.fill(0.f); }
+	for (std::array<float, ConvolutionKernel::Partition>& block : m_out) { block.fill(0.f); }
+	for (std::array<float, ConvolutionKernel::Partition>& block : m_dry) { block.fill(0.f); }
+	m_position = 0;
+	m_lowCut.reset();
+	m_highCut.reset();
+	// The filters are re-designed for the new rate on the next block (designFilters).
+	m_rate = 0.f;
+}
+
 bool ConvolutionReverbEffect::loadImpulse(const QString& path)
+{
+	return buildKernel(path, false);
+}
+
+bool ConvolutionReverbEffect::buildKernel(const QString& path, bool rateChanged)
 {
 	const float rate = Engine::audioEngine()->outputSampleRate();
 	const auto limit = static_cast<std::size_t>(MaxSeconds * rate);
@@ -192,6 +263,7 @@ bool ConvolutionReverbEffect::loadImpulse(const QString& path)
 		const std::shared_ptr<const SampleBuffer> decoded = SampleBuffer::fromFile(path);
 		if (decoded == nullptr || decoded->size() == 0 || decoded->sampleRate() == 0) { return false; }
 		const std::shared_ptr<const SampleBuffer> impulse = atRate(decoded, rate, limit);
+		if (impulse == nullptr) { return false; }
 		left = channelOf(*impulse, 0, limit);
 		right = channelOf(*impulse, 1, limit);
 	}
@@ -205,7 +277,7 @@ bool ConvolutionReverbEffect::loadImpulse(const QString& path)
 	{
 		return false;
 	}
-	install(std::move(kernel));
+	install(std::move(kernel), rateChanged);
 	m_impulsePath = path;
 	return true;
 }

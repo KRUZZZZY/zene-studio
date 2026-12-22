@@ -50,6 +50,7 @@
 #include "ControlVocabulary.h"
 #include "DataFile.h"
 #include "Engine.h"
+#include "PathUtil.h"
 #include "ProjectSection.h"
 #include "SampleClip.h"
 #include "Song.h"
@@ -64,6 +65,33 @@ namespace
 {
 
 constexpr int MaxDepth = 8;
+
+bool samePath(const QString& a, const QString& b)
+{
+	const QString first = QFileInfo(a).canonicalFilePath();
+	return !first.isEmpty() && first == QFileInfo(b).canonicalFilePath();
+}
+
+//! The file @a path names: its canonical path when it exists, else its directory's canonical path plus its own
+//! name - a save's target need not exist yet, and the file it would become is what a refusal is about. Empty
+//! for an empty path, so an untitled session (no file name) never compares equal to a link.
+QString fileIdentity(const QString& path)
+{
+	if (path.isEmpty()) { return QString(); }
+	const QFileInfo info(path);
+	const QString canonical = info.canonicalFilePath();
+	if (!canonical.isEmpty()) { return canonical; }
+	const QFileInfo directory(info.absolutePath());
+	const QString resolved = directory.canonicalFilePath();
+	return resolved.isEmpty() ? info.absoluteFilePath() : QDir(resolved).filePath(info.fileName());
+}
+
+//! Whether @a path and @a target name the same file: canonically when both are there (a symlink, "..", a
+//! different spelling), by directory and name otherwise.
+bool sameSaveTarget(const QString& path, const QString& target)
+{
+	return !path.isEmpty() && !target.isEmpty() && fileIdentity(path) == fileIdentity(target);
+}
 
 struct Subproject
 {
@@ -81,6 +109,26 @@ public:
 
 	QString elementName() const override { return QStringLiteral("subprojects"); }
 	bool shouldPersist() const override { return !entries.empty(); }
+	//! new-p17-36: a link to the file a save would write makes the saved document contain itself. The cycle
+	//! check at add time cannot see that coming - an untitled session has no path to compare a link against
+	//! (containsThisProject), and a save can move the session onto a file it already links to - so the save
+	//! itself is refused. Re-saving the session's OWN file is allowed: a file an older build already wrote
+	//! with a self-link stays saveable instead of becoming read-only, and the refusal is only ever about
+	//! creating the shape.
+	QString saveTargetRefusal(const QString& target) const override
+	{
+		const Song* song = Engine::getSong();
+		if (song == nullptr || sameSaveTarget(target, song->projectFileName())) { return QString(); }
+		for (const Subproject& entry : entries)
+		{
+			if (sameSaveTarget(entry.path, target))
+			{
+				return QStringLiteral("%1 is a subproject of this project: writing this project there would make the "
+					"file link to itself. Save it under another name, or undo the subproject first").arg(target);
+			}
+		}
+		return QString();
+	}
 	void save(QDomDocument& doc, QDomElement& parent) const override
 	{
 		QDomElement list = doc.createElement(elementName());
@@ -116,12 +164,6 @@ SubprojectSection& section()
 		return made;
 	}();
 	return *links;
-}
-
-bool samePath(const QString& a, const QString& b)
-{
-	const QString first = QFileInfo(a).canonicalFilePath();
-	return !first.isEmpty() && first == QFileInfo(b).canonicalFilePath();
 }
 
 //! Whether the project at @a from links to @a target through its subprojects, within @a depth levels.
@@ -237,6 +279,31 @@ void pointClips(Track* track, const QString& audio)
 	}
 }
 
+//! The sample file each clip of @a track plays, in clip order (empty for a clip that is no sample clip).
+QStringList clipSamples(Track* track)
+{
+	QStringList files;
+	for (Clip* clip : track->getClips())
+	{
+		const auto* sample = dynamic_cast<SampleClip*>(clip);
+		files.append(sample != nullptr ? PathUtil::toAbsolute(sample->sampleFile()) : QString());
+	}
+	return files;
+}
+
+//! Put each clip of @a track back on the file @a files names for it (what clipSamples() answered before a refresh).
+//! Undo steps run in stack order, so the clips are those the refresh saw; a clip that already plays its file is left alone.
+void restoreClips(Track* track, const QStringList& files)
+{
+	const auto& clips = track->getClips();
+	if (static_cast<qsizetype>(clips.size()) != files.size()) { return; }
+	for (qsizetype i = 0; i < files.size(); ++i)
+	{
+		auto* sample = dynamic_cast<SampleClip*>(clips[static_cast<size_t>(i)]);
+		if (sample != nullptr && !files[i].isEmpty() && PathUtil::toAbsolute(sample->sampleFile()) != files[i]) { sample->setSampleFile(files[i]); }
+	}
+}
+
 ControlResult refreshSubproject(const QJsonObject& args)
 {
 	ControlResult error;
@@ -256,8 +323,14 @@ ControlResult refreshSubproject(const QJsonObject& args)
 		ControlResult ignored;
 		if (Track* owner = resolveTrack(trackId(state.track), &ignored)) { pointClips(owner, state.audio); }
 	};
+	const auto files = std::make_shared<QStringList>(clipSamples(track));  // each clip's own file, before the refresh points them all at the render
+	const int trackKey = track->id();
 	apply(after);
-	addUndoStep([apply, before]() { apply(before); }, [apply, after]() { apply(after); });
+	addUndoStep([apply, before, files, trackKey]() {
+		apply(before);
+		ControlResult ignored;
+		if (Track* owner = resolveTrack(trackId(trackKey), &ignored)) { restoreClips(owner, *files); }
+	}, [apply, after]() { apply(after); });
 	Engine::getSong()->setModified();
 	return ControlResult::success(entryJson(after));
 }

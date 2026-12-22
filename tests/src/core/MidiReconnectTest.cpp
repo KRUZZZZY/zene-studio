@@ -27,14 +27,17 @@
 
 #include <QtTest>
 
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
+#include <cstdlib>
 
 #include <QDir>
 #include <QFile>
 #include <QString>
 #include <QStringList>
 
+#include "MidiAppleFullName.h"
 #include "MidiClient.h"
 #include "MidiEvent.h"
 #include "MidiEventProcessor.h"
@@ -95,6 +98,11 @@ extern "C" size_t mio_write(mio_hdl*, const void*, size_t size)
 	return size;
 }
 
+extern "C" int mio_eof(mio_hdl*)
+{
+	return 0;
+}
+
 extern "C" size_t mio_read(mio_hdl*, void*, size_t)
 {
 	return 0;
@@ -121,6 +129,14 @@ class FakeMidiClient : public MidiClient
 {
 public:
 	void processOutEvent(const MidiEvent&, const TimePos&, const MidiPort*) override {}
+
+	//! Test probe (new-p21-239): how many times \a port is still registered.
+	//! Reads the base list through the derived class, so a stale entry left
+	//! by a double-add is visible without dereferencing freed memory.
+	int registrationsOf(const MidiPort* port) const
+	{
+		return static_cast<int>(std::count(m_midiPorts.begin(), m_midiPorts.end(), port));
+	}
 
 	QStringList readablePorts() const override { return m_live; }
 
@@ -165,6 +181,11 @@ QString alsaName(int client, int port, const QString& clientName, const QString&
 	return QStringLiteral("%1:%2 %3:%4").arg(client).arg(port).arg(clientName).arg(portName);
 }
 
+QString probeName(int client)
+{
+	return alsaName(client, 0, QStringLiteral("Zene Probe Test"), QStringLiteral("controller"));
+}
+
 //! Deliver the client's readablePortsChanged() to \a port - the step that runs
 //! BEFORE the re-connection on every poll (MidiAlsaSeq::updatePortList() emits,
 //! and only then reconciles), and the step that drops a selection whose port is
@@ -176,6 +197,52 @@ void publishPortList(MidiPort& port)
 }
 
 const QString kProbe = QStringLiteral("Zene Probe Test:controller");
+
+//! The malloc-owned buffer midiAppleFullName() returns, released the way the Apple
+//! client's callers release it (std::free).
+class OwnedName
+{
+public:
+	explicit OwnedName(char * name) : m_name(name) {}
+	~OwnedName() { std::free(m_name); }
+	OwnedName(const OwnedName &) = delete;
+	OwnedName & operator=(const OwnedName &) = delete;
+
+	const char * get() const { return m_name; }
+
+private:
+	char * m_name;
+};
+
+//! The formatted name as text. A null buffer becomes "<null>" so a broken helper
+//! fails the comparison with a readable value instead of crashing the test.
+QString formattedName(char * name)
+{
+	const OwnedName owned(name);
+	return owned.get() == nullptr ? QStringLiteral("<null>") : QString::fromUtf8(owned.get());
+}
+
+//! The Apple client's own source, read the way the ownership test above reads it.
+QString appleClientSource()
+{
+	QFile source(QDir::current().absoluteFilePath(QStringLiteral("../../src/core/midi/MidiApple.cpp")));
+	if (!source.open(QIODevice::ReadOnly))
+	{
+		return QString();
+	}
+	return QString::fromUtf8(source.readAll());
+}
+
+//! The name CoreMIDI cannot produce: getName() returns nullptr when the name property
+//! of a removed endpoint or device cannot be read (src/core/midi/MidiApple.cpp:409-421).
+//! It is loaded from an atomic so the compiler cannot fold the null into the inline
+//! formatter and reject this source with -Werror=format-truncation - the diagnostic
+//! that shows the defect. What is measured here is the runtime formatting.
+const char * unnameableName()
+{
+	static std::atomic<const char *> missing{nullptr};
+	return missing.load(std::memory_order_relaxed);
+}
 
 } // namespace
 
@@ -231,10 +298,8 @@ private slots:
 	//! is not part of what a user bound.
 	void theIdentityIgnoresTheVolatileAddress()
 	{
-		const QString first = alsaName(128, 0, QStringLiteral("Zene Probe Test"),
-			QStringLiteral("controller"));
-		const QString second = alsaName(131, 0, QStringLiteral("Zene Probe Test"),
-			QStringLiteral("controller"));
+		const QString first = probeName(128);
+		const QString second = probeName(131);
 
 		QCOMPARE(midiPortIdentity(first), kProbe);
 		QCOMPARE(midiPortIdentity(second), kProbe);
@@ -256,8 +321,7 @@ private slots:
 	void aLossIsCountedOnceAndTheMemoryStays()
 	{
 		FakeMidiClient client;
-		client.live() << alsaName(128, 0, QStringLiteral("Zene Probe Test"),
-			QStringLiteral("controller"));
+		client.live() << probeName(128);
 		FakeProcessor processor;
 		MidiPort port(QStringLiteral("Default"), &client, &processor, nullptr,
 			MidiPort::Mode::Input);
@@ -287,8 +351,7 @@ private slots:
 	void theDeviceComingBackAtANewAddressIsReattached()
 	{
 		FakeMidiClient client;
-		const QString first = alsaName(128, 0, QStringLiteral("Zene Probe Test"),
-			QStringLiteral("controller"));
+		const QString first = probeName(128);
 		client.live() << first;
 		FakeProcessor processor;
 		MidiPort port(QStringLiteral("Default"), &client, &processor, nullptr,
@@ -304,8 +367,7 @@ private slots:
 		client.reconnect().reconcile(empty, empty);
 
 		// The same name, a different client number - what a replug produces.
-		const QString second = alsaName(133, 0, QStringLiteral("Zene Probe Test"),
-			QStringLiteral("controller"));
+		const QString second = probeName(133);
 		client.live() << second;
 		publishPortList(port);
 		QCOMPARE(client.reconnect().reconcile(client.live(), QStringList()), 1);
@@ -342,8 +404,7 @@ private slots:
 	void aLostAssignmentComesBackAtTheSameAddressToo()
 	{
 		FakeMidiClient client;
-		const QString first = alsaName(128, 0, QStringLiteral("Zene Probe Test"),
-			QStringLiteral("controller"));
+		const QString first = probeName(128);
 		client.live() << first;
 		FakeProcessor processor;
 		MidiPort port(QStringLiteral("Default"), &client, &processor, nullptr,
@@ -415,8 +476,7 @@ private slots:
 	void theModeOffRecordsTheLossWithoutReattaching()
 	{
 		FakeMidiClient client;
-		const QString first = alsaName(128, 0, QStringLiteral("Zene Probe Test"),
-			QStringLiteral("controller"));
+		const QString first = probeName(128);
 		client.live() << first;
 		FakeProcessor processor;
 		MidiPort port(QStringLiteral("Default"), &client, &processor, nullptr,
@@ -430,8 +490,7 @@ private slots:
 		client.reconnect().reconcile(empty, empty);
 		QCOMPARE(client.reconnect().lost(), 1);
 
-		const QString second = alsaName(140, 0, QStringLiteral("Zene Probe Test"),
-			QStringLiteral("controller"));
+		const QString second = probeName(140);
 		client.live() << second;
 		const int calls = client.subscribeCalls();
 		QCOMPARE(client.reconnect().reconcile(client.live(), QStringList()), 0);
@@ -451,8 +510,7 @@ private slots:
 	void anExplicitUnsubscribeIsNotReattached()
 	{
 		FakeMidiClient client;
-		const QString first = alsaName(128, 0, QStringLiteral("Zene Probe Test"),
-			QStringLiteral("controller"));
+		const QString first = probeName(128);
 		client.live() << first;
 		FakeProcessor processor;
 		MidiPort port(QStringLiteral("Default"), &client, &processor, nullptr,
@@ -464,8 +522,7 @@ private slots:
 		client.live().clear();
 		const QStringList empty;
 		client.reconnect().reconcile(empty, empty);
-		client.live() << alsaName(150, 0, QStringLiteral("Zene Probe Test"),
-			QStringLiteral("controller"));
+		client.live() << probeName(150);
 		QCOMPARE(client.reconnect().reconcile(client.live(), QStringList()), 0);
 		QCOMPARE(client.reconnect().reconnected(), 0);
 		QCOMPARE(client.reconnect().lost(), 0);
@@ -477,8 +534,7 @@ private slots:
 	void twoClientsSharingOneNameAreReported()
 	{
 		FakeMidiClient client;
-		const QString first = alsaName(128, 0, QStringLiteral("Zene Probe Test"),
-			QStringLiteral("controller"));
+		const QString first = probeName(128);
 		client.live() << first;
 		FakeProcessor processor;
 		MidiPort port(QStringLiteral("Default"), &client, &processor, nullptr,
@@ -487,8 +543,7 @@ private slots:
 		client.reconnect().reconcile(client.live(), QStringList());
 		QCOMPARE(client.reconnect().assignments().front().matches, 1);
 
-		const QString twin = alsaName(129, 0, QStringLiteral("Zene Probe Test"),
-			QStringLiteral("controller"));
+		const QString twin = probeName(129);
 		client.live() << twin;
 		client.reconnect().reconcile(client.live(), QStringList());
 		QCOMPARE(client.reconnect().assignments().front().matches, 2);
@@ -497,13 +552,33 @@ private slots:
 		QCOMPARE(client.reconnect().reconnected(), 0);
 	}
 
+	//! A port registered twice must not leave a dangling entry behind when it
+	//! is destroyed: ~MidiClient later walks the list and would touch freed
+	//! memory. The probe reads the registration count through the derived
+	//! test client instead of relying on a crash.
+	void aDoubleRegisteredPortLeavesNoDanglingEntry()
+	{
+		FakeMidiClient client;
+		FakeProcessor processor;
+		auto* port = new MidiPort(QStringLiteral("Default"), &client, &processor, nullptr,
+			MidiPort::Mode::Input);
+		const MidiPort* address = port;
+		// The constructor registers once; a second addPort is the double-add
+		// the unpaired registration allowed. The single removePort below is
+		// the one ~MidiPort makes, and it must clear every entry or the
+		// survivor dangles after the port is freed.
+		client.addPort(port);
+		client.removePort(port);
+		QCOMPARE(client.registrationsOf(address), 0);
+		delete port;
+	}
+
 	//! A destroyed port leaves nothing behind: the memory never names a dead
 	//! MidiPort.
 	void aDestroyedPortIsForgotten()
 	{
 		FakeMidiClient client;
-		client.live() << alsaName(128, 0, QStringLiteral("Zene Probe Test"),
-			QStringLiteral("controller"));
+		client.live() << probeName(128);
 		FakeProcessor processor;
 		{
 			MidiPort port(QStringLiteral("Default"), &client, &processor, nullptr,
@@ -545,6 +620,78 @@ private slots:
 
 		QCOMPARE(callback.count(QStringLiteral("midiApple->getFullName(endpoint_ref)")), 2);
 		QCOMPARE(callback.count(QStringLiteral("std::unique_ptr<char, decltype(&std::free)> fullName")), 2);
+	}
+
+	//! A live device and endpoint: the name is the two parts joined by a colon, and the
+	//! arguments are read, never taken over.
+	void midiAppleFullNameJoinsBothParts()
+	{
+		const QByteArray device = QByteArrayLiteral("Zene Probe");
+		const QByteArray endpoint = QByteArrayLiteral("Port A");
+		QCOMPARE(formattedName(midiAppleFullName(device.constData(), endpoint.constData())),
+			QStringLiteral("Zene Probe:Port A"));
+		QCOMPARE(device, QByteArrayLiteral("Zene Probe"));
+		QCOMPARE(endpoint, QByteArrayLiteral("Port A"));
+	}
+
+	//! A removed endpoint cannot be queried, so getName() hands back nullptr for it
+	//! (src/core/midi/MidiApple.cpp:409-421). The device half must still be a name.
+	void midiAppleFullNameSurvivesARemovedEndpoint()
+	{
+		QCOMPARE(formattedName(midiAppleFullName("Zene Probe", unnameableName())), QStringLiteral("Zene Probe:"));
+	}
+
+	//! The other half: the device is gone and only the endpoint can be named.
+	void midiAppleFullNameSurvivesARemovedDevice()
+	{
+		QCOMPARE(formattedName(midiAppleFullName(unnameableName(), "Port A")), QStringLiteral(":Port A"));
+	}
+
+	//! Both ends gone - the case the old inline expression handed to "%s" as two nulls.
+	//! The name is still a real string: two empty halves around the separator.
+	void midiAppleFullNameSurvivesBothEndsBeingGone()
+	{
+		QCOMPARE(formattedName(midiAppleFullName(unnameableName(), unnameableName())), QStringLiteral(":"));
+	}
+
+	//! An empty name and an unnameable one render the same way.
+	void midiAppleFullNameTreatsAnEmptyNameLikeAMissingOne()
+	{
+		QCOMPARE(formattedName(midiAppleFullName("", "")), QStringLiteral(":"));
+		QCOMPARE(formattedName(midiAppleFullName("Zene Probe", "")), QStringLiteral("Zene Probe:"));
+		QCOMPARE(formattedName(midiAppleFullName("", "Port A")), QStringLiteral(":Port A"));
+	}
+
+	//! The buffer is sized from the names, not from a fixed limit: a long device and
+	//! endpoint name arrive whole.
+	void midiAppleFullNameDoesNotTruncateLongNames()
+	{
+		const QByteArray device(4000, 'd');
+		const QByteArray endpoint(3000, 'e');
+		QCOMPARE(formattedName(midiAppleFullName(device.constData(), endpoint.constData())),
+			QString::fromLatin1(device + ':' + endpoint));
+	}
+
+	//! CoreMIDI hands back UTF-8 bytes (CFStringGetCString); the formatter copies them
+	//! through unchanged.
+	void midiAppleFullNameCopiesUtf8Bytes()
+	{
+		const QByteArray device = QString::fromUtf8("Studio Ünïcode").toUtf8();
+		const QByteArray endpoint = QString::fromUtf8("π Endpoint").toUtf8();
+		QCOMPARE(formattedName(midiAppleFullName(device.constData(), endpoint.constData())),
+			QString::fromUtf8(device + ':' + endpoint));
+	}
+
+	//! The Apple client must format through that helper, and must never hand a name
+	//! CoreMIDI could not return to "%s" again.
+	void midiAppleFormatsItsNameThroughTheHelper()
+	{
+		const QString source = appleClientSource();
+		QVERIFY2(!source.isEmpty(), "src/core/midi/MidiApple.cpp could not be read");
+		QVERIFY2(source.contains(QStringLiteral("midiAppleFullName(deviceName, endPointName)")),
+			"getFullName() no longer builds its name with midiAppleFullName()");
+		QVERIFY2(!source.contains(QStringLiteral("\"%s:%s\"")),
+			"the Apple client still formats a raw device/endpoint name pair through %s");
 	}
 
 	//! The written direction keeps its own assignment: the same identity

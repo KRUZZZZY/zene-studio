@@ -85,7 +85,10 @@ void recordGroovePoolRestore(const QString& before);
  *  is a named command the surface really implements (\a inverseOp with
  *  \a inverseArgs), so a reader can re-issue it by hand, and "applies" is
  *  "journal" because the action checkpoint on the engine's own undo stack is
- *  what control.undo unwinds.
+ *  what control.undo unwinds. The one exception is groove.remove, whose
+ *  inverse is control.undo itself: no single command re-inserts a groove at
+ *  its own index (groove.set appends), so the checkpoint is the exact way
+ *  back and the record says so.
  */
 QJsonObject groovePoolInverse(const QString& before, const QString& inverseOp,
 	const QJsonObject& inverseArgs);
@@ -141,14 +144,32 @@ MidiClip* resolveGrooveClip(const QJsonObject& args, ClipRef* ref, ControlResult
 
 /*! The position and velocity of every note of \a clip, taken BEFORE an edit so
  *  the result can report what really moved (a handler that reported "done"
- *  would be the shape the no-tautology rule exists against). */
+ *  would be the shape the no-tautology rule exists against).
+ *
+ *  Entries are keyed by the note OBJECT itself, not by position in the clip's
+ *  list and not by Note::id(): every caller rearranges the notes after its
+ *  edit, so an index is not a stable identity, and a project file can carry
+ *  two distinct notes with the same id (Note::setId accepts any nonnegative
+ *  value a file spells), so an id is not one either. The snapshot is
+ *  short-lived - taken before one edit and consumed by the count that
+ *  follows it, while the note objects are alive throughout - so the raw
+ *  pointer is an exact key. A null entry carries its own placeholder so the
+ *  vector still has one entry per clip slot and cannot shift the following
+ *  notes' alignments. */
 struct NoteSnapshot
 {
+	std::vector<const Note*> notes;
 	std::vector<tick_t> positions;
 	std::vector<int> velocities;
 };
 
 NoteSnapshot snapshotNotes(const MidiClip& clip);
+//! Rune W4: @a clip's content as one string (its own element, no id or revision): equal before and after an edit
+//! exactly when the edit changed nothing.
+QString clipContent(MidiClip& clip);
+//! Rune W4: takes back the checkpoint @a step an edit of @a clip pushed when the clip's content is still @a before,
+//! so a no-op edit leaves no undo step (as the note commands' no-ops already do). True when it was taken back.
+bool withdrawNoOpStep(MidiClip& clip, const QString& before, quint64 step);
 
 /*! Adds "positions_moved", "velocities_moved" and "notes_moved" to \a out by
  *  comparing the snapshot with the notes as they now are. */

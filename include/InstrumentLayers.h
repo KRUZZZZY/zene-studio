@@ -35,6 +35,7 @@
 #include <QString>
 
 #include "LmmsTypes.h"
+#include "Midi.h"
 #include "Note.h"
 #include "Plugin.h"
 #include "RackZones.h"
@@ -133,7 +134,7 @@ public:
 	//! Layer @a index's mix (0..layerCount()); the default for any other index.
 	auto mix(int index) const -> Mix;
 	//! Sets layer @a index's mix (0..layerCount(), level clamped to 0..MaxLevel) and publishes every layer's gain;
-	//! false for no such layer.
+	//! false for no such layer, or a non-finite level (NaN is never a gain).
 	auto setMix(int index, const Mix& mix) -> bool;
 
 	//! The track's mixer channel changed: the layers follow it (InstrumentTrack::updateMixerChannel).
@@ -149,7 +150,9 @@ public:
 	//! Whether the track's own instrument plays a note of @a key at note volume @a volume.
 	auto basePlays(int key, int volume) const -> bool;
 	//! processOutEvent's note-on gate; @a noteAccepted carries a clip handle's decision to its own note-off.
-	auto baseTakesNoteOn(int key, int velocity, std::atomic_bool* noteAccepted = nullptr) -> bool;
+	//! @a baseVelocity is the track's MIDI base velocity: the MIDI velocity that is note volume 100.
+	auto baseTakesNoteOn(int key, int velocity, std::atomic_bool* noteAccepted = nullptr,
+		int baseVelocity = MidiDefaultVelocity) -> bool;
 	auto baseTakesNoteOff(int key, const std::atomic_bool* noteAccepted = nullptr) -> bool;
 	//! Render thread: starts @a note (the track's own, decorated) on every layer it falls into, in
 	//! @a patternTrack's pattern when it plays in one.

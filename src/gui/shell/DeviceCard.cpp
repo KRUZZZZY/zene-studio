@@ -80,11 +80,6 @@ ControlResult dispatch(QWidget* parent, const QString& id, const QJsonObject& ar
 	return runCommand(parent, CommandCall{id, args, {}, QString(), false});
 }
 
-QString shortLabel(const QString& name)
-{
-	return QFontMetrics(tokens::font(tokens::TextRole::Small)).elidedText(name, Qt::ElideRight, kCellWidth - 4);
-}
-
 QToolButton* headerButton(const QString& icon, const QString& tip, QWidget* parent)
 {
 	auto* button = new QToolButton(parent);
@@ -103,7 +98,7 @@ QWidget* comboCell(ComboBoxModel* model, const QString& name, QWidget* parent)
 	auto* column = new QVBoxLayout(cell);
 	column->setContentsMargins(0, 0, 0, 0);
 	column->setSpacing(tokens::space::xxs);
-	auto* caption = new QLabel(shortLabel(name), cell);
+	auto* caption = new QLabel(name, cell);
 	caption->setObjectName(QStringLiteral("deviceCaption"));
 	auto* box = new ComboBox(cell);
 	box->setModel(model);
@@ -116,20 +111,22 @@ QWidget* comboCell(ComboBoxModel* model, const QString& name, QWidget* parent)
 }
 
 //! The flat control for one parameter model, captioned @a name (its alias when it has one, MX-097);
-//! nullptr for a kind the card does not draw.
+//! nullptr for a kind the card does not draw. The caption is the whole name, never a cut of it: every
+//! control here sizes itself to its caption, so the card is as wide as its widest caption needs - a
+//! parameter the user cannot read at a glance was the gui-1129 defect.
 QWidget* parameterWidget(AutomatableModel* model, const QString& name, QWidget* parent)
 {
 	QWidget* widget = nullptr;
 	if (auto* boolean = qobject_cast<BoolModel*>(model))
 	{
-		auto* box = new LedCheckBox(shortLabel(name), parent);
+		auto* box = new LedCheckBox(name, parent);
 		box->setModel(boolean);
 		widget = box;
 	}
 	else if (auto* choice = qobject_cast<ComboBoxModel*>(model)) { widget = comboCell(choice, name, parent); }
 	else if (auto* number = qobject_cast<FloatModel*>(model))
 	{
-		auto* knob = new Knob(KnobType::Bright26, shortLabel(name), parent);
+		auto* knob = new Knob(KnobType::Bright26, name, parent);
 		knob->setFont(tokens::font(tokens::TextRole::Small));
 		knob->setModel(number);
 		knob->setHintText(name + QLatin1Char(':'), QString());
@@ -137,7 +134,7 @@ QWidget* parameterWidget(AutomatableModel* model, const QString& name, QWidget* 
 	}
 	else if (auto* integer = qobject_cast<IntModel*>(model))
 	{
-		auto* field = new ReadoutField(shortLabel(name), parent);
+		auto* field = new ReadoutField(name, parent);
 		field->bind(integer, [](int v) { return QString::number(v); });
 		widget = field;
 	}
@@ -178,9 +175,24 @@ QToolButton* actionsButton(DeviceCard* card, QWidget* parent)
 	actions->setMinimumSize(tokens::targetSize(), tokens::targetSize());
 	actions->setPopupMode(QToolButton::InstantPopup);
 	auto* menu = new QMenu(actions);
-	QObject::connect(menu, &QMenu::aboutToShow, menu, [menu, card] {
+	QObject::connect(menu, &QMenu::aboutToShow, menu, [menu, card = QPointer<DeviceCard>(card)] {
 		menu->clear();
-		fillDeviceActionMenu(menu, card);  // built as it opens: the bypass check and the move ends are current
+		if (!card.isNull()) { fillDeviceActionMenu(menu, card.data()); }  // built as it opens: the bypass check and the move ends are current
+		// Let go of the menu before it runs, as the card's right-click menu is: an entry (Remove) retires
+		// the card, and a menu still the button's child would be taken with it mid-popup. Filled while
+		// still the button's child, so its entries name the button as their dialogs' widget.
+		menu->setParent(nullptr);
+	});
+	QObject::connect(menu, &QMenu::aboutToHide, menu, [menu, actions = QPointer<QToolButton>(actions)] {
+		// The popup is over: a menu whose button is gone has no owner left to take it, so it deletes
+		// itself; a live button takes it back, so a hidden menu dies with its button as before.
+		if (!actions.isNull()) { menu->setParent(actions.data()); }
+		else { menu->deleteLater(); }
+	});
+	QObject::connect(actions, &QObject::destroyed, menu, [menu] {
+		// No hide follows a menu filled by hand (aboutToShow without a popup): it stays detached, so
+		// the gone button must let it go here. A visible menu is left to its aboutToHide above.
+		if (menu->parent() == nullptr && !menu->isVisible()) { menu->deleteLater(); }
 	});
 	actions->setMenu(menu);
 	return actions;
@@ -331,7 +343,11 @@ QWidget* DeviceCard::buildParameters(const QList<AutomatableModel*>& parameters)
 	column->setContentsMargins(tokens::space::md, 0, tokens::space::md, 0);
 	column->setSpacing(tokens::space::md);
 	auto* grid = new QGridLayout;
-	grid->setHorizontalSpacing(tokens::space::xs);
+	// gui-1201: each knob is as wide as its whole caption (gui-1129), so two neighbouring columns' names meet
+	// in exactly this gap. At 4 px - one word space of the 10 px caption font - "Osc 1 coarse detuning" and
+	// "Osc 1 fine detuning right" read as one run of words; the same 12 px the Inspector's caption grid keeps
+	// leaves each name its own.
+	grid->setHorizontalSpacing(tokens::space::lg);
 	grid->setVerticalSpacing(tokens::space::md);
 	auto* switches = new QHBoxLayout;
 	switches->setSpacing(tokens::space::md);
@@ -381,14 +397,7 @@ void DeviceCard::contextMenuEvent(QContextMenuEvent* event)
 
 void DeviceCard::openEditor()
 {
-	if (m_spec.effect == nullptr)
-	{
-		if (InstrumentTrackView* view = instrumentTrackView(m_spec.instrumentTrack))
-		{
-			view->getInstrumentTrackWindow()->toggleVisibility(true);
-		}
-		return;
-	}
+	if (m_spec.effect == nullptr) { openGenericEditor(); return; }
 	// A hosted plug-in's own window first (VST3 / CLAP); a built-in effect's control dialog when
 	// the device has no native editor.
 	const QJsonObject args{{QStringLiteral("target"), m_spec.target}, {QStringLiteral("plugin"), m_spec.plugin}};
@@ -400,6 +409,15 @@ void DeviceCard::openEditor()
 	// (the reason is the command's own, not a word of ours).
 	setEditorError(result.errorMessage);
 	announce(this, CommandCall{QStringLiteral("plugin.editor_open"), args, {}, QString(), false}, result);
+}
+
+bool DeviceCard::openGenericEditor()
+{
+	if (m_spec.effect != nullptr) { return openEffectDialog(); }
+	InstrumentTrackView* view = instrumentTrackView(m_spec.instrumentTrack);
+	if (view == nullptr) { return false; }
+	view->getInstrumentTrackWindow()->toggleVisibility(true);
+	return true;
 }
 
 bool DeviceCard::openEffectDialog()
@@ -422,18 +440,23 @@ void DeviceCard::openPins()
 	{
 		const AudioPortsModel* model = m_spec.effect->audioPortsModel();
 		if (model == nullptr) { return; }
-		auto* view = model->instantiateView();
-		view->setWindowTitle(tr("%1 - pins").arg(m_spec.title));
-		m_pins = getGUI()->mainWindow()->addWindowedWidget(view);
+		// The connector windows itself (a scroll area in its own SubWindow, titled for the device): a second
+		// window around it left the first one blank beside the pins.
+		m_pins = model->instantiateView();
+		// Q050-155.2: its edits run port.set_pin / port.set_pins, and a discrete bus's channels are its rows.
+		m_pins->setControlAddress(m_spec.target, m_spec.plugin);
 	}
-	m_pins->show();
-	m_pins->raise();
+	m_pins->showWindow();
 }
 
 void DeviceCard::closeEditor()
 {
 	if (!m_editor.isNull()) { delete m_editor.data(); }
-	if (!m_pins.isNull()) { delete m_pins.data(); }
+	if (!m_pins.isNull())
+	{
+		m_pins->closeWindow();  // the connector's own window goes, and takes the connector with it
+		m_pins.clear();
+	}
 }
 
 void DeviceCard::syncHeader()

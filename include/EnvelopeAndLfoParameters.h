@@ -34,6 +34,7 @@
 #include "JournallingObject.h"
 #include "AutomatableModel.h"
 #include "SampleBuffer.h"
+#include "NamedModel.h"
 #include "TempoSyncKnobModel.h"
 #include "LmmsTypes.h"
 
@@ -96,6 +97,12 @@ public:
 			return m_lfos.isEmpty();
 		}
 
+		/*! The audio thread's per-period LFO advance, and the reset the song's
+		 *  per-period scheduling calls at the start of the song. Both run on
+		 *  the audio thread, so neither locks and neither walks the instance
+		 *  list: each one touches the two frame counters below, and the work
+		 *  does not grow with the number of LFOs. add() and remove() stay on
+		 *  the control thread and keep m_lfoListMutex. */
 		void trigger();
 		void reset();
 
@@ -178,6 +185,9 @@ public:
 	const IntModel& getLfoWaveModel() const { return m_lfoWaveModel; }
 	std::shared_ptr<const SampleBuffer> getLfoUserWave() const;
 
+	//! Every knob of the envelope and its LFO by the control surface's name (track.param_*).
+	NamedModels namedModels();
+
 	/*! Replace the user-defined LFO wave and publish it. The wave travels with
 	 *  the published parameter snapshot, so a replacement takes effect at once
 	 *  - also when the LFO wave shape is already the user-defined one and no
@@ -193,6 +203,12 @@ public:
 	bool holdAudioState();
 	void releaseHeldAudioState();
 
+	/*! TEST SEAM. detachAudioState() takes the published snapshot away
+	 *  exactly as the destructor does (the pointer is exchanged to null), so
+	 *  a test can drive the audio path while no snapshot is published. A
+	 *  production path never calls it. */
+	void detachAudioState();
+
 	/*! TEST SEAM. The publisher calls this hook while it publishes a snapshot,
 	 *  so a test can hold the publication and watch what the audio path does
 	 *  while a publication is in flight. The hook is empty in production. */
@@ -204,12 +220,44 @@ public:
 	 *  production. */
 	static void setPublicationStartHook( PublicationHook _hook );
 
+	/*! The stages of the teardown, in the order the destructor reaches them:
+	 *  the start of the wait for the readers that still hold a snapshot, the
+	 *  wait itself (ReaderStillHeld fires from inside the wait loop, each time
+	 *  it finds a claim still out), the free of the snapshots, the free of the
+	 *  LFO shape cache. A test uses them to decide on the order of events
+	 *  instead of on a clock. */
+	enum class TeardownStage
+	{
+		WaitingForReaders,
+		ReaderStillHeld,
+		SnapshotsFreed,
+		CacheFreed
+	};
+
+	/*! TEST SEAM. The destructor calls this hook on the thread that destroys
+	 *  the parameters, once per teardown stage, so a test can see that nothing
+	 *  a reader uses is freed while a reader still holds a snapshot. Empty in
+	 *  production. */
+	using TeardownHook = std::function<void( TeardownStage )>;
+	static void setTeardownHook( TeardownHook _hook );
+
+	/*! TEST SEAM. fillLfoLevel() calls this probe before it uses the cached LFO
+	 *  shape data, so a test can hold an audio-path reader inside the call and
+	 *  watch what the teardown does meanwhile. Null in production, so the audio
+	 *  path pays one null-pointer test and nothing else. */
+	static void setLfoCacheProbe( void ( * _probe )() );
+
+	/*! TEST SEAM. acquireAudioState() calls this probe right after its claim
+	 *  succeeded and before it loads the published snapshot, so a test can hold
+	 *  a reader between the two while the teardown runs. Null in production. */
+	static void setClaimProbe( void ( * _probe )() );
+
 	/*! TEST SEAM. How many readers hold a published snapshot right now (the
 	 *  audio path, and the seam above). A test uses it to see whether the
 	 *  audio path claimed the snapshot while the publisher was held. */
 	int audioStateReaders() const
 	{
-		return m_audioStateReaders.load(std::memory_order_seq_cst);
+		return m_audioStateReaders.load(std::memory_order_seq_cst) & ~ClosedBit;
 	}
 
 public slots:
@@ -250,7 +298,16 @@ private:
 	BoolModel m_controlEnvAmountModel;
 
 
-	std::atomic<f_cnt_t> m_lfoFrame;
+	//! The frames rendered so far, advanced once per period by the audio
+	//! thread (LfoInstances::trigger()), and the value the last LFO reset
+	//! happened at (LfoInstances::reset()). An LFO's phase is the distance
+	//! from its own origin - the counter at its construction, or the last
+	//! reset, whichever is later - so the audio thread advances every LFO
+	//! through these two counters alone.
+	static std::atomic<std::uint64_t> s_frameCounter;
+	static std::atomic<std::uint64_t> s_frameCounterAtReset;
+	//! The value of s_frameCounter this LFO's phase is measured from.
+	std::atomic<std::uint64_t> m_frameCounterOrigin;
 	sample_t * m_lfoShapeData;
 	//! The snapshot version the cached LFO shape data was built from, and the
 	//! LFO frame it was built at. The cache is valid only for that pair, so a
@@ -268,7 +325,9 @@ private:
 	//! built from one of them can be recognised as stale.
 	std::atomic<std::uint64_t> m_publicationCounter;
 	//! How many readers hold a published snapshot (the audio thread, and the
-	//! test seam above). A snapshot is freed only when this is zero.
+	//! test seam above), with ClosedBit set once the teardown has begun. A
+	//! snapshot is freed only when the count part is zero and no new claim can
+	//! be taken any more.
 	mutable std::atomic<int> m_audioStateReaders;
 	//! The published snapshots that may still be held by a reader.
 	std::vector<AudioState*> m_retiredAudioStates;
@@ -282,6 +341,9 @@ private:
 
 	sample_t lfoShapeSample( f_cnt_t _frame_offset, const AudioState & _state,
 							f_cnt_t _lfoFrame );
+	//! The LFO's phase in frames: the frames rendered since its origin. Two
+	//! atomic loads and no lock, so the audio path may call it per period.
+	f_cnt_t lfoFrame() const;
 	void updateLfoShapeData( const AudioState & _state );
 
 	//! The audio path's snapshot: no lock, no wait, no allocation.
@@ -292,6 +354,14 @@ private:
 	void rebuildAudioState();
 	void publishAudioState( std::unique_ptr<AudioState> _state );
 	void reclaimRetiredAudioStates();
+	//! The high bit of m_audioStateReaders: set once the teardown has begun, so
+	//! that no new reader can claim a snapshot while the readers that still
+	//! hold one are waited for. The low bits count those readers.
+	constexpr static int ClosedBit = 1 << 30;
+	//! The teardown's side: refuse new claims, then wait until no reader holds
+	//! a snapshot any more.
+	void closeAudioState();
+	void drainAudioStateReaders();
 	std::vector<sample_t> takeEnvBuffer( std::size_t _samples );
 
 

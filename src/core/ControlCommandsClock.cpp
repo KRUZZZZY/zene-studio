@@ -96,6 +96,19 @@ ControlResult masterSet(const QJsonObject& args)
 	const bool wasEnabled = clock->masterEnabled();
 	const QString wasPort = clock->masterPort();
 
+	// A destination the client the clock sends through does not offer is a name nothing subscribes to:
+	// checking it BEFORE anything is applied is what makes this call either reach the device or leave the
+	// mode alone. Enabling used to store the name, turn the master on and answer ok while the port was
+	// never subscribed and no device received a byte (cluster new-p8-151). Disabling names no destination.
+	if (enabled)
+	{
+		const QString portProblem = clock->masterPortProblem(port);
+		if (!portProblem.isEmpty())
+		{
+			return ControlResult::failure(ControlErrorKind::NotFound, portProblem);
+		}
+	}
+
 	QString error;
 	if (!clock->setMasterEnabled(enabled, port, &error))
 	{

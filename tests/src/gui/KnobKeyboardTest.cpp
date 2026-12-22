@@ -37,19 +37,34 @@
 #include <QtTest>
 
 #include <QAccessible>
+#include <QApplication>
+#include <QColor>
+#include <QDir>
+#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QHelpEvent>
+#include <QLabel>
+#include <QLayout>
 #include <QLineEdit>
+#include <QPainter>
 #include <QProcess>
+#include <QScopeGuard>
 #include <QStringList>
 #include <QPixmap>
+#include <QTemporaryDir>
 #include <QToolTip>
 #include <QVBoxLayout>
 #include <QWheelEvent>
 #include <QWheelEvent>
 #include <QWidget>
+#include <QWindow>
 
+#include <cmath>
+#include <limits>
+#include <memory>
+
+#include "AutomatableButton.h"
 #include "AutomatableModel.h"
 #include "BarModelEditor.h"
 #include "ColorChooser.h"
@@ -64,9 +79,14 @@
 #include "Knob.h"
 #include "LcdFloatSpinBox.h"
 #include "LcdSpinBox.h"
+#include "LcdWidget.h"
 #include "LedCheckBox.h"
+#include "LfoController.h"
+#include "ProjectJournal.h"
+#include "TempoSyncBarModelEditor.h"
 #include "TempoSyncKnob.h"
 #include "TempoSyncKnobModel.h"
+#include "SimpleTextFloat.h"
 
 using namespace lmms;
 using namespace lmms::gui;
@@ -125,6 +145,105 @@ private:
 	int m_paintCount = 0;
 };
 
+//! A parent that draws the line a Draggable's model value maps to (pointA 20, pointB 80, value 50 -> y 50),
+//! so a capture of the window shows whether the handle sits on it and at which size it is drawn.
+class ValueLineBoard final : public QWidget
+{
+public:
+	using QWidget::QWidget;
+
+protected:
+	void paintEvent(QPaintEvent*) override
+	{
+		QPainter painter(this);
+		painter.fillRect(rect(), QColor(32, 34, 40));
+		painter.setPen(QColor(120, 200, 150));
+		painter.drawLine(8, 50, width() - 8, 50);
+		painter.setPen(QColor(210, 210, 210));
+		painter.drawText(8, 14, QStringLiteral("model value 50 -> y 50"));
+		painter.drawText(8, 96, QStringLiteral("left: built 10x10   right: replaced 10x30"));
+	}
+};
+
+//! A box layout that counts how often it is asked to lay out, which is what a changed size hint must cause.
+class CountingLayout final : public QVBoxLayout
+{
+public:
+	int runs = 0;
+
+protected:
+	void setGeometry(const QRect& rect) override
+	{
+		++runs;
+		QVBoxLayout::setGeometry(rect);
+	}
+};
+
+//! A layout that reports a null item at index 0 below its count, which QLayout::itemAt allows ("must return nullptr").
+class GapLayout final : public QLayout
+{
+public:
+	using QLayout::QLayout;
+	~GapLayout() override
+	{
+		qDeleteAll(m_items);
+		m_items.clear();
+	}
+
+	void addItem(QLayoutItem* item) override { m_items.append(item); }
+	QLayoutItem* itemAt(int index) const override { return index >= 0 && index < m_items.size() ? m_items.at(index) : nullptr; }
+	QLayoutItem* takeAt(int index) override { return index >= 0 && index < m_items.size() ? m_items.takeAt(index) : nullptr; }
+	int count() const override { return static_cast<int>(m_items.size()); }
+	QSize sizeHint() const override { return {}; }
+
+private:
+	QList<QLayoutItem*> m_items;
+};
+
+//! A real LFO controller, with its six models reachable for the dialog's binding checks. They are
+//! protected, so a subclass reaches them without an access-specifier #define.
+class ProbeLfoController : public LfoController
+{
+public:
+	using LfoController::LfoController;
+
+	QList<Model*> models()
+	{
+		return {&m_baseModel, &m_speedModel, &m_amountModel, &m_phaseModel, &m_waveModel, &m_multiplierModel};
+	}
+};
+
+//! The dialog's controls are protected for the same reason: the binding check reads them here.
+class ProbeLfoControllerDialog : public LfoControllerDialog
+{
+public:
+	using LfoControllerDialog::LfoControllerDialog;
+
+	LfoController* lfoForTest() { return m_lfo; }
+	LfoController* castForTest() { return castModel<LfoController>(); }
+
+	//! The six controls modelChanged() binds, in its order.
+	QList<Model*> boundModels() const
+	{
+		return {m_baseKnob->model(), m_speedKnob->model(), m_amountKnob->model(),
+			m_phaseKnob->model(), m_waveBtnGrp->model(), m_multiplierBtnGrp->model()};
+	}
+};
+
+//! One field of an LCD float, told apart by the digit count it was made with: the whole number
+//! (4 digits in the cases below) and the fraction (3) are two LcdWidgets inside the control.
+LcdWidget* lcdField(LcdFloatSpinBox& spinBox, int digits)
+{
+	for (LcdWidget* field : spinBox.findChildren<LcdWidget*>())
+	{
+		if (field->numDigits() == digits) { return field; }
+	}
+	return nullptr;
+}
+
+//! The no-number text a field shows for a value no int can hold.
+QString noNumberText() { return QStringLiteral("---"); }
+
 } // namespace
 
 class KnobKeyboardTest : public QObject
@@ -182,6 +301,246 @@ private slots:
 		QVERIFY2(qtWarnings.contains(QStringLiteral("no TempoSyncKnobModel has been set!")),
 			qPrintable(qtWarnings.join(QLatin1Char('\n'))));
 		QCOMPARE(knob.syncDescription(), QStringLiteral("Tempo Sync"));
+	}
+
+	//! The bar editor has the knob's contract: a detached model warns and stops. A context
+	//! menu on the detached bar, or a later sync change on the model it left, must not reach
+	//! the missing TempoSyncKnobModel (modelChanged() used to dereference it).
+	void aTempoSyncBarModelEditorStopsAfterWarningAboutADetachedModel()
+	{
+		TempoSyncKnobModel model(1.f, 0.f, 100.f, 1.f, 1.f, nullptr, QStringLiteral("Time"));
+		TempoSyncBarModelEditor editor(QStringLiteral("Time"), &model);
+		QCOMPARE(editor.model(), &model);
+
+		qtWarnings.clear();
+		const auto oldHandler = qInstallMessageHandler(collectQtWarning);
+		editor.setModel(nullptr);  // detach: modelChanged() runs with no TempoSyncKnobModel
+		qInstallMessageHandler(oldHandler);
+
+		QVERIFY(editor.model() == nullptr);
+		QVERIFY2(qtWarnings.contains(QStringLiteral("no TempoSyncKnobModel has been set!")),
+			qPrintable(qtWarnings.join(QLatin1Char('\n'))));
+		QCOMPARE(editor.syncDescription(), QStringLiteral("Tempo Sync"));
+
+		model.setTempoSync(TempoSyncKnobModel::SyncMode::QuarterNote);
+		QCOMPARE(editor.syncDescription(), QStringLiteral("Tempo Sync"));
+
+		QContextMenuEvent menuEvent(QContextMenuEvent::Mouse, QPoint(1, 1));
+		QApplication::sendEvent(&editor, &menuEvent);
+	}
+
+	//! A visible bar editor schedules a repaint when its model is detached; painting it must
+	//! not dereference the now-missing FloatModel.
+	void aDetachedTempoSyncBarModelEditorCanPaint()
+	{
+		TempoSyncKnobModel model(1.f, 0.f, 100.f, 1.f, 1.f, nullptr, QStringLiteral("Time"));
+		TempoSyncBarModelEditor editor(QStringLiteral("Time"), &model);
+		editor.resize(120, 24);
+		editor.show();
+		QApplication::processEvents();
+
+		editor.setModel(nullptr);
+		QVERIFY(editor.model() == nullptr);
+		editor.repaint();
+	}
+
+	//! A plain FloatModel is not a TempoSyncKnobModel, yet the constructor accepts it. The
+	//! editor must warn and stay empty rather than dereference the failed cast.
+	void aTempoSyncBarModelEditorRefusesAPlainFloatModel()
+	{
+		FloatModel plain(0.5f, 0.f, 1.f, 0.01f, nullptr, QStringLiteral("Level"));
+
+		qtWarnings.clear();
+		const auto oldHandler = qInstallMessageHandler(collectQtWarning);
+		TempoSyncBarModelEditor editor(QStringLiteral("Level"), &plain);
+		qInstallMessageHandler(oldHandler);
+
+		QVERIFY(editor.model() == nullptr);
+		QVERIFY2(qtWarnings.contains(QStringLiteral("no TempoSyncKnobModel has been set!")),
+			qPrintable(qtWarnings.join(QLatin1Char('\n'))));
+		QCOMPARE(editor.syncDescription(), QStringLiteral("Tempo Sync"));
+	}
+
+	//! The guard must not change the normal path: a valid model still drives the description.
+	void aTempoSyncBarModelEditorStillFollowsItsModel()
+	{
+		TempoSyncKnobModel model(1.f, 0.f, 100.f, 1.f, 1.f, nullptr, QStringLiteral("Time"));
+		TempoSyncBarModelEditor editor(QStringLiteral("Time"), &model);
+
+		model.setTempoSync(TempoSyncKnobModel::SyncMode::QuarterNote);
+		QCOMPARE(editor.syncDescription(), QStringLiteral("Synced to Quarter Note"));
+	}
+
+	//! cluster new-p15-220: rebinding the editor from one model to another must drop the
+	//! sliderMoved -> disableSync() connection to the old model. Moving the slider (a real
+	//! Right-arrow key step, which emits sliderMoved) disables sync on the bound model only;
+	//! the old model, still alive, keeps its sync. Detaching must drop the connection too.
+	void aReboundTempoSyncBarModelEditorDoesNotDisableSyncOnItsOldModel()
+	{
+		// Declared before the editor so it outlives it: the proof screenshot (below)
+		// reparents the editor into this window, and the editor must destruct first.
+		std::unique_ptr<QWidget> proofWindow;
+		TempoSyncKnobModel first(1.f, 0.f, 100.f, 1.f, 1.f, nullptr, QStringLiteral("Time"));
+		TempoSyncKnobModel second(1.f, 0.f, 100.f, 1.f, 1.f, nullptr, QStringLiteral("Time"));
+		TempoSyncBarModelEditor editor(QStringLiteral("Time"), &first);
+		editor.resize(240, 32);
+		editor.show();
+
+		first.setTempoSync(TempoSyncKnobModel::SyncMode::QuarterNote);
+		QCOMPARE(first.syncMode(), TempoSyncKnobModel::SyncMode::QuarterNote);
+		QTest::keyClick(&editor, Qt::Key_Right);  // normal path: sliderMoved disables sync
+		QCOMPARE(first.syncMode(), TempoSyncKnobModel::SyncMode::None);
+
+		first.setTempoSync(TempoSyncKnobModel::SyncMode::QuarterNote);
+		editor.setModel(&second);  // rebind: first is no longer the editor's model
+		second.setTempoSync(TempoSyncKnobModel::SyncMode::QuarterNote);
+		QTest::keyClick(&editor, Qt::Key_Right);
+
+		// Round-2 proof capture (before the assertions, so a failing build captures too):
+		// a probe bar editor bound to the OLD model sits in a window with the rebound
+		// editor; a label under each shows that editor's syncDescription(), kept live by
+		// its syncDescriptionChanged signal. The old model's label therefore visibly reads
+		// "Synced to Quarter Note" when its sync survived the key step, and "Tempo Sync"
+		// when the bug (or a plain disconnect of the rebound model) took it away. The
+		// rebound editor's label shows its bound model B losing sync from the same step.
+		if (qEnvironmentVariableIsSet("ZENE_PROOF_SCREENSHOT"))
+		{
+			proofWindow = std::make_unique<QWidget>();
+			auto* layout = new QVBoxLayout(proofWindow.get());
+			layout->addWidget(new QLabel(QStringLiteral("Probe editor bound to old model A; rebound editor bound to model B"), proofWindow.get()));
+			auto* probe = new TempoSyncBarModelEditor(QStringLiteral("Old model A"), &first, proofWindow.get());
+			layout->addWidget(probe);
+			auto* oldSyncLabel = new QLabel(proofWindow.get());
+			oldSyncLabel->setText(QStringLiteral("Old model A sync: ") + probe->syncDescription());
+			connect(probe, &TempoSyncBarModelEditor::syncDescriptionChanged, oldSyncLabel,
+				[oldSyncLabel](const QString & text) { oldSyncLabel->setText(QStringLiteral("Old model A sync: ") + text); });
+			layout->addWidget(oldSyncLabel);
+			editor.resize(480, 32);
+			layout->addWidget(&editor);
+			auto* newSyncLabel = new QLabel(proofWindow.get());
+			newSyncLabel->setText(QStringLiteral("Model B sync: ") + editor.syncDescription());
+			connect(&editor, &TempoSyncBarModelEditor::syncDescriptionChanged, newSyncLabel,
+				[newSyncLabel](const QString & text) { newSyncLabel->setText(QStringLiteral("Model B sync: ") + text); });
+			layout->addWidget(newSyncLabel);
+			proofWindow->resize(560, 240);
+			proofWindow->show();
+			QApplication::processEvents();
+			QVERIFY(proofWindow->grab().save(qEnvironmentVariable("ZENE_PROOF_SCREENSHOT")));
+		}
+
+		QCOMPARE(second.syncMode(), TempoSyncKnobModel::SyncMode::None);
+		QCOMPARE(first.syncMode(), TempoSyncKnobModel::SyncMode::QuarterNote);
+
+		second.setTempoSync(TempoSyncKnobModel::SyncMode::QuarterNote);
+		qtWarnings.clear();
+		const auto oldHandler = qInstallMessageHandler(collectQtWarning);
+		editor.setModel(nullptr);  // detach: no model may receive disableSync() any more
+		qInstallMessageHandler(oldHandler);
+		QVERIFY(QMetaObject::invokeMethod(&editor, "sliderMoved", Qt::DirectConnection, Q_ARG(float, 42.f)));
+		QCOMPARE(second.syncMode(), TempoSyncKnobModel::SyncMode::QuarterNote);
+	}
+
+	//! The knob sibling of the bar editor binds the same two connections in modelChanged();
+	//! the same rebind/detach rule must hold there.
+	void aReboundTempoSyncKnobDoesNotDisableSyncOnItsOldModel()
+	{
+		TempoSyncKnobModel first(1.f, 0.f, 100.f, 1.f, 1.f, nullptr, QStringLiteral("Time"));
+		TempoSyncKnobModel second(1.f, 0.f, 100.f, 1.f, 1.f, nullptr, QStringLiteral("Time"));
+		TempoSyncKnob knob(KnobType::Bright26);
+		knob.setModel(&first);
+		knob.show();
+
+		first.setTempoSync(TempoSyncKnobModel::SyncMode::QuarterNote);
+		QTest::keyClick(&knob, Qt::Key_Right);  // normal path: sliderMoved disables sync
+		QCOMPARE(first.syncMode(), TempoSyncKnobModel::SyncMode::None);
+
+		first.setTempoSync(TempoSyncKnobModel::SyncMode::QuarterNote);
+		knob.setModel(&second);  // rebind: first is no longer the knob's model
+		second.setTempoSync(TempoSyncKnobModel::SyncMode::QuarterNote);
+		QTest::keyClick(&knob, Qt::Key_Right);
+		QCOMPARE(second.syncMode(), TempoSyncKnobModel::SyncMode::None);
+		QCOMPARE(first.syncMode(), TempoSyncKnobModel::SyncMode::QuarterNote);
+
+		second.setTempoSync(TempoSyncKnobModel::SyncMode::QuarterNote);
+		qtWarnings.clear();
+		const auto oldHandler = qInstallMessageHandler(collectQtWarning);
+		knob.setModel(nullptr);  // detach: no model may receive disableSync() any more
+		qInstallMessageHandler(oldHandler);
+		QVERIFY(QMetaObject::invokeMethod(&knob, "sliderMoved", Qt::DirectConnection, Q_ARG(float, 42.f)));
+		QCOMPARE(second.syncMode(), TempoSyncKnobModel::SyncMode::QuarterNote);
+	}
+
+	//! cluster new-p21-214: LfoControllerDialog::modelChanged() dereferenced the result of
+	//! castModel<LfoController>() at once, for every knob and button group. ModelView::setModel()
+	//! calls modelChanged() for whatever it is handed, so a detached model crashed the dialog.
+	//! The shipped construction still binds all six controls to the controller's own models.
+	void anLfoControllerDialogBindsEveryControlOfItsController()
+	{
+		ProbeLfoController lfo(nullptr);
+		std::unique_ptr<ControllerDialog> shipped(lfo.createDialog(nullptr));
+		QVERIFY2(shipped != nullptr, "the LFO controller created no dialog");
+		QVERIFY2(qobject_cast<LfoControllerDialog*>(shipped.get()) != nullptr,
+			"an LFO controller no longer creates an LFO dialog");
+		QCOMPARE(shipped->model(), static_cast<Model*>(&lfo));
+
+		ProbeLfoControllerDialog dialog(&lfo, nullptr);
+		QCOMPARE(dialog.lfoForTest(), static_cast<LfoController*>(&lfo));
+		QCOMPARE(dialog.castForTest(), static_cast<LfoController*>(&lfo));
+		QCOMPARE(dialog.boundModels(), lfo.models());
+	}
+
+	//! Failure path: a detached model (ModelView::setModel(nullptr)) crashed in modelChanged().
+	void anLfoControllerDialogSurvivesADetachedModel()
+	{
+		ProbeLfoController lfo(nullptr);
+		ProbeLfoControllerDialog dialog(&lfo, nullptr);
+
+		dialog.setModel(nullptr);
+
+		QCOMPARE(dialog.model(), static_cast<Model*>(nullptr));
+		QVERIFY(dialog.lfoForTest() == nullptr);
+		QVERIFY(dialog.castForTest() == nullptr);
+	}
+
+	//! The base class's own detach installs a default-constructed Model, which is not an LFO
+	//! controller either: castModel() returns null for it, and nothing may dereference it.
+	void anLfoControllerDialogSurvivesUnsetModel()
+	{
+		ProbeLfoController lfo(nullptr);
+		ProbeLfoControllerDialog dialog(&lfo, nullptr);
+
+		dialog.unsetModel();
+
+		QVERIFY(dialog.model() != nullptr);
+		QVERIFY(dialog.castForTest() == nullptr);
+		QVERIFY(dialog.lfoForTest() == nullptr);
+	}
+
+	//! Exhaustion of the accepted type: a foreign model is refused, not dereferenced as an LFO.
+	void anLfoControllerDialogRefusesAForeignModel()
+	{
+		ProbeLfoController lfo(nullptr);
+		ProbeLfoControllerDialog dialog(&lfo, nullptr);
+		FloatModel foreign(0.0f, 0.0f, 1.0f, 0.01f, nullptr, QStringLiteral("foreign model"));
+
+		dialog.setModel(&foreign);
+
+		QCOMPARE(dialog.model(), static_cast<Model*>(&foreign));
+		QVERIFY(dialog.castForTest() == nullptr);
+		QVERIFY(dialog.lfoForTest() == nullptr);
+	}
+
+	//! Reconfiguration: re-attaching the controller after a detach binds every control again.
+	void anLfoControllerDialogBindsAgainWhenTheControllerComesBack()
+	{
+		ProbeLfoController lfo(nullptr);
+		ProbeLfoControllerDialog dialog(&lfo, nullptr);
+
+		dialog.setModel(nullptr);
+		dialog.setModel(&lfo);
+
+		QCOMPARE(dialog.lfoForTest(), static_cast<LfoController*>(&lfo));
+		QCOMPARE(dialog.boundModels(), lfo.models());
 	}
 
 	void barModelEditorStoresItsFixedVerticalPolicy()
@@ -243,6 +602,131 @@ private slots:
 		QCOMPARE(model.value(), 50.f);
 	}
 
+	//! Cluster new-p12-74 (BUG 15): a replacement pixmap of a different size must leave the handle on the
+	//! model value - the widget is the pixmap's size, re-centred on the value at once, and a later value
+	//! change still centres on the new size. setPixmap() used to only paint the new pixmap.
+	void changingADraggablesPixmapRecentersTheHandle()
+	{
+		FloatModel model(50.f, 0.f, 100.f, 1.f);
+		QWidget parent;
+		Draggable draggable(FloatModelEditorBase::DirectionOfManipulation::Vertical,
+			&model, QPixmap(10, 10), 20, 80, &parent);
+		draggable.resize(draggable.sizeHint());  // the owner gives it its size hint, as a layout would
+		QCOMPARE(draggable.pos().y(), 45);  // 20 + (80 - 20) * 0.5 = 50, less half of the 10 px handle
+
+		draggable.setPixmap(QPixmap(10, 30));
+		QCOMPARE(draggable.sizeHint(), QSize(10, 30));
+		QCOMPARE(draggable.size(), QSize(10, 30));  // it paints into rect(): the rect follows the pixmap
+		QCOMPARE(draggable.pos().y(), 35);  // still centred on 50
+		QCOMPARE(draggable.pos().y() + draggable.height() / 2, 50);
+
+		model.setValue(100.f);
+		QCOMPARE(draggable.pos().y(), 65);  // 80, less half of the taller handle
+		QCOMPARE(draggable.pos().y() + draggable.height() / 2, 80);
+	}
+
+	//! The size hint is the pixmap's size, so the layout that owns the handle has to hear about a
+	//! replacement: it lays out again and the handle takes the new size with no other event.
+	void changingADraggablesPixmapRenotifiesItsLayout()
+	{
+		FloatModel model(50.f, 0.f, 100.f, 1.f);
+		QWidget parent;
+		auto* layout = new CountingLayout;
+		parent.setLayout(layout);
+		layout->setContentsMargins(0, 0, 0, 0);
+		Draggable draggable(FloatModelEditorBase::DirectionOfManipulation::Vertical,
+			&model, QPixmap(10, 10), 20, 80, &parent);
+		layout->addWidget(&draggable, 0, Qt::AlignTop);  // a panel keeps the handle at its size hint
+		parent.resize(120, 200);
+		parent.show();
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+		const int runsBefore = layout->runs;
+		QVERIFY2(runsBefore > 0, "the layout never laid the handle out");
+
+		draggable.setPixmap(QPixmap(10, 30));
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+		QVERIFY2(layout->runs > runsBefore, "the replacement pixmap did not notify the layout");
+		QCOMPARE(draggable.sizeHint(), QSize(10, 30));
+		QCOMPARE(draggable.height(), draggable.sizeHint().height());  // the row it was given follows
+	}
+
+	//! The other direction sits on the value line too: a wider replacement is centred by its width, and
+	//! the handle's row is left alone.
+	void changingAHorizontalDraggablesPixmapRecentersTheHandle()
+	{
+		FloatModel model(50.f, 0.f, 100.f, 1.f);
+		QWidget parent;
+		Draggable draggable(FloatModelEditorBase::DirectionOfManipulation::Horizontal,
+			&model, QPixmap(10, 10), 20, 80, &parent);
+		draggable.move(45, 7);
+		draggable.resize(draggable.sizeHint());
+
+		draggable.setPixmap(QPixmap(30, 10));
+		QCOMPARE(draggable.size(), QSize(30, 10));
+		QCOMPARE(draggable.pos(), QPoint(35, 7));  // centred on 50, the row untouched
+	}
+
+	//! The failure path: an empty pixmap is a legal replacement - there is no half-height to subtract, so
+	//! the handle lands on the value and a real pixmap restores the offset. The default-value pixmap only
+	//! changes the paint, so it must not move or resize the handle.
+	void anEmptyPixmapLeavesTheHandleOnTheValue()
+	{
+		FloatModel model(50.f, 0.f, 100.f, 1.f);
+		QWidget parent;
+		Draggable draggable(FloatModelEditorBase::DirectionOfManipulation::Vertical,
+			&model, QPixmap(10, 10), 20, 80, &parent);
+		draggable.resize(draggable.sizeHint());
+
+		draggable.setPixmap(QPixmap());
+		QCOMPARE(draggable.sizeHint(), QSize(0, 0));
+		QCOMPARE(draggable.size(), QSize(0, 0));
+		QCOMPARE(draggable.pos().y(), 50);  // no half-height to subtract
+
+		draggable.setPixmap(QPixmap(10, 30));
+		QCOMPARE(draggable.pos(), QPoint(0, 35));
+
+		draggable.setDefaultValPixmap(QPixmap(10, 10), 50.f);
+		QCOMPARE(draggable.pos(), QPoint(0, 35));
+		QCOMPARE(draggable.size(), QSize(10, 30));  // paint-only: the geometry stays the handle's
+	}
+
+	//! This suite's GUI artifact for the fix: two handles for the same model value in the window they sit
+	//! in - the left one with the pixmap it was built with, the right one after a taller replacement - each
+	//! drawn at its own pixmap's size and centred on the line the value maps to. Captured with
+	//! QWidget::grab(): window.screenshot needs a main window, and this suite starts no GuiApplication.
+	void aReplacedPixmapIsDrawnOnTheValueAtItsOwnSize()
+	{
+		FloatModel model(50.f, 0.f, 100.f, 1.f);
+		ValueLineBoard board;
+		board.resize(240, 100);
+		QPixmap built(10, 10);
+		built.fill(QColor(90, 160, 240));
+		QPixmap taller(10, 30);
+		taller.fill(QColor(120, 200, 150));
+		Draggable unchanged(FloatModelEditorBase::DirectionOfManipulation::Vertical,
+			&model, built, 20, 80, &board);
+		unchanged.move(40, unchanged.y());
+		Draggable replaced(FloatModelEditorBase::DirectionOfManipulation::Vertical,
+			&model, built, 20, 80, &board);
+		replaced.move(140, replaced.y());
+		unchanged.resize(unchanged.sizeHint());  // the owner's sizing, as a layout would do it
+		replaced.resize(replaced.sizeHint());
+
+		replaced.setPixmap(taller);
+		board.show();
+		QCoreApplication::processEvents();
+
+		QCOMPARE(unchanged.pos(), QPoint(40, 45));
+		QCOMPARE(unchanged.pos().y() + unchanged.height() / 2, 50);
+		QCOMPARE(replaced.pos(), QPoint(140, 35));
+		QCOMPARE(replaced.size(), QSize(10, 30));
+		QCOMPARE(replaced.pos().y() + replaced.height() / 2, 50);
+		const QString path = capturePath(QStringLiteral("draggable-pixmap-swap.png"));
+		QVERIFY2(!path.isEmpty() && board.grab().save(path, "PNG") && QFileInfo(path).size() > 0,
+			qPrintable(path));
+		qInfo().noquote() << "captured the replaced handle with QWidget::grab() ->" << path;
+	}
+
 	void theKeysStepAndJumpLikeASlider()
 	{
 		FloatModel model(50.f, 0.f, 100.f, 1.f, nullptr, QStringLiteral("Cutoff"));
@@ -271,6 +755,65 @@ private slots:
 		QTest::keyClick(&knob, Qt::Key_Space);
 		QCOMPARE(parent.keys, QList<int>{Qt::Key_Space});  // not taken: the transport still has it
 		QCOMPARE(model.value(), 99.f);
+	}
+
+	//! cluster 1405: a keyboard edit is one undo step. FloatModelEditorBase::keyPressEvent
+	//! steps through AutomatableModel::setValue()/incValue(), which checkpoints before
+	//! writing (the journal default), so each press - arrow, Page, Home, End - pushes
+	//! exactly one journal step and Undo walks them back one at a time. A press that
+	//! cannot change the value (already at the maximum) pushes none, and neither does
+	//! a key the knob does not take (Space).
+	void keyboardEditsAreUndoableOneStepEach()
+	{
+		FloatModel model(50.f, 0.f, 100.f, 1.f, nullptr, QStringLiteral("Cutoff"));
+		KeyCatcher parent;
+		Knob knob(KnobType::Bright26, &parent);
+		knob.setModel(&model);
+		parent.show();
+		knob.setFocus();
+
+		auto* journal = Engine::projectJournal();
+		QVERIFY(journal != nullptr);
+		const bool wasJournalling = journal->isJournalling();
+		journal->setJournalling(true);
+		const QScopeGuard restoreJournalling([journal, wasJournalling] { journal->setJournalling(wasJournalling); });
+		const int depth = journal->undoDepth();
+
+		QTest::keyClick(&knob, Qt::Key_Up);
+		QCOMPARE(model.value(), 51.f);
+		QCOMPARE(journal->undoDepth(), depth + 1);
+		QTest::keyClick(&knob, Qt::Key_PageUp);
+		QCOMPARE(model.value(), 61.f);
+		QCOMPARE(journal->undoDepth(), depth + 2);
+		QTest::keyClick(&knob, Qt::Key_Home);
+		QCOMPARE(model.value(), 0.f);
+		QCOMPARE(journal->undoDepth(), depth + 3);
+		QTest::keyClick(&knob, Qt::Key_End);
+		QCOMPARE(model.value(), 100.f);
+		QCOMPARE(journal->undoDepth(), depth + 4);
+
+		QTest::keyClick(&knob, Qt::Key_Up);  // at the maximum: no change, no step
+		QCOMPARE(model.value(), 100.f);
+		QCOMPARE(journal->undoDepth(), depth + 4);
+		QTest::keyClick(&knob, Qt::Key_Space);  // not the knob's key: passes on
+		QCOMPARE(journal->undoDepth(), depth + 4);
+
+		journal->undo();  // End
+		QCOMPARE(model.value(), 0.f);
+		journal->undo();  // Home
+		QCOMPARE(model.value(), 61.f);
+		journal->undo();  // PageUp
+		QCOMPARE(model.value(), 51.f);
+		journal->undo();  // Up
+		QCOMPARE(model.value(), 50.f);
+		QCOMPARE(journal->undoDepth(), depth);
+
+		journal->redo();  // Up again
+		QCOMPARE(model.value(), 51.f);
+		QCOMPARE(journal->undoDepth(), depth + 1);
+		journal->undo();
+		QCOMPARE(model.value(), 50.f);
+		QCOMPARE(journal->undoDepth(), depth);
 	}
 
 	void lcdFloatWheelHonorsInvertedDirection()
@@ -352,6 +895,90 @@ private slots:
 		QCOMPARE(parent.keys, QList<int>{Qt::Key_Space});
 	}
 
+	//! new-p10-130: a keyboard edit must be ONE undo step and undo must restore
+	//! the pre-edit value - the claim "keyboard fader edits bypass undo
+	//! checkpoints" is tested here rather than assumed. Each key below changes
+	//! the value, so each must add exactly one step; a key that cannot change
+	//! the value (End at the maximum) must add none.
+	void keyboardEditsAreUndoableSteps()
+	{
+		ProjectJournal* journal = Engine::projectJournal();
+		QVERIFY(journal != nullptr);
+		QVERIFY(journal->isJournalling());
+
+		FloatModel model(1.f, 0.f, 2.f, 0.01f, nullptr, QStringLiteral("Volume"));
+		QWidget parent;
+		Fader fader(&model, QStringLiteral("Channel volume"), &parent);
+		parent.show();
+
+		journal->clearJournal();
+		const float before = model.value();
+		QTest::keyClick(&fader, Qt::Key_Up);
+		QVERIFY(model.value() > before);
+		QCOMPARE(journal->undoDepth(), 1);
+		journal->undo();
+		QCOMPARE(model.value(), before);
+
+		journal->clearJournal();
+		QTest::keyClick(&fader, Qt::Key_End);
+		QCOMPARE(model.value(), 2.f);
+		QCOMPARE(journal->undoDepth(), 1);
+		journal->undo();
+		QCOMPARE(model.value(), before);
+
+		journal->clearJournal();
+		QTest::keyClick(&fader, Qt::Key_Home);
+		QCOMPARE(model.value(), 0.f);
+		QCOMPARE(journal->undoDepth(), 1);
+		journal->undo();
+		QCOMPARE(model.value(), before);
+
+		// Exhaustion: at the maximum, End changes nothing and records nothing.
+		journal->clearJournal();
+		model.setValue(2.f);
+		journal->clearJournal();
+		QTest::keyClick(&fader, Qt::Key_End);
+		QCOMPARE(model.value(), 2.f);
+		QCOMPARE(journal->undoDepth(), 0);
+	}
+
+	//! The same claim for a knob (FloatModelEditorBase): Up, PageUp and Home
+	//! each record exactly one step whose undo restores the value.
+	void knobKeyboardEditsAreUndoableSteps()
+	{
+		ProjectJournal* journal = Engine::projectJournal();
+		QVERIFY(journal != nullptr);
+		QVERIFY(journal->isJournalling());
+
+		FloatModel model(50.f, 0.f, 100.f, 1.f, nullptr, QStringLiteral("Cutoff"));
+		QWidget window;
+		auto* knob = new Knob(KnobType::Bright26, &window);
+		knob->setModel(&model);
+		window.show();
+		knob->setFocus();
+
+		journal->clearJournal();
+		QTest::keyClick(knob, Qt::Key_Up);
+		QCOMPARE(model.value(), 51.f);
+		QCOMPARE(journal->undoDepth(), 1);
+		journal->undo();
+		QCOMPARE(model.value(), 50.f);
+
+		journal->clearJournal();
+		QTest::keyClick(knob, Qt::Key_PageUp);
+		QCOMPARE(model.value(), 60.f);
+		QCOMPARE(journal->undoDepth(), 1);
+		journal->undo();
+		QCOMPARE(model.value(), 50.f);
+
+		journal->clearJournal();
+		QTest::keyClick(knob, Qt::Key_Home);
+		QCOMPARE(model.value(), 0.f);
+		QCOMPARE(journal->undoDepth(), 1);
+		journal->undo();
+		QCOMPARE(model.value(), 50.f);
+	}
+
 	void anLcdNumberAnswersTheSliderKeys()
 	{
 		IntModel model(5, 0, 100, nullptr, QStringLiteral("Steps"));
@@ -395,6 +1022,142 @@ private slots:
 		QCoreApplication::sendEvent(&floatLcd, &floatWheel);
 		QCOMPARE(floatModel.value(), 50.f);
 		QVERIFY(!floatWheel.isAccepted());
+	}
+
+	//! An LCD float shows the whole and the fractional part of a value it can name, a negative
+	//! fraction included: -0.5 is the whole "-0" and the fraction "500", not "0" and "500".
+	void lcdFloatShowsWholeAndFractionalParts()
+	{
+		FloatModel model(12.f, -1000.f, 1000.f, 0.f, nullptr, QStringLiteral("Frequency"));
+		LcdFloatSpinBox spinBox(4, 3, QStringLiteral("Frequency"));
+		spinBox.setModel(&model);
+		LcdWidget* whole = lcdField(spinBox, 4);
+		LcdWidget* fraction = lcdField(spinBox, 3);
+		QVERIFY(whole != nullptr);
+		QVERIFY(fraction != nullptr);
+
+		model.setValue(12.375f);
+		QCOMPARE(whole->displayTextForTest(), QStringLiteral("12"));
+		QCOMPARE(fraction->displayTextForTest(), QStringLiteral("375"));
+
+		model.setValue(-0.5f);
+		QCOMPARE(whole->displayTextForTest(), QStringLiteral("-0"));
+		QCOMPARE(fraction->displayTextForTest(), QStringLiteral("500"));
+	}
+
+	//! A value no int can hold - a NaN, an infinity, or a number past the int range - has no
+	//! defined float-to-int conversion. update() used to cast it anyway (cluster new-p16-99), so
+	//! the field painted whatever the undefined conversion left behind. It now shows the
+	//! no-number text, and a later value shows as usual.
+	void lcdFloatShowsNoNumberInsteadOfCastingUnrepresentableValues()
+	{
+		const float nan = std::numeric_limits<float>::quiet_NaN();
+		const float inf = std::numeric_limits<float>::infinity();
+		FloatModel model(1.f, -1e30f, 1e30f, 0.f, nullptr, QStringLiteral("Frequency"));
+		LcdFloatSpinBox spinBox(4, 3, QStringLiteral("Frequency"));
+		spinBox.setModel(&model);
+		LcdWidget* whole = lcdField(spinBox, 4);
+		LcdWidget* fraction = lcdField(spinBox, 3);
+		QVERIFY(whole != nullptr);
+		QVERIFY(fraction != nullptr);
+
+		for (const float value : {nan, inf, -inf, 1e10f, -1e10f, 2147483648.f})
+		{
+			model.setValue(value);
+			QVERIFY2(whole->displayTextForTest() == noNumberText(),
+				qPrintable(QStringLiteral("the whole field shows '%1' for %2 Hz, not the no-number text")
+					.arg(whole->displayTextForTest()).arg(value)));
+			QVERIFY2(fraction->displayTextForTest() == noNumberText(),
+				qPrintable(QStringLiteral("the fraction field shows '%1' for %2 Hz, not the no-number text")
+					.arg(fraction->displayTextForTest()).arg(value)));
+		}
+
+		model.setValue(7.25f);  // the field is not stuck on the no-number text
+		QCOMPARE(whole->displayTextForTest(), QStringLiteral("7"));
+		QCOMPARE(fraction->displayTextForTest(), QStringLiteral("250"));
+	}
+
+	//! The same rule at the field's own float entry point, which update() calls: a value it cannot
+	//! show is drawn as the no-number text; the int entry point and ordinary floats are unchanged.
+	void lcdFieldRefusesToCastAFloatItCannotShow()
+	{
+		LcdWidget field(3, nullptr);
+
+		field.setValue(2.5f);
+		QCOMPARE(field.displayTextForTest(), QStringLiteral("2"));
+		field.setValue(-3.5f);
+		QCOMPARE(field.displayTextForTest(), QStringLiteral("-3"));
+
+		for (const float value : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(),
+				-std::numeric_limits<float>::infinity(), 1e12f, -1e12f})
+		{
+			field.setValue(value);
+			QVERIFY2(field.displayTextForTest() == noNumberText(),
+				qPrintable(QStringLiteral("the field shows '%1' for %2, not the no-number text")
+					.arg(field.displayTextForTest()).arg(value)));
+		}
+
+		field.setValue(42);  // the int entry point is untouched
+		QCOMPARE(field.displayTextForTest(), QStringLiteral("42"));
+		field.setValue(7.5f);
+		QCOMPARE(field.displayTextForTest(), QStringLiteral("7"));
+	}
+
+	//! A control whose model is replaced - one holding NaN, then one holding a number - shows the
+	//! new model's value: the no-number state is not sticky.
+	void lcdFloatFollowsAModelThatChanges()
+	{
+		const float nan = std::numeric_limits<float>::quiet_NaN();
+		FloatModel nonFinite(nan, -1e30f, 1e30f, 0.f, nullptr, QStringLiteral("Frequency"));
+		FloatModel finite(3.75f, -1e30f, 1e30f, 0.f, nullptr, QStringLiteral("Frequency"));
+		LcdFloatSpinBox spinBox(4, 3, QStringLiteral("Frequency"));
+		spinBox.setModel(&nonFinite);
+		LcdWidget* whole = lcdField(spinBox, 4);
+		LcdWidget* fraction = lcdField(spinBox, 3);
+		QVERIFY(whole != nullptr);
+		QVERIFY(fraction != nullptr);
+		QCOMPARE(whole->displayTextForTest(), noNumberText());
+		QCOMPARE(fraction->displayTextForTest(), noNumberText());
+
+		spinBox.setModel(&finite);
+		QCOMPARE(whole->displayTextForTest(), QStringLiteral("3"));
+		QCOMPARE(fraction->displayTextForTest(), QStringLiteral("750"));
+		QCOMPARE(finite.value(), 3.75f);  // the field never writes the model back
+	}
+
+	//! The lower end of the int range IS representable: -2^31 is INT_MIN, so the field shows that
+	//! number. The next float below it and 2^31 have no int at all and show the no-number text.
+	void lcdFloatShowsTheLowestRepresentableInteger()
+	{
+		const float lowest = -2147483648.f;  // exactly INT_MIN
+		const float belowLowest = std::nextafter(lowest, -std::numeric_limits<float>::infinity());
+		QVERIFY(belowLowest < lowest);
+		FloatModel model(lowest, -1e30f, 1e30f, 0.f, nullptr, QStringLiteral("Frequency"));
+		LcdFloatSpinBox spinBox(4, 3, QStringLiteral("Frequency"));
+		spinBox.setModel(&model);
+		LcdWidget* whole = lcdField(spinBox, 4);
+		LcdWidget* fraction = lcdField(spinBox, 3);
+		QVERIFY(whole != nullptr);
+		QVERIFY(fraction != nullptr);
+
+		QCOMPARE(whole->displayTextForTest(), QStringLiteral("-2147483648"));
+		QCOMPARE(fraction->displayTextForTest(), QStringLiteral("000"));
+
+		model.setValue(belowLowest);
+		QCOMPARE(whole->displayTextForTest(), noNumberText());
+		QCOMPARE(fraction->displayTextForTest(), noNumberText());
+
+		model.setValue(2147483648.f);  // 2^31 is NOT representable
+		QCOMPARE(whole->displayTextForTest(), noNumberText());
+
+		model.setValue(lowest);  // and the number comes back
+		QCOMPARE(whole->displayTextForTest(), QStringLiteral("-2147483648"));
+
+		LcdWidget field(3, nullptr);  // the field's own float entry point agrees
+		field.setValue(lowest);
+		QCOMPARE(field.displayTextForTest(), QStringLiteral("-2147483648"));
+		field.setValue(belowLowest);
+		QCOMPARE(field.displayTextForTest(), noNumberText());
 	}
 
 	void aComboBoxStepsLikeAList()
@@ -639,6 +1402,212 @@ private slots:
 		QVERIFY2(knob->minimumHeight() >= target, qPrintable(QStringLiteral("disable shrank height to %1, target is %2")
 			.arg(knob->minimumHeight()).arg(target)));
 	}
+
+	//! Target sizing searches the parent's layout; a null item the layout reports below its count must be stepped over.
+	void accessibleTargetSkipsNullLayoutItems()
+	{
+		if (!qEnvironmentVariableIsSet("ZENE_TEST_ACCESSIBLE"))
+		{
+			// Accessible mode is fixed at startup, so run this slot in a fresh process that has it (see the slot above).
+			QProcess child;
+			QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+			environment.insert(QStringLiteral("ZENE_TEST_ACCESSIBLE"), QStringLiteral("1"));
+			child.setProcessEnvironment(environment);
+			child.setProcessChannelMode(QProcess::MergedChannels);
+			child.start(QCoreApplication::applicationFilePath(), {QStringLiteral("accessibleTargetSkipsNullLayoutItems")});
+			QVERIFY2(child.waitForStarted(), qPrintable(child.errorString()));
+			QVERIFY2(child.waitForFinished(120000), "the accessible-mode child did not finish");
+			QVERIFY2(child.exitStatus() == QProcess::NormalExit && child.exitCode() == 0,
+				qPrintable(QString::fromLocal8Bit(child.readAll())));
+			return;
+		}
+		QVERIFY(tokens::accessibleMode());
+		const int target = tokens::targetSize();
+
+		QWidget parent;
+		auto* layout = new GapLayout(&parent);
+		layout->addItem(nullptr);  // index 0 reports no item; the knob sits at index 1
+		auto* knob = new Knob(KnobType::Small17, &parent);
+		layout->addWidget(knob);
+		knob->ensurePolished();  // the Polish event runs the cue's target sizing, which searches the parent's layout
+		QVERIFY2(knob->minimumWidth() >= target, qPrintable(QStringLiteral("width %1, target is %2")
+			.arg(knob->minimumWidth()).arg(target)));
+		QVERIFY2(knob->minimumHeight() >= target, qPrintable(QStringLiteral("height %1, target is %2")
+			.arg(knob->minimumHeight()).arg(target)));
+	}
+
+	//! Ordinary identity/reset cases: set a live source, replace it, set null, call hide().
+	void simpleTextFloatSourceIdentityResetCases()
+	{
+		SimpleTextFloat textFloat;
+		QVERIFY(textFloat.source() == nullptr);
+
+		QObject first;
+		QObject second;
+		textFloat.setSource(&first);
+		QCOMPARE(textFloat.source(), &first);
+		textFloat.setSource(&second);
+		QCOMPARE(textFloat.source(), &second);
+		textFloat.setSource(nullptr);
+		QVERIFY(textFloat.source() == nullptr);
+
+		textFloat.setSource(&first);
+		QCOMPARE(textFloat.source(), &first);
+		textFloat.hide();
+		QVERIFY(textFloat.source() == nullptr);
+	}
+
+	//! Destroying the active QObject while SimpleTextFloat remains alive must clear source().
+	void simpleTextFloatSourceClearsWhenSourceDestroyed()
+	{
+		SimpleTextFloat textFloat;
+		auto* source = new QObject(&textFloat);
+		textFloat.setSource(source);
+		QCOMPARE(textFloat.source(), source);
+
+		delete source;
+		QVERIFY2(textFloat.source() == nullptr, "source() must be null after the source object is destroyed");
+	}
+
+	//! Destroying a parent-owned source, then setting a replacement, must not clear the replacement.
+	void simpleTextFloatDestroyedSourceDoesNotClearReplacement()
+	{
+		SimpleTextFloat textFloat;
+		QObject parent;
+		auto* stale = new QObject(&parent);
+		QObject replacement;
+		textFloat.setSource(stale);
+		QCOMPARE(textFloat.source(), stale);
+
+		delete stale;  // parent still alive; stale destroyed
+		QVERIFY(textFloat.source() == nullptr);
+
+		textFloat.setSource(&replacement);
+		QCOMPARE(textFloat.source(), &replacement);
+	}
+
+	//! A fader's value readout must sit above the window the fader is in: the float is one shared widget parented
+	//! to the main window, so a fader in a popped-out Mixer window must retarget it or the readout hides behind it.
+	void simpleTextFloatShowsAboveTheWindowOfItsSource()
+	{
+		QWidget mainWindow;
+		mainWindow.show();
+		QWidget popOut;  // a separate top-level window, as a popped-out Mixer is
+		popOut.show();
+		QVERIFY(mainWindow.windowHandle() != nullptr);
+		QVERIFY(popOut.windowHandle() != nullptr);
+
+		SimpleTextFloat textFloat;
+		textFloat.setParent(&mainWindow, Qt::ToolTip);
+		auto* sourceInPopOut = new QWidget(&popOut);
+		textFloat.setSource(sourceInPopOut);
+		textFloat.show();
+		QVERIFY(textFloat.windowHandle() != nullptr);
+		QCOMPARE(textFloat.windowHandle()->transientParent(), popOut.windowHandle());
+
+		// Moving to a source in the other window follows it back.
+		auto* sourceInMain = new QWidget(&mainWindow);
+		textFloat.hide();
+		textFloat.setSource(sourceInMain);
+		textFloat.show();
+		QCOMPARE(textFloat.windowHandle()->transientParent(), mainWindow.windowHandle());
+	}
+
+	//! Dragging a real fader in a popped-out window reads its value out, changing with the drag, in the float that
+	//! stacks above that window.
+	void aFaderDragReadsOutAboveItsOwnWindow()
+	{
+		FloatModel level(0.5f, 0.f, 1.f, 0.001f, nullptr, QStringLiteral("Level"));
+		QWidget popOut;
+		popOut.resize(260, 260);
+		auto* fader = new Fader(&level, QStringLiteral("Volume"), &popOut);
+		fader->move(40, 20);
+		popOut.show();
+
+		QTest::mousePress(fader, Qt::LeftButton, Qt::NoModifier, QPoint(10, 90));
+		SimpleTextFloat* readout = visibleTextFloat();
+		QVERIFY(readout != nullptr);
+		QCOMPARE(readout->windowHandle()->transientParent(), popOut.windowHandle());
+		const QString atFirst = readoutText(readout);
+
+		QTest::mouseMove(fader, QPoint(10, 30));
+		QVERIFY(readoutText(readout) != atFirst);
+
+		QTest::mouseRelease(fader, Qt::LeftButton, Qt::NoModifier, QPoint(10, 30));
+		QVERIFY(!readout->isVisible());
+	}
+
+	//! The QPixmap overload's knob is the handle: its height decides where a press grabs the knob instead of setting
+	//! the level. A 100 px knob grabs at a y that the default 30 px knob and a short 8 px one leave below them, so a
+	//! constructor that never takes the pixmap's size (m_knobSize kept at the default) grabs nowhere (new-p23-92).
+	void aCustomKnobPixmapSizesTheFadersHandle()
+	{
+		const QPoint press(10, 95);  // near the bottom of the 116 px fader, inside a 100 px knob
+		QPixmap tallKnob(12, 100);
+		tallKnob.fill(Qt::white);
+		QPixmap shortKnob(12, 8);
+		shortKnob.fill(Qt::white);
+
+		FloatModel tallLevel(1.f, 0.f, 1.f, 0.001f, nullptr, QStringLiteral("Tall"));
+		FloatModel shortLevel(1.f, 0.f, 1.f, 0.001f, nullptr, QStringLiteral("Short"));
+		FloatModel plainLevel(1.f, 0.f, 1.f, 0.001f, nullptr, QStringLiteral("Plain"));
+		QWidget window;
+		auto* tall = new Fader(&tallLevel, QStringLiteral("Tall"), &window, tallKnob);
+		auto* shortFader = new Fader(&shortLevel, QStringLiteral("Short"), &window, shortKnob);
+		auto* plain = new Fader(&plainLevel, QStringLiteral("Plain"), &window);
+		int x = 0;
+		for (Fader* fader : {tall, shortFader, plain})
+		{
+			fader->setGeometry(x, 0, 23, 116);
+			x += 30;
+		}
+		window.resize(x, 116);
+		window.show();
+		QApplication::processEvents();
+
+		QTest::mousePress(tall, Qt::LeftButton, Qt::NoModifier, press);
+		QTest::mouseRelease(tall, Qt::LeftButton, Qt::NoModifier, press);
+		QCOMPARE(tallLevel.value(), 1.f);  // on the knob: the press grabs it and only a drag moves the value
+
+		for (Fader* fader : {shortFader, plain})
+		{
+			QTest::mousePress(fader, Qt::LeftButton, Qt::NoModifier, press);
+			QTest::mouseRelease(fader, Qt::LeftButton, Qt::NoModifier, press);
+		}
+		QVERIFY2(shortLevel.value() < 1.f, "a press below the short knob sets the level");
+		QVERIFY2(plainLevel.value() < 1.f, "the default knob still leaves this press below it");
+
+		// The evidence picture for proof.json, enlarged 4x and taken only when the harness asks for it.
+		if (const QByteArray shot = qgetenv("ZENE_TEST_FADER_SHOT"); !shot.isEmpty())
+		{
+			window.grab().scaled(window.width() * 4, window.height() * 4).save(QString::fromLocal8Bit(shot));
+		}
+	}
+
+private:
+	//! Where this suite writes its capture PNG: $QWEN_CAPTURE_DIR, the run's log folder as the other GUI
+	//! tests use, or a throwaway directory when it is unset.
+	QString capturePath(const QString& name)
+	{
+		QString dir = qEnvironmentVariable("QWEN_CAPTURE_DIR");
+		if (dir.isEmpty()) { dir = m_captureDir.path(); }
+		if (dir.isEmpty() || !QDir().mkpath(dir)) { return QString(); }
+		return dir + QLatin1Char('/') + name;
+	}
+
+	static SimpleTextFloat* visibleTextFloat()
+	{
+		for (QWidget* widget : QApplication::topLevelWidgets())
+		{
+			auto* candidate = qobject_cast<SimpleTextFloat*>(widget);
+			if (candidate != nullptr && candidate->isVisible()) { return candidate; }
+		}
+		return nullptr;
+	}
+
+	static QString readoutText(SimpleTextFloat* readout) { return readout->findChild<QLabel*>()->text(); }
+
+	QTemporaryDir m_captureDir;
 };
 
 QTEST_MAIN(KnobKeyboardTest)

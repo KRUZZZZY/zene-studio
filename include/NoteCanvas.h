@@ -77,6 +77,10 @@ public:
 	Note* noteAt(const QPoint& pos) const;
 	//! The note's rectangle on screen; empty when its key is folded away.
 	QRect noteRect(const Note& note) const;
+	//! 0.5.0 Q050-141: the note's touch target - @a noteRect widened (never moved) to the design system's
+	//! minimum width, so a short note is a finger-sized target. Targets of adjacent short notes overlap;
+	//! noteAt() resolves a tap on an overlap to the note whose drawn rectangle holds it, else the nearest.
+	QRect touchRect(const Note& note) const;
 	//! The rectangle a note of @a key over [start, end) ticks would occupy.
 	QRect rectFor(int key, int start, int end) const;
 	//! Whether @a pos is on the resize handle at the right end of @a note.
@@ -135,6 +139,8 @@ private:
 	void paintGhosts(QPainter& p) const;
 	void paintNotes(QPainter& p) const;
 	void paintNote(QPainter& p, const Note& note, const QRect& r) const;
+	//! The note the Draw tool would make, in @a note, in @a solid: the fill and the edge a note paints.
+	void paintNewNotePreview(QPainter& p, const QRect& note, const QColor& solid) const;
 	void paintDragPreview(QPainter& p) const;
 	void paintDrawPreview(QPainter& p) const;
 	void paintHoverPreview(QPainter& p) const;  //!< the Draw tool's note under the idle pointer
@@ -251,7 +257,7 @@ private:
 	int m_muteTo = -1;                   //!< a mute stroke's state: 1 mute, 0 unmute, -1 not yet decided
 	QString m_justDrawn;                 //!< the note the last click drew: a double-click that drew it is not a properties request
 	ulong m_drawnAt = 0;                 //!< the timestamp of the release that drew it
-	double m_wheelNotches = 0.0;         //!< Alt+wheel notches left over from a partial wheel event
+	qint64 m_wheelAngle = 0;              //!< Alt+wheel angle units left over from a partial notch
 	int m_auditionKey = -1;
 	std::vector<std::pair<int, int>> m_painted;  //!< the paint tool's cells so far: key, start tick
 	double m_panTicks = 0;               //!< the view at a middle-button press

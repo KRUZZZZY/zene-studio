@@ -33,12 +33,16 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QFile>
 #include <QFontMetrics>
+#include <QImage>
+#include <QPainter>
 #include <QJsonArray>
 #include <QLayout>
 #include <QMdiArea>
 #include <QMenu>
 #include <QPointer>
+#include <QSpacerItem>
 #include <QTabBar>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -92,6 +96,36 @@ QJsonObject headerEntry(const ShellHeader* header, const QString& name)
 	return {};
 }
 
+//! Evidence for the review: with ZENE_HEADER_MENU_SHOT=<dir> set, the header and its open context menu are
+//! saved as one PNG (header above, menu below); without it nothing is written and the test is unchanged.
+void saveMenuEvidence(QWidget* header, QWidget* popup, const QString& label)
+{
+	const QString dir = qEnvironmentVariable("ZENE_HEADER_MENU_SHOT");
+	if (dir.isEmpty()) { return; }
+	const QImage top = header->grab().toImage();
+	const QImage menu = popup->grab().toImage();
+	QImage both(qMax(top.width(), menu.width()), top.height() + menu.height() + 4, QImage::Format_ARGB32);
+	both.fill(Qt::white);
+	QPainter painter(&both);
+	painter.drawImage(0, 0, top);
+	painter.drawImage(0, top.height() + 4, menu);
+	painter.end();
+	both.save(dir + QStringLiteral("/header-menu-open.png"));
+	QFile note(dir + QStringLiteral("/header-menu-states.txt"));
+	if (note.open(QIODevice::WriteOnly | QIODevice::Append)) { note.write(label.toUtf8() + '\n'); }
+}
+
+//! The states after the header was destroyed inside the menu's loop (see saveMenuEvidence).
+void saveMenuStates(bool menuAliveAfterDelete)
+{
+	const QString dir = qEnvironmentVariable("ZENE_HEADER_MENU_SHOT");
+	if (dir.isEmpty()) { return; }
+	QFile note(dir + QStringLiteral("/header-menu-states.txt"));
+	if (!note.open(QIODevice::WriteOnly | QIODevice::Append)) { return; }
+	note.write(QByteArray("header destroyed inside menu exec; menu alive after delete: ")
+		+ (menuAliveAfterDelete ? "yes" : "no") + "\nexec returned, no double free\n");
+}
+
 QAction* item(const QMenu* menu, const QString& text)
 {
 	for (QAction* action : menu->actions())
@@ -99,6 +133,20 @@ QAction* item(const QMenu* menu, const QString& text)
 		if (action->text() == text) { return action; }
 	}
 	return nullptr;
+}
+
+//! The widest gap of @a row's layout: the stretch asks for no width, the gaps addSpacing made ask for theirs.
+int widestGap(const QWidget* row)
+{
+	int widest = 0;
+	for (int i = 0; i < row->layout()->count(); ++i)
+	{
+		if (const QSpacerItem* spacer = row->layout()->itemAt(i)->spacerItem())
+		{
+			if (spacer->sizeHint().width() > widest) { widest = spacer->sizeHint().width(); }
+		}
+	}
+	return widest;
 }
 
 } // namespace
@@ -176,6 +224,124 @@ private slots:
 		QVERIFY(!world.shell.findChild<QWidget*>(QStringLiteral("shellBottom"))->isVisible());
 	}
 
+	void aMouseClickOnATabOpensItsPanel()
+	{
+		World world;
+		QVERIFY(QTest::qWaitForWindowExposed(&world.shell));
+		ShellRegionTabs* tabs = world.shell.regionTabs(ShellRegion::Bottom);
+		QVERIFY(tabs->isVisible());
+		QCOMPARE(tabs->currentId(), QStringLiteral("detail"));  // a fresh shell: the Note Editor is open
+		for (const QString& id : {QStringLiteral("mixer"), QStringLiteral("devices"), QStringLiteral("detail")})
+		{
+			const int index = static_cast<int>(tabs->tabIds().indexOf(id));
+			QVERIFY(index >= 0);
+			QTest::mouseClick(tabs->bar(), Qt::LeftButton, Qt::NoModifier, tabs->bar()->tabRect(index).center());
+			QVERIFY2(world.shell.model().isVisible(id), qPrintable(id));
+			QVERIFY2(world.content.value(id)->isVisible(), qPrintable(id));
+			QCOMPARE(tabs->currentId(), id);
+		}
+	}
+
+	//! gui-1105-main-automation: a real mouse click on the Automation tab, from a fresh layout with the Note
+	//! Editor open below, opens Automation in its place - also after the Inspector has gone to a window of its
+	//! own and the tabs have moved (the sweep's click had landed on that floating window, not on the tab).
+	void aMouseClickOnTheAutomationTabOpensIt()
+	{
+		World world;
+		QVERIFY(QTest::qWaitForWindowExposed(&world.shell));
+		ShellRegionTabs* tabs = world.shell.regionTabs(ShellRegion::Bottom);
+		const QString automation = QStringLiteral("automation");
+		const QString detail = QStringLiteral("detail");
+		auto clickTab = [&](const QString& id) {
+			const QRect rect = tabs->bar()->tabRect(static_cast<int>(tabs->tabIds().indexOf(id)));
+			QVERIFY(rect.isValid());
+			QTest::mouseClick(tabs->bar(), Qt::LeftButton, Qt::NoModifier, rect.center());
+		};
+		QCOMPARE(tabs->currentId(), detail);
+		clickTab(automation);
+		QVERIFY(world.shell.model().isVisible(automation));
+		QVERIFY(!world.shell.model().isVisible(detail));
+		QVERIFY(world.content.value(automation)->isVisible());
+		QCOMPARE(tabs->currentId(), automation);
+
+		clickTab(detail);
+		QCOMPARE(tabs->currentId(), detail);
+		QVERIFY(world.shell.detachPanel(QStringLiteral("inspector")));
+		clickTab(automation);
+		QVERIFY(world.shell.model().isVisible(automation));
+		QCOMPARE(tabs->currentId(), automation);
+		QVERIFY(world.shell.attachPanel(QStringLiteral("inspector")));
+	}
+
+
+	void aMouseClickOnATabOpensItsPanelWithTheInspectorFloating()
+	{
+		// gui-1105: the GUI sweep clicked "Pattern Editor" where the Inspector it had popped out was lying over the
+		// strip. The click itself, delivered to the tab, opens the panel - also with the left region emptied.
+		World world;
+		QVERIFY(QTest::qWaitForWindowExposed(&world.shell));
+		QVERIFY(world.shell.detachPanel(QStringLiteral("inspector")));
+		ShellRegionTabs* tabs = world.shell.regionTabs(ShellRegion::Bottom);
+		QCOMPARE(tabs->currentId(), QStringLiteral("detail"));
+		QTabBar* bar = tabs->bar();
+		const int index = static_cast<int>(tabs->tabIds().indexOf(QStringLiteral("pattern")));
+		QVERIFY(index >= 0);
+		QVERIFY(bar->rect().contains(bar->tabRect(index)));  // the whole tab is on the bar, none scrolled away
+		QTest::mouseClick(bar, Qt::LeftButton, {}, bar->tabRect(index).center());
+		QVERIFY(world.shell.model().isVisible(QStringLiteral("pattern")));
+		QVERIFY(world.content.value(QStringLiteral("pattern"))->isVisible());
+		QCOMPARE(tabs->currentId(), QStringLiteral("pattern"));
+		QVERIFY(world.shell.attachPanel(QStringLiteral("inspector")));
+	}
+
+	//! gui-1106: on a fresh layout the Note Editor is the bottom region's open panel; Hide closes the region with
+	//! no tab chosen first, and the footer switch that reopens it stays.
+	void theHideButtonClosesAFreshNoteEditorRegion()
+	{
+		World world;
+		QVERIFY(QTest::qWaitForWindowExposed(&world.shell));
+		ShellRegionTabs* tabs = world.shell.regionTabs(ShellRegion::Bottom);
+		QCOMPARE(world.shell.model().openIn(ShellRegion::Bottom), QStringLiteral("detail"));
+		QCOMPARE(tabs->currentId(), QStringLiteral("detail"));
+		ShellButton* hide = nullptr;
+		for (ShellButton* button : tabs->findChildren<ShellButton*>())
+		{
+			if (button->accessibleName() == QStringLiteral("Hide the bottom panels")) { hide = button; }
+		}
+		QVERIFY(hide != nullptr);
+		QVERIFY(hide->isVisible());
+		QTest::mouseClick(hide, Qt::LeftButton);
+		QVERIFY(!world.shell.model().isVisible(QStringLiteral("detail")));
+		QVERIFY(world.shell.model().openIn(ShellRegion::Bottom).isEmpty());
+		QVERIFY(!world.shell.findChild<QWidget*>(QStringLiteral("shellBottom"))->isVisible());
+		QAction* footerSwitch = world.shell.panelAction(QStringLiteral("detail"));
+		QVERIFY(footerSwitch != nullptr);
+		QVERIFY(footerSwitch->isEnabled());
+		QVERIFY(!footerSwitch->isChecked());
+		// The footer switch's window.toggle lands in Shell::togglePanel (no MainWindow here to dispatch to).
+		QVERIFY(world.shell.togglePanel(QStringLiteral("detail")));
+		QVERIFY(world.shell.model().isVisible(QStringLiteral("detail")));
+		QVERIFY(footerSwitch->isChecked());
+	}
+
+	//! A real left-click on the Pattern Editor tab's own rectangle opens its panel (finding gui-1106-main-pattern-editor:
+	//! the sweep's click had landed outside the strip, not on the tab).
+	void aMouseClickOnThePatternEditorTabOpensIt()
+	{
+		World world;
+		QVERIFY(QTest::qWaitForWindowExposed(&world.shell));
+		ShellRegionTabs* tabs = world.shell.regionTabs(ShellRegion::Bottom);
+		QCOMPARE(tabs->currentId(), QStringLiteral("detail"));
+		const int index = static_cast<int>(tabs->tabIds().indexOf(QStringLiteral("pattern")));
+		QVERIFY(index >= 0);
+		QCOMPARE(tabs->bar()->tabText(index), QStringLiteral("Pattern Editor"));
+		QTest::mouseClick(tabs->bar(), Qt::LeftButton, Qt::NoModifier, tabs->bar()->tabRect(index).center());
+		QVERIFY(world.shell.model().isVisible(QStringLiteral("pattern")));
+		QVERIFY(world.content.value(QStringLiteral("pattern"))->isVisible());
+		QCOMPARE(tabs->currentId(), QStringLiteral("pattern"));
+		QCOMPARE(world.shell.model().openIn(ShellRegion::Bottom), QStringLiteral("pattern"));
+	}
+
 	void aRegionWithOnePanelShowsNoTabs()
 	{
 		World world;
@@ -197,6 +363,32 @@ private slots:
 		QVERIFY(!tabs->tabIds().contains(QStringLiteral("devices")));
 		QVERIFY(world.shell.attachPanel(QStringLiteral("devices")));
 		QVERIFY(tabs->tabIds().contains(QStringLiteral("devices")));
+	}
+
+	void aMouseClickOnATabOpensItsPanelAfterTheSidePanelsPopOut()
+	{
+		// gui-1105-main-devices: the sweep popped out the Browser and the Inspector, then clicked the bottom tabs.
+		// The tabs move left with the empty left region and still open their panel on a real click.
+		World world;
+		QVERIFY(QTest::qWaitForWindowExposed(&world.shell));
+		ShellRegionTabs* tabs = world.shell.regionTabs(ShellRegion::Bottom);
+		QTabBar* bar = tabs->bar();
+		const auto devicesRect = [&] {
+			return bar->tabRect(static_cast<int>(tabs->tabIds().indexOf(QStringLiteral("devices"))));
+		};
+		const int docked = bar->mapTo(&world.shell, devicesRect().center()).x();
+		QVERIFY(world.shell.detachPanel(QStringLiteral("browser")));
+		QVERIFY(world.shell.detachPanel(QStringLiteral("inspector")));
+		QCoreApplication::processEvents();
+		QVERIFY(bar->mapTo(&world.shell, devicesRect().center()).x() < docked);  // where the sweep's click went
+		QCOMPARE(tabs->currentId(), QStringLiteral("detail"));
+		QTest::mouseClick(bar, Qt::LeftButton, Qt::NoModifier, devicesRect().center());
+		QCOMPARE(tabs->currentId(), QStringLiteral("devices"));
+		QVERIFY(world.shell.model().isVisible(QStringLiteral("devices")));
+		QVERIFY(world.content.value(QStringLiteral("devices"))->isVisible());
+		QVERIFY(!world.shell.model().isVisible(QStringLiteral("detail")));
+		QVERIFY(world.shell.attachPanel(QStringLiteral("inspector")));
+		QVERIFY(world.shell.attachPanel(QStringLiteral("browser")));
 	}
 
 	void aRowLabelsThenCompactsThenOverflows()
@@ -245,6 +437,82 @@ private slots:
 		QCOMPARE(row->fitting(), shelloverflow::Fit::Labelled);
 		QVERIFY(!buttons.at(2)->isVisible());
 		QVERIFY(row->moreButton()->overflowed().isEmpty());
+	}
+
+	//! new-p16-225: a gap a row adds with addSpacing() is decoration. A row narrower than its gaps plus More gives
+	//! the gaps up, so the More button - and with it every control it holds, one click away - keeps its room on the
+	//! row instead of being squeezed by a leftover gap.
+	void aGapGivesWayBeforeMoreIsClipped()
+	{
+		QWidget host;  // no layout: the test sets the row's width itself
+		auto* row = new ShellOverflowRow(QStringLiteral("More"), &host);
+		QList<ShellButton*> buttons;
+		for (const char* name : {"Panel", "Tool"})
+		{
+			auto* button = new ShellButton;
+			button->setIcon(shellicons::icon(QStringLiteral("mixer")));
+			button->setText(QString::fromLatin1(name));
+			row->addButton(button);
+			buttons << button;
+		}
+		row->addSpacing(120);  // the footer and the note editor's toolbar group their buttons this way
+		host.show();
+		const auto moreKeepsItsRoom = [row] {
+			const QRect placed = row->moreButton()->geometry();
+			const int wanted = row->moreButton()->sizeHint().width();
+			QVERIFY2(row->rect().contains(placed) && placed.width() >= wanted,
+				qPrintable(QStringLiteral("More is %1x%2 at %3,%4 on a %5 px row (its own width %6, widest gap %7)")
+					.arg(placed.width()).arg(placed.height()).arg(placed.x()).arg(placed.y())
+					.arg(row->width()).arg(wanted).arg(widestGap(row))));
+		};
+		const auto everythingIsInMore = [row, &buttons] {
+			for (const ShellButton* button : buttons)
+			{
+				QVERIFY2(row->moreButton()->overflowed().contains(const_cast<ShellButton*>(button)),
+					qPrintable(QStringLiteral("%1 is neither on the row nor in More").arg(button->text())));
+			}
+		};
+		const auto everyButtonKeepsItsRoom = [&buttons] {
+			for (const ShellButton* button : buttons)
+			{
+				QVERIFY2(button->isVisible() && button->width() >= button->sizeHint().width(),
+					qPrintable(QStringLiteral("%1 is %2 px wide of the %3 it asks for")
+						.arg(button->text()).arg(button->width()).arg(button->sizeHint().width())));
+			}
+		};
+		// Wide: the gap separates the groups and More is not needed.
+		row->resize(1000, 32);
+		row->layout()->activate();
+		QCOMPARE(row->fitting(), shelloverflow::Fit::Labelled);
+		QVERIFY(!row->moreButton()->isVisible());
+		QCOMPARE(widestGap(row), 120);
+		// The finding's width, the More button's own minimum: both controls are in More, and the gap no longer
+		// squeezes More into half the room it needs.
+		row->resize(row->moreButton()->sizeHint().width(), 32);
+		row->layout()->activate();
+		QCOMPARE(row->fitting(), shelloverflow::Fit::Overflowing);
+		QVERIFY(row->moreButton()->isVisible());
+		everythingIsInMore();
+		moreKeepsItsRoom();
+		// 40 px more than More alone: the gap gives way, so both controls stay on the row at full size instead of
+		// going into More behind a squeezed More button.
+		row->resize(row->moreButton()->sizeHint().width() + 40, 32);
+		row->layout()->activate();
+		QCOMPARE(row->fitting(), shelloverflow::Fit::Compact);
+		QVERIFY(!row->moreButton()->isVisible());
+		everyButtonKeepsItsRoom();
+		// Widened again, the gap is back and More is gone.
+		row->resize(1000, 32);
+		row->layout()->activate();
+		QCOMPARE(row->fitting(), shelloverflow::Fit::Labelled);
+		QVERIFY(!row->moreButton()->isVisible());
+		QCOMPARE(widestGap(row), 120);
+		// Narrower than More itself there is nothing left to give up, and the controls are in More, not lost.
+		row->resize(4, 32);
+		row->layout()->activate();
+		QCOMPARE(row->fitting(), shelloverflow::Fit::Overflowing);
+		QVERIFY(row->moreButton()->isVisible());
+		everythingIsInMore();
 	}
 
 	void aLabelPreservesAnEscapedAmpersand()
@@ -297,6 +565,28 @@ private slots:
 		header->refit();
 		QVERIFY(!header->moreButton()->isVisible());
 		QVERIFY(!headerEntry(header, QStringLiteral("project_tools")).value(QStringLiteral("overflowed")).toBool());
+	}
+
+	void destroyingTheHeaderWhileItsMenuIsOpenDoesNotDeleteTheMenuTwice()
+	{
+		auto* header = new ShellHeader;
+		header->resize(600, 40);
+		header->show();
+		bool sawMenu = false;
+		bool menuAliveAfterDelete = false;
+		QTimer::singleShot(0, [&] {  // runs inside the menu's nested event loop
+			QPointer<QWidget> popup = QApplication::activePopupWidget();
+			sawMenu = !popup.isNull();
+			if (!sawMenu) { return; }
+			saveMenuEvidence(header, popup, QStringLiteral("menu open, header alive"));
+			delete header;  // the menu may go with it; the event handler must not destroy it a second time
+			menuAliveAfterDelete = !popup.isNull();
+			if (!popup.isNull()) { popup->close(); }
+		});
+		QContextMenuEvent event(QContextMenuEvent::Mouse, QPoint(10, 10), header->mapToGlobal(QPoint(10, 10)));
+		QApplication::sendEvent(header, &event);
+		QVERIFY(sawMenu);  // reaching here at all: the old code aborted with a double free
+		saveMenuStates(menuAliveAfterDelete);
 	}
 
 	void theStateReportsTheRegionsAndTheFooterFit()

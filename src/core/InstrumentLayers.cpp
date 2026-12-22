@@ -26,6 +26,7 @@
 #include "InstrumentLayers.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include <QDomDocument>
 #include <QDomElement>
@@ -34,6 +35,7 @@
 #include "AudioEngine.h"
 #include "Engine.h"
 #include "Instrument.h"
+#include "InstrumentLayerZoneRemap.h"
 #include "InstrumentTrack.h"
 #include "MidiEvent.h"
 #include "Mixer.h"
@@ -86,8 +88,8 @@ bool consumePending(std::atomic<std::uint32_t>& count)
 	return false;
 }
 
-//! A MIDI velocity in the zones' velocity space (velocity 64 is note volume 100).
-int volumeOfVelocity(int velocity) { return velocity * DefaultVolume / MidiDefaultVelocity; }
+//! A MIDI velocity in the zones' velocity space (the track's base velocity is note volume 100).
+int volumeOfVelocity(int velocity, int baseVelocity) { return velocity * DefaultVolume / std::max(1, baseVelocity); }
 
 //! @a mask with bit @a removed dropped and every higher bit moved down one.
 std::uint32_t dropBit(std::uint32_t mask, int removed)
@@ -131,7 +133,7 @@ auto readMix(const QDomElement& element) -> InstrumentLayers::Mix
 	mix.solo = element.attribute(QStringLiteral("layersolo")).toInt() != 0;
 	bool ok = false;
 	const float level = element.attribute(QStringLiteral("layerlevel")).toFloat(&ok);
-	mix.level = ok ? std::clamp(level, 0.0f, InstrumentLayers::MaxLevel) : 1.0f;
+	mix.level = ok && std::isfinite(level) ? std::clamp(level, 0.0f, InstrumentLayers::MaxLevel) : 1.0f;
 	return mix;
 }
 
@@ -364,17 +366,21 @@ void InstrumentLayers::loadSettings(const QDomElement& parent)
 	if (element.isNull()) { publishMix(); return; }
 	m_mix[0] = readMix(element);
 	int index = 0;
+	std::vector<int> slotOf;  // per saved entry: the slot it loaded into, or 0 when it was skipped
 	for (QDomElement entry = element.firstChildElement(QStringLiteral("layer"));
 		!entry.isNull() && index < MaxLayers; entry = entry.nextSiblingElement(QStringLiteral("layer")))
 	{
 		const QDomElement element = entry.firstChildElement(QStringLiteral("track"));
+		slotOf.push_back(0);
 		if (InstrumentTrack* track = newLayerTrack(&element))
 		{
 			adopt(track, ++index);
+			slotOf.back() = index;
 			m_mix[static_cast<std::size_t>(index)] = readMix(entry);
 		}
 	}
-	m_zones.loadSettings(element);
+	// A skipped entry compacts the slots, so the saved zone chains are renamed to where their layers went.
+	m_zones.loadSettings(zonesWithLoadedChains(element, slotOf).documentElement(), layerCount() + 1);  // the temporary outlives the call
 	publishMix();
 }
 
@@ -385,7 +391,8 @@ auto InstrumentLayers::mix(int index) const -> Mix
 
 auto InstrumentLayers::setMix(int index, const Mix& mix) -> bool
 {
-	if (index < 0 || index > layerCount()) { return false; }
+	// std::clamp passes NaN through, so a non-finite level is refused here rather than stored as a gain.
+	if (index < 0 || index > layerCount() || !std::isfinite(mix.level)) { return false; }
 	Mix wanted = mix;
 	wanted.level = index == 0 ? 1.0f : std::clamp(mix.level, 0.0f, MaxLevel);  // layer 0's level is the track's volume
 	m_mix[static_cast<std::size_t>(index)] = wanted;
@@ -431,21 +438,22 @@ auto InstrumentLayers::layerMask(int key, int volume) const -> std::uint32_t
 
 auto InstrumentLayers::basePlays(int key, int volume) const -> bool
 {
-	if (!active()) { return true; }
 	bool zoned = false;
 	for (int i = 0; i < m_zones.zoneCount() && !zoned; ++i) { zoned = m_zones.zone(i)->chain == 0; }
-	// A track instrument nobody gave a zone plays every note, as it did before the rack had layers.
+	// A track instrument nobody gave a zone plays every note, as it did before the rack had layers - and a
+	// zone naming layer 0 gates it whether or not the rack holds another layer (cluster new-p12-97): that
+	// zone outlives the layer it was added beside, and a saved rack may hold it with no layer at all.
 	return !zoned || (layerMask(key, volume) & 1u) != 0;
 }
 
-auto InstrumentLayers::baseTakesNoteOn(int key, int velocity, std::atomic_bool* noteAccepted) -> bool
+auto InstrumentLayers::baseTakesNoteOn(int key, int velocity, std::atomic_bool* noteAccepted, int baseVelocity) -> bool
 {
 	if (!validKey(key))
 	{
 		if (noteAccepted != nullptr) { noteAccepted->store(true, std::memory_order_release); }
 		return true;
 	}
-	const bool plays = basePlays(key, volumeOfVelocity(velocity));
+	const bool plays = basePlays(key, volumeOfVelocity(velocity, baseVelocity));
 	if (noteAccepted != nullptr)
 	{
 		noteAccepted->store(plays, std::memory_order_release);

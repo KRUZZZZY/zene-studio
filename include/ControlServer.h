@@ -27,6 +27,8 @@
 #include <QByteArray>
 #include <QHash>
 #include <QObject>
+#include <functional>
+
 #include <QString>
 #include <QVector>
 
@@ -35,11 +37,16 @@
 // POSIX half gets from QSocketNotifier and the kernel.  Guarded: on POSIX this
 // header is what it always was.
 #if defined(Q_OS_WIN)
-#include <QMutex>
 #include <atomic>
 #include <memory>
 #include <thread>
 #include <vector>
+
+//! BUG 15: the accept thread is a body that can finish on its own (the loop
+//! stops when CreateNamedPipeW fails), so it is owned by a thread that joins the
+//! finished body before starting the next one. A plain std::thread cannot hold
+//! that pair: assigning over a joinable one calls std::terminate.
+#include "RestartableThread.h"
 #endif
 
 #include "ControlRegistry.h"
@@ -56,6 +63,9 @@ namespace lmms
 //!   -> {"id":1,"cmd":"mixer.get_state","args":{},"proto":1}
 //!   <- {"id":1,"ok":true,"result":{...}}
 //!   <- {"id":1,"ok":false,"error":{"kind":"invalid_args","message":"..."}}
+//!
+//! A connection that called events.subscribe also receives unsolicited lines carrying "event" and no "id"
+//! (ControlEventHub.h, Q050-334.1); one that did not never sees one.
 //!
 //! Off unless the instance is started with --control-socket <path>. The POSIX
 //! socket file is mode 0600, is unlinked on exit, and the listener is AF_UNIX
@@ -87,6 +97,10 @@ public:
 	//! line). The bound is far above any legitimate answer: the largest reply on
 	//! this surface (control.commands_list) is a few hundred kilobytes.
 	static constexpr int MaxQueuedReplyBytes = 8 * 1024 * 1024;
+	//! Largest number of bytes read from one client in one readable activation:
+	//! the per-activation drain bound. A peer that keeps its socket full must not
+	//! hold the event loop inside one drain; the rest waits for the next activation.
+	static constexpr int DrainBytesPerActivation = 64 * 1024;
 	//! Maximum simultaneous local peers. Excess accepted sockets are refused and
 	//! closed before they can allocate a per-client buffer.
 	static constexpr int MaxClients = 64;
@@ -121,6 +135,12 @@ public:
 	//! request). Public so the framing can be unit-tested without a socket.
 	QByteArray dispatchLine(const QByteArray& line);
 
+	//! Q050-518: dispatchLine for a transport that can deliver the answer later. \p done is called
+	//! exactly once with the response line, on this object's thread: before this returns for an
+	//! ordinary request, after the work finishes for a command that defers its reply
+	//! (ControlDeferred.h). While such a reply is pending the event loop serves other connections.
+	void dispatchLineAsync(const QByteArray& line, std::function<void(const QByteArray&)> done);
+
 signals:
 	//! Emitted for every request/response pair, for logging and tests.
 	void exchanged(const QByteArray& request, const QByteArray& response);
@@ -143,6 +163,8 @@ private:
 		QByteArray pending;
 		QByteArray buffer;
 		qint64 deadlineMs = 0;
+		//! This connection's key on the project-change event hub (Q050-334.1); never reused, unlike fd.
+		quint64 eventConnection = 0;
 
 		//! Retire this connection's notifiers (either may never have been armed).
 		//! Defined in ControlServer.cpp, where QSocketNotifier is complete.
@@ -153,6 +175,10 @@ private:
 		//! the socket sends RST, and an RST makes the peer's kernel throw away the
 		//! typed refusal already in its receive buffer.
 		bool draining = false;
+		//! Q050-518: a deferred reply to this connection's last request is outstanding. Its next
+		//! request is not dispatched until that reply has been written (one request, one reply, in
+		//! order), and the idle sweep leaves it alone meanwhile.
+		bool awaiting = false;
 	};
 
 	void onNewConnection();
@@ -170,8 +196,26 @@ private:
 	//! says EOF is already in hand, so the client can be dropped at once.
 	void refuseOverCapLine(int fd, bool closed);
 	void dropClient(int fd);
+	//! Q050-518: the late answer to the request \p fd is awaiting; dropped when that connection is gone.
+	void onDeferredReply(int fd, quint64 eventConnection, const QByteArray& reply);
+	//! Split a request line into id, command and args; false with the refusal line when it is malformed.
+	bool parseRequest(const QByteArray& trimmed, int* id, QString* command, QJsonObject* args,
+		QByteArray* refusal) const;
+	//! Q050-334.1 (ControlServerEvents.cpp): write this subscriber's queued events while its socket takes them.
+	void flushClientEvents(int fd, quint64 connection);
+	void postEventFlush(int fd, quint64 connection);
 	//! BUGS 11.31: at the client cap, drop the peers whose sockets report they have hung up.
 	void reapHungUpClients();
+	//! new-p20-38 (round 3): true when fd's peer has hung up, detected without
+	//! reading it (poll HUP/ERR, plus the old peek==0/fatal-error test for
+	//! EOF-with-no-data portability). Live peers — idle or with queued data —
+	//! are never candidates, so the sweep never reads or refreshes them.
+	bool hangupCandidate(int fd) const;
+	//! new-p20-38: drive one hangup candidate to removal through the normal
+	//! readable handler, looping while each pass makes progress (consumes
+	//! queued bytes or transitions to draining) so draining/over-cap tails
+	//! are fully reaped within the accept activation.
+	void processHungUpClient(int fd);
 	//! Hand one whole reply line to \p fd: write what the socket takes now and
 	//! queue the tail for onClientWritable. Returns false ONLY when the peer is
 	//! gone (a real write error) - a full socket buffer is not an error, and a
@@ -187,6 +231,8 @@ private:
 
 	ControlRegistry* m_registry;
 #if defined(Q_OS_WIN)
+	//! One connection's event path: the outbox between the server's thread and its worker (Q050-334.1).
+	struct Win32EventLink;
 	//! The Windows transport: a named pipe behind the SAME JSON-RPC contract -
 	//! the same framing, the same command ids, the same refusal shapes
 	//! (CODE-9).  Defined in ControlServerWin32.cpp.
@@ -203,8 +249,10 @@ private:
 	//! Create the next pipe instance and wait for a client.  The wait is on a
 	//! ConnectNamedPipe wait-handle and m_win32QuitEvent, never on a blocking
 	//! ConnectNamedPipe: that is what lets closeWin32() stop this loop without
-	//! closing a handle a thread is inside.
-	void win32AcceptLoop();
+	//! closing a handle a thread is inside.  \p pipeName is a by-value copy made
+	//! before the thread starts (cluster 4089): the loop never reads m_pipeName,
+	//! so closeWin32() clearing that member cannot race it.
+	void win32AcceptLoop(QString pipeName);
 	//! Serve ONE accepted connection to its end: read lines, dispatch each
 	//! complete one on the server's thread (win32Dispatch) and write its reply
 	//! back. Owns its pipe handle. The acceptor marks its worker complete after
@@ -217,7 +265,13 @@ private:
 	//! Run dispatchLine() for one request line on the SERVER's thread and wait
 	//! for the answer, bounded.  Empty when the instance started closing before
 	//! the request could be answered.
-	QByteArray win32Dispatch(const QByteArray& line);
+	QByteArray win32Dispatch(const QByteArray& line, const std::shared_ptr<Win32EventLink>& link);
+	//! Q050-334.1: on the server's thread, move this subscriber's queued events to its worker while the worker's
+	//! outbox is empty, so a client that stops reading overflows the hub's bounded queue and nothing else.
+	void win32PumpEvents(const std::shared_ptr<Win32EventLink>& link);
+	//! The worker's half of the same: write what the pump left in the outbox and ask for more.
+	bool win32WriteEvents(void* hPipe, void* hIoEvent, void* hQuitEvent, const std::shared_ptr<Win32EventLink>& link,
+		quint64* idleDeadlineMs);
 	//! Serve every COMPLETE line already in \p buffer, in wire order: dispatch it
 	//! on the server's thread and write its reply back.  Returns false when the
 	//! connection is over (the peer is gone, or the instance is closing).  The
@@ -225,7 +279,7 @@ private:
 	//! what is left once every complete one is gone: \p overCap is set once that
 	//! refusal has been sent, and the caller then reads and discards the rest.
 	bool win32ServeBuffer(void* hPipe, void* hIoEvent, void* hQuitEvent, QByteArray& buffer,
-		bool* overCap, quint64* idleDeadlineMs);
+		bool* overCap, quint64* idleDeadlineMs, const std::shared_ptr<Win32EventLink>& link);
 
 	//! The full \\.\pipe\<name> this instance listens on; empty when it is not.
 	QString m_pipeName;
@@ -238,7 +292,11 @@ private:
 	std::atomic<bool> m_win32Listening{false};
 	void* m_win32QuitEvent = nullptr;    // HANDLE, manual-reset
 	void* m_win32ConnectEvent = nullptr; // HANDLE, manual-reset, the accept wait
-	std::thread m_acceptThread;
+	//! The accept loop's thread. Joins the body it ran last before starting
+	//! another one: the loop can return on its own (CreateNamedPipeW failed) and
+	//! clear m_win32Listening, and a retried listen() must not assign over the
+	//! joinable thread it leaves behind (BUG 15).
+	RestartableThread m_acceptThread;
 	struct Win32ClientWorker
 	{
 		std::thread thread;

@@ -54,6 +54,16 @@ QJsonValue readingJson(float value)
 	return QJsonValue(static_cast<double>(value));
 }
 
+// A choice label as JSON: an absent choice is null, never an empty string.
+QJsonValue choiceJson(const QString& choice)
+{
+	if (choice.isEmpty())
+	{
+		return QJsonValue(QJsonValue::Null);
+	}
+	return QJsonValue(choice);
+}
+
 } // namespace
 
 QJsonObject masteringMetricsJson(const MasteringMetrics& metrics)
@@ -115,7 +125,8 @@ QJsonObject masteringCandidateJson(const MasteringCandidate& candidate)
 	return out;
 }
 
-QJsonObject masteringCandidateReportJson(const MasteringCandidateReport& report)
+QJsonObject masteringCandidateReportJson(const MasteringCandidateReport& report,
+	const QString& genre, const QString& deliveryTarget)
 {
 	QJsonObject target;
 	target.insert(QStringLiteral("name"), report.targetName);
@@ -132,6 +143,8 @@ QJsonObject masteringCandidateReportJson(const MasteringCandidateReport& report)
 	out.insert(QStringLiteral("true_peak_pass"), report.truePeakPass);
 	out.insert(QStringLiteral("short_term_flag"), report.shortTermWarn);
 	out.insert(QStringLiteral("file"), report.outputFile);
+	out.insert(QStringLiteral("genre"), choiceJson(genre));
+	out.insert(QStringLiteral("delivery_target"), choiceJson(deliveryTarget));
 	return out;
 }
 
@@ -140,18 +153,21 @@ QJsonObject masteringRunReportJson(const MasteringJob& job)
 	QJsonArray candidates;
 	for (const MasteringCandidateReport& report : job.reports())
 	{
-		candidates.append(masteringCandidateReportJson(report));
+		candidates.append(masteringCandidateReportJson(report, job.genre(), job.deliveryTarget()));
 	}
 
 	QJsonObject out;
 	out.insert(QStringLiteral("candidate_count"), candidates.size());
 	out.insert(QStringLiteral("candidates"), candidates);
 	// The design's whole claim, and it is COUNTED by the render machinery
-	// (ProjectRenderer::renderCount) rather than by the job's bookkeeping.
+	// (the job's own manager's captured per-renderer runs) rather than by
+	// the job's bookkeeping or a process-wide counter delta.
 	out.insert(QStringLiteral("render_count"), job.renderCount());
 	out.insert(QStringLiteral("sample_rate"), static_cast<int>(job.sampleRate()));
 	out.insert(QStringLiteral("source_render_file"), job.sourceRenderFile());
 	out.insert(QStringLiteral("source"), masteringMetricsJson(job.sourceMetrics()));
+	out.insert(QStringLiteral("genre"), choiceJson(job.genre()));
+	out.insert(QStringLiteral("delivery_target"), choiceJson(job.deliveryTarget()));
 	out.insert(QStringLiteral("format"), QStringLiteral("wav"));
 	out.insert(QStringLiteral("note"),
 		QStringLiteral("measurements only: every candidate is scored against its own named "
@@ -159,7 +175,8 @@ QJsonObject masteringRunReportJson(const MasteringJob& job)
 			"streaming CONVENTION with a tolerance this project states). Nothing here ranks "
 			"the candidates, scores a preference or calls one best - no validated preference "
 			"scorer exists for master variants of one song, which is why the choice is the "
-			"user's (docs/AUTO-MASTERING.md section 8)"));
+			"user's (docs/AUTO-MASTERING.md section 8). The genre and delivery_target are "
+			"labels recorded verbatim; they change nothing measured"));
 	return out;
 }
 
@@ -170,6 +187,11 @@ bool writeMasteringReport(const MasteringJob& job, const QString& path, QString*
 	{
 		error = &sink;
 	}
+	// The sink answers for THIS call. A caller reuses one QString across calls
+	// (src/core/main.cpp runs the job into it, then writes the report with the
+	// same variable), so a message an earlier failure left must not survive a
+	// write that succeeded - the reader would call a written report a failure.
+	error->clear();
 	QSaveFile file(path);
 	if (!file.open(QIODevice::WriteOnly))
 	{
@@ -210,8 +232,12 @@ void printMasteringReport( const MasteringJob& job )
 		QStringList issues;
 		if( !report.lufsPass )
 		{
-			issues << QStringLiteral( "loudness %1 off target" )
-				.arg( report.lufsResidual, 0, 'f', 2 );
+			// A residual that is not a reading (a signal shorter than one gating
+			// block has no integrated loudness) is said so, never printed as a
+			// fabricated offset.
+			issues << ( std::isfinite( report.lufsResidual )
+				? QStringLiteral( "loudness %1 off target" ).arg( report.lufsResidual, 0, 'f', 2 )
+				: QStringLiteral( "loudness not measurable" ) );
 		}
 		if( !report.truePeakPass )
 		{

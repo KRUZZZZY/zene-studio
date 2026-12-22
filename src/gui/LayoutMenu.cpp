@@ -67,9 +67,11 @@ Shell* mainShell()
 	return window != nullptr ? window->shell() : nullptr;
 }
 
+//! Whether the project remembers a layout for THIS window; one another front end left with it (its `kind`) is not.
 bool projectHasLayout()
 {
-	return !ProjectWorkspace::instance().part(ProjectWorkspace::Part::Layout).isEmpty();
+	const QJsonObject layout = ProjectWorkspace::instance().part(ProjectWorkspace::Part::Layout);
+	return !layout.isEmpty() && !layout.contains(QStringLiteral("kind"));
 }
 
 //! A disabled line saying what the items under it keep; it declares the list command it reads (A15).

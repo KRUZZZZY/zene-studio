@@ -28,21 +28,17 @@
  *  - mixer.find (MX-009): the channels whose name holds a text;
  *  - mixer.adjust (MX-028): several channels' faders and pans moved together, by the same amount;
  *  - mixer.order_by_tracks (MX-018): the channels put in the order of the tracks that use them;
- *  - vca.color_members (MX-067): a group's member channels given the group's colour;
- *  - chain.bypass_all / chain.clean (MX-078): every device of a chain bypassed or back on, and the
- *    bypassed ones removed. */
+ *  - vca.color_members (MX-067): a group's member channels given the group's colour. */
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <optional>
 
 #include <QColor>
 #include <QJsonArray>
 
-#include "ControlDeviceMoves.h"
-#include "ControlDevicePlacement.h"
-#include "ControlDeviceSupport.h"
 #include "ControlCommandDef.h"
 #include "ControlEdit.h"
 #include "ControlMeterSupport.h"
@@ -51,8 +47,6 @@
 #include "ControlRegistryGroups.h"
 #include "ControlReversibility.h"
 #include "ControlVocabulary.h"
-#include "Effect.h"
-#include "EffectChain.h"
 #include "Engine.h"
 #include "InstrumentTrack.h"
 #include "InputMeter.h"
@@ -61,6 +55,7 @@
 #include "Song.h"
 #include "Track.h"
 #include "VcaGroup.h"
+#include "lmms_math.h"
 
 namespace lmms
 {
@@ -227,6 +222,78 @@ bool channelsOf(const QJsonArray& ids, std::vector<MixerChannel*>* out, ControlR
 	return !out->empty();
 }
 
+//! 10^(db/20), the gain a 'volume_db' move applies, held to the largest finite float. A dB so large
+//! that pow() overflows would otherwise reach the multiply as an infinity, where a fader at zero
+//! times infinity is NaN - and std::clamp passes NaN straight through into the model, and into the
+//! project saved after it (BUG 12). Saturated, a zero fader stays silent and every other fader goes
+//! to its own top, which is what a gain that large means; a gain inside the float range is unchanged.
+float gainFromDb(double db)
+{
+	const double gain = std::pow(10.0, db / 20.0);
+	return gain < static_cast<double>(std::numeric_limits<float>::max()) ? static_cast<float>(gain) : std::numeric_limits<float>::max();
+}
+
+//! The requested fader and pan values, clamped to the channel's range before model fitting.
+void movedValues(const MixerChannel& channel, float factor, float panDelta, float* volume, float* pan)
+{
+	const FloatModel& fader = channel.m_volumeModel;
+	*volume = std::clamp(fader.value() * factor, fader.minValue(), fader.maxValue());
+	*pan = std::clamp(channel.m_panModel.value() + panDelta, -1.f, 1.f);
+}
+
+//! The value @a model stores for @a requested, without writing it: AutomatableModel::fittedValue
+//! (src/core/AutomatableModel.cpp:637-650) clamps to the model's range and snaps a value that roundAt
+//! holds within F_EPSILON * step of 0 or of a stop. The mixer's fader and pan models are built without a
+//! strict step, so the step rounding in fittedValue does not apply to them (and if one of them ever
+//! gained it, this can only over-report, never hide a real change: the reply counts the values the
+//! models hold after the write). The write has to be planned because addUndoStep records the models
+//! BEFORE it, so the guard's answer cannot be read back from the models (BUG 2).
+float storedValue(const FloatModel& model, float requested)
+{
+	float value = std::clamp(requested, model.minValue(), model.maxValue());
+	lmms::roundAt(value, model.maxValue(), model.step<float>());
+	lmms::roundAt(value, model.minValue(), model.step<float>());
+	lmms::roundAt(value, 0.0f, model.step<float>());
+	return std::clamp(value, model.minValue(), model.maxValue());
+}
+
+//! Whether the move lands @a channel at other values than it holds, as its models will store them: a
+//! fader already at its top whose pan is at a stop stays put, and a request the models' fitting rounds
+//! back to the value they already hold is no change either - so neither is one of the channels the reply
+//! reports as adjusted, nor worth an undo step (BUG 2).
+bool movesChannel(const MixerChannel& channel, float factor, float panDelta)
+{
+	float volume = 0.f;
+	float pan = 0.f;
+	movedValues(channel, factor, panDelta, &volume, &pan);
+	const FloatModel& fader = channel.m_volumeModel;
+	return storedValue(fader, volume) != fader.value()
+		|| storedValue(channel.m_panModel, pan) != channel.m_panModel.value();
+}
+
+//! Whether the write would move any channel: a no-op adjust is reported as 0 and records no undo step.
+bool adjustWouldChange(const std::vector<MixerChannel*>& channels, float factor, float panDelta)
+{
+	for (const MixerChannel* channel : channels)
+	{
+		if (movesChannel(*channel, factor, panDelta)) { return true; }
+	}
+	return false;
+}
+
+//! Write the move into @a channel and say whether it ended at other values than it stood at.
+bool moveChannel(MixerChannel& channel, float factor, float panDelta)
+{
+	const float oldVolume = channel.m_volumeModel.value();
+	const float oldPan = channel.m_panModel.value();
+	float volume = 0.f;
+	float pan = 0.f;
+	movedValues(channel, factor, panDelta, &volume, &pan);
+	channel.m_volumeModel.setValue(volume);
+	channel.m_panModel.setValue(pan);
+	return channel.m_volumeModel.value() != oldVolume || channel.m_panModel.value() != oldPan;
+}
+
 ControlResult adjust(const QJsonObject& args)
 {
 	std::vector<MixerChannel*> channels;
@@ -239,28 +306,19 @@ ControlResult adjust(const QJsonObject& args)
 		return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("'volume_db' and 'pan' must be finite"));
 	}
 	if (db == 0.0 && pan == 0.0) { return ControlResult::success({{QStringLiteral("adjusted"), 0}}); }  // nothing to move (review W3-batchA #11)
-	const float factor = static_cast<float>(std::pow(10.0, db / 20.0));
+	const float factor = gainFromDb(db);
 	const float panDelta = static_cast<float>(pan);
-	bool changesAnyChannel = false;
-	for (MixerChannel* channel : channels)
-	{
-		const FloatModel& volume = channel->m_volumeModel;
-		const float adjustedVolume = std::clamp(volume.value() * factor, volume.minValue(), volume.maxValue());
-		const float adjustedPan = std::clamp(channel->m_panModel.value() + panDelta, -1.f, 1.f);
-		if (adjustedVolume != volume.value() || adjustedPan != channel->m_panModel.value()) { changesAnyChannel = true; break; }
-	}
-	if (!changesAnyChannel) { return ControlResult::success({{QStringLiteral("adjusted"), 0}}); }
+	if (!adjustWouldChange(channels, factor, panDelta)) { return ControlResult::success({{QStringLiteral("adjusted"), 0}}); }
 	QVector<JournallingObject*> models;
 	for (MixerChannel* channel : channels) { models << &channel->m_volumeModel << &channel->m_panModel; }
 	addUndoStep(models);
+	int adjusted = 0;
 	for (MixerChannel* channel : channels)
 	{
-		FloatModel& volume = channel->m_volumeModel;
-		volume.setValue(std::clamp(volume.value() * factor, volume.minValue(), volume.maxValue()));
-		channel->m_panModel.setValue(std::clamp(channel->m_panModel.value() + panDelta, -1.f, 1.f));
+		if (moveChannel(*channel, factor, panDelta)) { ++adjusted; }
 	}
 	Engine::getSong()->setModified();
-	return ControlResult::success({{QStringLiteral("adjusted"), static_cast<int>(channels.size())}});
+	return ControlResult::success({{QStringLiteral("adjusted"), adjusted}});
 }
 
 //! The channels' persistent ids in mixer order (master first).
@@ -289,7 +347,8 @@ ControlResult orderByTracks(const QJsonObject&)
 	for (const Track* track : Engine::getSong()->tracks())
 	{
 		auto* model = const_cast<Track*>(track)->mixerChannelModel();
-		MixerChannel* channel = model != nullptr && model->value() > 0 ? mixer()->mixerChannel(model->value()) : nullptr;
+		const bool onAChannel = model != nullptr && model->value() > 0 && model->value() < mixer()->numChannels();
+		MixerChannel* channel = onAChannel ? mixer()->mixerChannel(model->value()) : nullptr;
 		if (channel != nullptr && std::find(after.begin(), after.end(), channel->id()) == after.end()) { after.push_back(channel->id()); }
 	}
 	for (const int id : before) { if (std::find(after.begin(), after.end(), id) == after.end()) { after.push_back(id); } }
@@ -302,33 +361,14 @@ ControlResult orderByTracks(const QJsonObject&)
 	return ControlResult::success({{QStringLiteral("moved"), after != before}});
 }
 
-//! MX-085: the strip EQ's four values, read from and written to a channel found by its persistent id.
-struct EqValues
+//! Rune W3: a number the schema bounds, so an out-of-range value is refused like the rest of the surface - the EQ
+//! clamped it silently (low 30 became 18).
+QJsonObject rangedNumber(double minimum, double maximum)
 {
-	float low = 0.f;
-	float mid = 0.f;
-	float midFreq = 1000.f;
-	float high = 0.f;
-};
-
-EqValues eqOf(const MixerChannel* channel)
-{
-	return {channel->m_eqLowModel.value(), channel->m_eqMidModel.value(), channel->m_eqMidFreqModel.value(), channel->m_eqHighModel.value()};
-}
-
-bool sameEq(const EqValues& a, const EqValues& b)
-{
-	return a.low == b.low && a.mid == b.mid && a.midFreq == b.midFreq && a.high == b.high;
-}
-
-void setEq(int id, const EqValues& eq)
-{
-	MixerChannel* channel = channelWithId(id);
-	if (channel == nullptr) { return; }
-	channel->m_eqLowModel.setValue(eq.low);
-	channel->m_eqMidModel.setValue(eq.mid);
-	channel->m_eqMidFreqModel.setValue(eq.midFreq);
-	channel->m_eqHighModel.setValue(eq.high);
+	QJsonObject property = numberProperty();
+	property.insert(QStringLiteral("minimum"), minimum);
+	property.insert(QStringLiteral("maximum"), maximum);
+	return property;
 }
 
 ControlResult channelEq(const QJsonObject& args)
@@ -336,21 +376,7 @@ ControlResult channelEq(const QJsonObject& args)
 	ControlResult error;
 	MixerChannel* channel = resolveMixerChannel(args.value(QStringLiteral("channel")).toString(), &error);
 	if (channel == nullptr) { return error; }
-	const EqValues before = eqOf(channel);
-	const EqValues after{static_cast<float>(std::clamp(args.value(QStringLiteral("low")).toDouble(before.low), -18.0, 18.0)),
-		static_cast<float>(std::clamp(args.value(QStringLiteral("mid")).toDouble(before.mid), -18.0, 18.0)),
-		static_cast<float>(std::clamp(args.value(QStringLiteral("mid_freq")).toDouble(before.midFreq), 100.0, 10000.0)),
-		static_cast<float>(std::clamp(args.value(QStringLiteral("high")).toDouble(before.high), -18.0, 18.0))};
-	const int id = channel->id();
-	if (!sameEq(before, after))  // with only 'channel' it is a report: no write, no step, nothing modified
-	{
-		setEq(id, after);
-		addUndoStep([id, before]() { setEq(id, before); }, [id, after]() { setEq(id, after); });
-		Engine::getSong()->setModified();
-	}
-	return ControlResult::success({{QStringLiteral("channel"), channelIdOf(channel)}, {QStringLiteral("low"), static_cast<double>(after.low)},
-		{QStringLiteral("mid"), static_cast<double>(after.mid)}, {QStringLiteral("mid_freq"), static_cast<double>(after.midFreq)},
-		{QStringLiteral("high"), static_cast<double>(after.high)}});
+	return applyChannelEq(*channel, args);
 }
 
 //! MX-055: every channel with its sends - the routing matrix's rows.
@@ -363,8 +389,10 @@ ControlResult routingMatrix(const QJsonObject&)
 		QJsonArray sends;
 		for (MixerRoute* route : channel->m_sends)
 		{
-			sends.append(QJsonObject{{QStringLiteral("to"), channelIdOf(route->receiver())}, {QStringLiteral("amount"), static_cast<double>(route->amount()->value())},
-				{QStringLiteral("pre_fader"), route->preFader()}, {QStringLiteral("enabled"), route->enabled()}});
+			QJsonObject send{{QStringLiteral("to"), channelIdOf(route->receiver())}, {QStringLiteral("amount"), static_cast<double>(route->amount()->value())},
+				{QStringLiteral("pre_fader"), route->preFader()}, {QStringLiteral("enabled"), route->enabled()}};
+			addRouteChannels(&send, *route);  // Q050-155.2: only when a side is not stereo
+			sends.append(send);
 		}
 		channels.append(QJsonObject{{QStringLiteral("channel"), channelIdOf(channel)}, {QStringLiteral("name"), i == 0 ? QStringLiteral("Master") : channel->m_name},
 			{QStringLiteral("index"), i}, {QStringLiteral("sends"), sends}});
@@ -448,6 +476,8 @@ ControlResult colorMembers(const QJsonObject& args)
 	std::vector<std::pair<int, std::optional<QColor>>> before;
 	for (const mix_ch_t member : group->members())
 	{
+		// A stale member names no channel; mixerChannel() reads the list without a range check outside the tests.
+		if (member >= mixer()->numChannels()) { continue; }
 		if (MixerChannel* channel = mixer()->mixerChannel(member)) { before.emplace_back(channel->id(), channel->color()); }
 	}
 	const auto paint = [](const std::vector<std::pair<int, std::optional<QColor>>>& colors) {
@@ -464,56 +494,6 @@ ControlResult colorMembers(const QJsonObject& args)
 	return ControlResult::success({{QStringLiteral("colored"), static_cast<int>(after.size())}, {QStringLiteral("color"), color.name()}});
 }
 
-//! The chain the arguments name, found again on every call (an undo may have rebuilt it).
-std::function<EffectChain*()> chainFinder(const QJsonObject& args)
-{
-	return [args]() -> EffectChain* {
-		ControlTarget target;
-		ControlResult ignored;
-		return resolveChainTarget(args, &target, &ignored) ? target.chain : nullptr;
-	};
-}
-
-void setEnabledAll(const std::function<EffectChain*()>& chainOf, const std::vector<bool>& enabled)
-{
-	EffectChain* chain = chainOf();
-	if (chain == nullptr) { return; }
-	for (std::size_t i = 0; i < chain->effects().size() && i < enabled.size(); ++i) { chain->effects()[i]->setEnabled(enabled[i]); }
-}
-
-ControlResult bypassAll(const QJsonObject& args)
-{
-	const auto chainOf = chainFinder(args);
-	ControlTarget target;
-	ControlResult error;
-	if (!resolveChainTarget(args, &target, &error)) { return error; }
-	EffectChain* chain = target.chain;
-	std::vector<bool> before;
-	for (const Effect* effect : chain->effects()) { before.push_back(effect->isEnabled()); }
-	const std::vector<bool> after(before.size(), !args.value(QStringLiteral("bypass")).toBool(true));
-	setEnabledAll(chainOf, after);
-	addUndoStep([chainOf, before]() { setEnabledAll(chainOf, before); }, [chainOf, after]() { setEnabledAll(chainOf, after); });
-	Engine::getSong()->setModified();
-	return ControlResult::success({{QStringLiteral("devices"), static_cast<int>(after.size())}, {QStringLiteral("bypassed"), !after.empty() && !after.front()}});
-}
-
-ControlResult clean(const QJsonObject& args)
-{
-	ControlTarget target;
-	ControlResult error;
-	if (!resolveChainTarget(args, &target, &error)) { return error; }
-	EffectChain* chain = target.chain;
-	std::vector<Effect*> bypassed;
-	for (Effect* effect : chain->effects()) { if (!effect->isEnabled()) { bypassed.push_back(effect); } }
-	if (!devicesRecordable(bypassed))
-	{
-		return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("a bypassed device's state is too large to keep for an undo"));
-	}
-	removeDevicesRecorded(chainFinder(args), bypassed);
-	Engine::getSong()->setModified();
-	return ControlResult::success({{QStringLiteral("removed"), static_cast<int>(bypassed.size())}});
-}
-
 void add(ControlRegistry& registry, const char* id, const QString& description, const QJsonObject& args, const QStringList& required,
 	bool mutating, ControlResult (*handler)(const QJsonObject&))
 {
@@ -525,7 +505,6 @@ void add(ControlRegistry& registry, const char* id, const QString& description, 
 void registerMixerToolCommands(ControlRegistry& registry)
 {
 	MixerOptions::instance();  // registers its project section before a project loads
-	const QJsonObject chainArgs{{QStringLiteral("target"), stringProperty()}, {QStringLiteral("chain"), integerProperty(0, 64)}};
 	add(registry, "mixer.options", QStringLiteral("The project's pan law: balance (the default - a centred signal is not cut), "
 		"constant_power (-3 dB at the centre), compromise (-4.5 dB) or linear (-6 dB); every channel's balance pan uses it. "
 		"Saved with the project. With no arguments it reports it. One undo step."),
@@ -540,10 +519,12 @@ void registerMixerToolCommands(ControlRegistry& registry)
 		{{QStringLiteral("channel"), stringProperty()}, {QStringLiteral("name"), stringProperty()}, {QStringLiteral("amount"), numberProperty()},
 			{QStringLiteral("pre_fader"), booleanProperty()}}, {QStringLiteral("channel")}, true, createReturn);
 	add(registry, "mixer.channel_eq", QStringLiteral("A channel's own three-band EQ, after its inserts: 'low' (a shelf at 100 Hz), "
-		"'mid' (a bell at 'mid_freq', 100..10000 Hz) and 'high' (a shelf at 8 kHz), each -18..18 dB; flat skips it. Saved with "
-		"the project. With only 'channel' it reports it. One undo step."),
-		{{QStringLiteral("channel"), stringProperty()}, {QStringLiteral("low"), numberProperty()}, {QStringLiteral("mid"), numberProperty()},
-			{QStringLiteral("mid_freq"), numberProperty()}, {QStringLiteral("high"), numberProperty()}}, {QStringLiteral("channel")}, true, channelEq);
+		"'mid' (a bell at 'mid_freq', 100..10000 Hz) and 'high' (a shelf at 8 kHz), each -18..18 dB; flat skips it. A value "
+		"outside its range is refused (invalid_args), not clamped. Saved with the project. With only 'channel' it reports it. "
+		"One undo step."),
+		{{QStringLiteral("channel"), stringProperty()}, {QStringLiteral("low"), rangedNumber(-18, 18)},
+			{QStringLiteral("mid"), rangedNumber(-18, 18)}, {QStringLiteral("mid_freq"), rangedNumber(100, 10000)},
+			{QStringLiteral("high"), rangedNumber(-18, 18)}}, {QStringLiteral("channel")}, true, channelEq);
 	add(registry, "meter.set_reference", QStringLiteral("The studio's calibration reference: the dBFS that reads 0 on the reference "
 		"scale (-18 by default, 0 VU = -18 dBFS; -30..0). A preference, kept in the config file; meter.get_state reports it "
 		"in 'target'. With no arguments it reports it. One undo step."), {{QStringLiteral("dbfs"), numberProperty()}}, {}, true, meterReference);
@@ -567,13 +548,6 @@ void registerMixerToolCommands(ControlRegistry& registry)
 	add(registry, "vca.color_members", QStringLiteral("Give every member channel of VCA group 'group' the colour 'color' (#rrggbb). "
 		"One undo step."), {{QStringLiteral("group"), integerProperty()}, {QStringLiteral("color"), stringProperty()}},
 		{QStringLiteral("group"), QStringLiteral("color")}, true, colorMembers);
-	QJsonObject bypassArgs = chainArgs;
-	bypassArgs.insert(QStringLiteral("bypass"), booleanProperty());
-	add(registry, "chain.bypass_all", QStringLiteral("Bypass every device of the chain of 'target' (a track or channel; 'chain' n for "
-		"a rack's parallel chain), or with 'bypass' false switch them all back on. One undo step."), bypassArgs,
-		{QStringLiteral("target")}, true, bypassAll);
-	add(registry, "chain.clean", QStringLiteral("Remove every bypassed device from the chain of 'target' ('chain' n for a rack's "
-		"parallel chain). One undo step puts them back where they were."), chainArgs, {QStringLiteral("target")}, true, clean);
 }
 
 } // namespace lmms

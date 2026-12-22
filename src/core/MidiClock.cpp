@@ -251,20 +251,38 @@ bool MidiClock::masterPortReady() const
 {
 	MidiPort* port = m_outputPort.load();
 	if (port == nullptr || !port->isOutputEnabled()) { return false; }
-	// A raw client (ALSA Raw-MIDI, OSS, the dummy) writes to its one device and
-	// has no destination ports to subscribe to, so an enabled port IS a ready
-	// one there. A sequencer client is only ready once a destination is
+	MidiClient* midi = m_client.load();
+	// A client with no output DEVICE (the engine's dummy fallback) has nowhere to
+	// send: its port can be enabled, and even subscribed to a name, and still reach
+	// nothing - so it is never ready. This is what separates the dummy from the
+	// device-backed raw clients it shares isRaw() with (cluster new-p10-241).
+	if (midi != nullptr && !midi->hasOutputDevice()) { return false; }
+	// A raw client WITH a device (ALSA Raw-MIDI, OSS, JACK, sndio) writes to that one
+	// device and has no destination ports to subscribe to, so an enabled port IS a
+	// ready one there. A sequencer client is only ready once a destination is
 	// subscribed, and saying otherwise would claim a clock nobody receives.
-	if (MidiClient* midi = m_client.load())
-	{
-		if (midi->isRaw()) { return true; }
-	}
+	if (midi != nullptr && midi->isRaw()) { return true; }
 	const MidiPort::Map& writable = port->writablePorts();
 	for (auto it = writable.begin(); it != writable.end(); ++it)
 	{
 		if (it.value()) { return true; }
 	}
 	return false;
+}
+
+QString MidiClock::masterPortProblem(const QString& port) const
+{
+	if (port.isEmpty()) { return QString(); }
+	// The client the SUBSCRIPTION goes through is the one this clock's output
+	// port was created on - m_client, the same pointer masterPortReady() reads.
+	// Before the first enable there is no port yet, and client() is the client
+	// that enable is about to create it on.
+	MidiClient* midi = m_client.load();
+	if (midi == nullptr) { midi = client(); }
+	if (midi == nullptr || midi->isRaw()) { return QString(); }
+	if (midi->writablePorts().contains(port)) { return QString(); }
+	return QStringLiteral("no MIDI output port '%1' on this engine's MIDI client, so the clock would be "
+		"enabled with nothing subscribed to it (midi.device_list lists the writable ports)").arg(port);
 }
 
 double MidiClock::periodMs() const
@@ -468,32 +486,48 @@ void MidiClock::record(MidiClockMessage message, qint64 positionTicks) noexcept
 	m_monitor[slot].ticks.store(positionTicks);
 }
 
-void MidiClock::emitMessage(MidiClockMessage message, qint64 positionTicks, quint32 payload) noexcept
+namespace
 {
-	record(message, positionTicks);
-	MidiClient* midi = m_client.load();
-	MidiPort* port = m_outputPort.load();
-	if (midi == nullptr || port == nullptr) { return; }
 
+//! The MidiEvent a clock message is on the wire.
+MidiEvent clockEventOf(MidiClockMessage message, quint32 payload) noexcept
+{
 	const MidiEventTypes type = midiClockEventType(message);
-	MidiEvent event;
 	switch (message)
 	{
 		// The two messages with a payload: a Song Position Pointer carries the
 		// position as two 7-bit bytes (LSB first), and a quarter-frame carries
 		// one 7-bit nibble.
 		case MidiClockMessage::SongPosition:
-			event = MidiEvent(type, 0, static_cast<int16_t>(payload & 0x7F),
+			return MidiEvent(type, 0, static_cast<int16_t>(payload & 0x7F),
 				static_cast<int16_t>((payload >> 7) & 0x7F));
-			break;
 		case MidiClockMessage::TimeCode:
-			event = MidiEvent(type, 0, static_cast<int16_t>(payload & 0x7F));
-			break;
+			return MidiEvent(type, 0, static_cast<int16_t>(payload & 0x7F));
 		default:
-			event = MidiEvent(type);
-			break;
+			return MidiEvent(type);
 	}
-	midi->processOutEvent(event, TimePos(), port);
+}
+
+} // namespace
+
+void MidiClock::emitMessage(MidiClockMessage message, qint64 positionTicks, quint32 payload) noexcept
+{
+	record(message, positionTicks);
+	MidiClient* midi = m_client.load();
+	MidiPort* port = m_outputPort.load();
+	if (midi == nullptr || port == nullptr) { return; }
+	midi->processOutEvent(clockEventOf(message, payload), TimePos(), port);
+}
+
+bool MidiClock::deliverOffAudio(MidiClockMessage message, qint64 tick) noexcept
+{
+	MidiClient* midi = m_client.load();
+	MidiPort* port = m_outputPort.load();
+	// Q050-277: the client's off-audio path (serialized, its own queue where the audio path has a single-producer one),
+	// so the sender never becomes a second producer of what processOutEvent() feeds from the audio thread.
+	if (midi != nullptr && port != nullptr && !midi->sendFromNonAudioThread(clockEventOf(message, 0), port)) { return false; }
+	record(message, tick);
+	return true;
 }
 
 void MidiClock::transportEdge(bool running, qint64 playPosTicks) noexcept
@@ -580,11 +614,26 @@ void MidiClock::processAudioPeriod(int frames, bool transportRunning, qint64 pla
 	// clock that simply STOPS arriving loses its lock and a caller never reads a
 	// tempo from a stream that has ended.
 	m_tracker.update(timestampNs);
-	if (!m_masterEnabled.load()) { return; }
+	if (!m_masterEnabled.load())
+	{
+		// Turned off mid-capture: the span ends here with a STOP and no catch-up (Q050-277); the take goes on.
+		if (m_captureActive.load()) { captureAbort(); }
+		return;
+	}
 	const float framesPerTick = Engine::framesPerTick();
 	const qint64 expected = framesPerTick > 0.0f
 		? static_cast<qint64>(static_cast<double>(frames) / static_cast<double>(framesPerTick))
 		: 0;
+	if (m_captureActive.load())
+	{
+		// An open capture span owns the clock (Q050-277): it pulses on its own time whatever the transport does,
+		// and the transport's edges are not sent - START and STOP belong to the capture's boundaries.
+		emitCapturePulses(frames);
+		return;
+	}
+	// A capture's last messages are still on their way to the client: the transport's own START/CONTINUE must not
+	// overtake the STOP, so it waits (one period at most) until they are delivered.
+	if (captureOutputPending()) { return; }
 	trackTransport(transportRunning, playPosTicks, expected);
 	if (transportRunning) { emitPulses(frames); }
 }

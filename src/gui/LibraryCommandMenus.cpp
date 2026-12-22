@@ -64,13 +64,24 @@ ControlResult run(const QString& id, const QJsonObject& args = {})
 	return ControlRegistry::instance()->invoke(id, args);
 }
 
+//! Whether the menu entry for @a id names the command in words, so the form it opens leaves the raw id off its
+//! foot (gui-1129's contract, CommandCall::showCommandId). The Sync menu's two MIDI clock forms (gui-1201): the
+//! entries read "Send MIDI Clock..." and "Follow MIDI Clock...", and their instructions are
+//! descriptionWordings() prose. Every other entry keeps its id, as before.
+bool entryNamesCommandInWords(const QString& id)
+{
+	return id == QLatin1String("clock.master_set") || id == QLatin1String("clock.slave_set");
+}
+
 //! An entry running @a id with @a fixed: at once, or through its form (pre-filled by @a defaults(), read when triggered).
 QAction* entry(QMenu* menu, const char* label, const char* id, const QJsonObject& fixed, bool ask,
 	std::function<QJsonObject()> defaults = {}, bool showResult = false)
 {
 	const QString title = tr(label).remove(QStringLiteral("..."));
 	return addCommandAction(menu, tr(label), QLatin1String(id), [id, fixed, ask, defaults, showResult, title] {
-		return CommandCall{QLatin1String(id), fixed, defaults ? defaults() : QJsonObject(), title, ask, showResult};
+		CommandCall call{QLatin1String(id), fixed, defaults ? defaults() : QJsonObject(), title, ask, showResult};
+		call.showCommandId = !entryNamesCommandInWords(call.id);
+		return call;
 	});
 }
 
@@ -106,7 +117,7 @@ void documentTypeMenu(QMenu* menu)
 	const QString now = ProjectInfo::instance().documentType();
 	for (const QString& type : ProjectInfo::documentTypes())
 	{
-		QAction* action = types->addAction(type);
+		QAction* action = types->addAction(documentTypeLabel(type));
 		action->setCheckable(true);
 		action->setChecked(type == now);
 		exclusive->addAction(action);
@@ -204,9 +215,12 @@ void snapshotMenu(QMenu* menu)
 void syncMenu(QMenu* menu)
 {
 	QMenu* sync = menu->addMenu(tr("Sync"));
-	addCommandChoices(sync, tr("Ableton Link"), QStringLiteral("link.set_enabled"), QStringLiteral("enabled"),
+	addCommandChoices(sync, tr("Sync with Other Apps"), QStringLiteral("link.set_enabled"), QStringLiteral("enabled"),
 		[] { return CommandCall{QStringLiteral("link.set_enabled"), {}, {}, QString(), false}; });
-	addCommandChoices(sync, tr("Share Start and Stop"), QStringLiteral("link.set_start_stop_sync"), QStringLiteral("enabled"),
+	// The argument is the command's OWN (link.set_start_stop_sync's schema names start_stop_sync,
+	// ControlCommandsLink.cpp:399-401): addCommandChoices reads exactly this key, so a name the
+	// schema does not have leaves the submenu empty and disabled (CommandRun.cpp:163-167, 5089).
+	addCommandChoices(sync, tr("Share Start and Stop"), QStringLiteral("link.set_start_stop_sync"), QStringLiteral("start_stop_sync"),
 		[] { return CommandCall{QStringLiteral("link.set_start_stop_sync"), {}, {}, QString(), false}; });
 	entry(sync, "Session Tempo...", "link.set_session_tempo", {}, true);
 	entry(sync, "Quantum...", "link.set_quantum", {}, true);
@@ -228,6 +242,16 @@ void syncMenu(QMenu* menu)
 
 void populateProject(QMenu* menu)
 {
+	// Q050-055.2: what follows the selection, as menu actions - so a key can also be given to them for the whole window.
+	QMenu* selected = menu->addMenu(tr("Selected Track"));
+	entry(selected, "Open Editor", "plugin.selected_editor_open", {}, false);
+	entry(selected, "Open First Effect", "plugin.selected_editor_open", {{QStringLiteral("device"), QStringLiteral("effect")}}, false);
+	// gui-1201: the entry names the command in words, so its form leaves the raw id off its foot (gui-1129).
+	addCommandAction(selected, tr("Load a Plug-in..."), QStringLiteral("plugin.selected_load"), [] {
+		CommandCall call{QStringLiteral("plugin.selected_load"), {}, {}, tr("Load a Plug-in")};
+		call.showCommandId = false;
+		return call;
+	});
 	menu->addSeparator();
 	entry(menu, "Project Settings...", "project.settings", {}, true, current("project.settings", QStringLiteral("file")));  // WF-043
 	entry(menu, "Project Info...", "project.metadata", {}, true, [] {  // WF-047
@@ -256,7 +280,9 @@ void populateTrack(QMenu* menu, Track* track)
 	const QString id = control::trackIdOf(track);
 	const bool locked = EditLocks::instance().trackLocked(track->id());
 	entry(menu, locked ? "Unlock Track" : "Lock Track", "track.set_locked", {{QStringLiteral("track"), id}, {QStringLiteral("locked"), !locked}}, false);
-	entry(menu, "Flatten Track (Replace With Its Audio)", "track.flatten", {{QStringLiteral("track"), id}}, false);  // ED-207
+	// Cluster 917: queue the render; track.flatten is the synchronous compatibility verb that waits for the child.
+	entry(menu, "Flatten Track (Replace With Its Audio)", "render.queue_bounce",
+		{{QStringLiteral("track"), id}, {QStringLiteral("operation"), QStringLiteral("flatten")}}, false);  // ED-207
 	entry(menu, "Copy to Another Project", "project.copy_tracks", {{QStringLiteral("tracks"), QJsonArray{id}}}, false);  // WF-042
 	const TrackSpacers::Spacer spacer = TrackSpacers::instance().spacer(track->id());  // WF-107
 	entry(menu, spacer.height > 0 ? "Edit Spacer Below..." : "Add Spacer Below...", "track.set_spacer", {{QStringLiteral("track"), id}}, true,

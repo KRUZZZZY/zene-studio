@@ -70,6 +70,9 @@ public:
 	QRect rangeRect() const;
 	//! The tick and the track at a viewport point (the gesture's mapping; public for tests).
 	tick_t tickAt(int x) const;
+	//! The tick under @a x before the grid snaps it: a zoom gesture's span is the view's, not the project's, so a
+	//! span inside one snap interval keeps its ends where the pointer was.
+	tick_t tickAtUnsnapped(int x) const;
 	lmms::Track* trackAt(int y) const;
 
 protected:
@@ -82,6 +85,8 @@ protected:
 
 private:
 	int contentLeft() const;
+	//! The tick under @a x, before the grid snaps it.
+	double ticksUnder(int x) const;
 	//! The viewport rectangle the range covers on each track it covers, in row order (none with no range).
 	QVector<QRect> rangeRows() const;
 	//! trackAt(), or off the rows the nearest one: the first above them, the last below.
@@ -93,6 +98,8 @@ private:
 	Tool m_tool = Tool::None;
 	bool m_dragging = false;
 	QPoint m_from;
+	//! The rows the last paint drew: a viewport Paint repaints the overlay only when they have moved.
+	QVector<QRect> m_paintedRows;
 };
 
 //! The arranger's tools by name: the song editor's modes in EditMode order (draw, knife, select), then the overlay's in

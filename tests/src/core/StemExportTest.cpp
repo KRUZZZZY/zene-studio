@@ -63,6 +63,7 @@
 #include "SampleClip.h"
 #include "SampleTrack.h"
 #include "Song.h"
+#include "SurroundExport.h"
 #include "Track.h"
 
 using namespace lmms;
@@ -205,6 +206,98 @@ private slots:
 		track->setName(originalName);
 		for (std::size_t i = 0; i < tracks.size(); ++i) { tracks[i]->setMuted(muted[i]); }
 		QVERIFY2(sanitizedFileExists, "per-track export did not remove forbidden filename characters");
+	}
+
+	//! gui-1202: File > Export Tracks (renderTracks) mutes every track but the one it
+	//! renders, so each file used to be cut to that one track's length (3, 5 and 7
+	//! bars here). Every file must be the length of the whole song -- the mix's --
+	//! and the Song's render-length override must be put back afterwards.
+	void perTrackExportFilesShareTheSongLength()
+	{
+		const QString dir = QDir(m_dir.path()).filePath("per-track-length");
+		QVERIFY(QDir().mkpath(dir));
+		{
+			RenderManager manager(settings(), ProjectRenderer::ExportFileFormat::Wave, dir);
+			QEventLoop loop;
+			bool ended = false;
+			QObject::connect(&manager, &RenderManager::finished, &loop,
+				[&ended, &loop]() { ended = true; loop.quit(); });
+			QTimer::singleShot(120000, &loop, &QEventLoop::quit);   // hang guard only
+			manager.renderTracks();
+			if (!ended) { loop.exec(); }
+			QVERIFY(ended);
+		}
+		stopHeadlessDevice();
+
+		const std::vector<Wav> files = readStems(dir);
+		QCOMPARE(int(files.size()), 3);
+		QString why;
+		QVERIFY2(allStemsAligned(files, m_mix, &why), qPrintable(why));
+		QCOMPARE(Engine::getSong()->exportLengthOverrideBars(), 0);
+		QCOMPARE(Engine::getSong()->exportTailBars(), 1);
+	}
+
+	//! BUG new-p17-146: a stem whose renderer never became ready - no output file
+	//! was opened at all, the case an unwritable destination or a full disk
+	//! produces - used to be logged and skipped, and the export then emitted
+	//! finished() exactly as if every stem had been written. It is a FAILED
+	//! export: the verdict says so, the Song's render settings are put back, and
+	//! no stem is claimed.
+	//!
+	//! The not-ready renderer is entered through a refused render (a surround
+	//! export while the master bus is stereo): ProjectRenderer refuses before it
+	//! opens a file, so isReady() is false and nothing is written - the same
+	//! branch a destination that cannot be opened takes in the GUI. The device
+	//! path itself cannot be used here: AudioFileDevice's constructor calls
+	//! exit(EXIT_FAILURE) for a file it cannot open when no GUI is present, so a
+	//! headless test can only reach the branch through the refusal.
+	void unreadyRendererFailsTheExport()
+	{
+		QVERIFY(Engine::audioEngine() != nullptr);
+		QCOMPARE(surroundexport::masterFormat(), lmms::surround::Format::Stereo);
+
+		lmms::OutputSettings surround = settings();
+		surround.setChannelMode(lmms::OutputSettings::ChannelMode::Surround);
+
+		const QString dir = QDir(m_dir.path()).filePath("stems-unready");
+		QVERIFY(QDir().mkpath(dir));
+
+		bool failed = false;
+		{
+			RenderManager manager(surround, ProjectRenderer::ExportFileFormat::Wave, dir);
+			QEventLoop loop;
+			bool ended = false;
+			QObject::connect(&manager, &RenderManager::finished, &loop,
+				[&ended, &loop]()
+				{
+					ended = true;
+					loop.quit();
+				});
+			manager.exportStems(StemExportOptions{});
+			// No renderer ever starts, so the whole queue drains inside
+			// exportStems() and finished() may already have been emitted: never
+			// wait for an event that has happened. The timer is only the guard
+			// against a hang, not part of the measurement.
+			if (!ended)
+			{
+				QTimer::singleShot(120000, &loop, &QEventLoop::quit);
+				loop.exec();
+			}
+			QVERIFY(ended);
+			// Read after finished(): the verdict outlives the renderers.
+			failed = manager.hasWriteError();
+		}
+		stopHeadlessDevice();
+
+		std::fprintf(stderr, "STEM_EVIDENCE UNREADY rendered=%d reported-failure=%d\n",
+			int(stemPaths(dir).size()), int(failed));
+		std::fflush(stderr);
+
+		QVERIFY2(failed, "an export that wrote no stem at all reported completion");
+		QCOMPARE(int(stemPaths(dir).size()), 0);
+		// The failed export still puts the Song's render settings back.
+		QCOMPARE(Engine::getSong()->exportLengthOverrideBars(), 0);
+		QCOMPARE(Engine::getSong()->exportTailBars(), 1);
 	}
 
 	//! 1, plus the naming as it lands on disk: one file per track, named in track
@@ -369,6 +462,50 @@ private slots:
 		QCOMPARE(tailBars, 1);
 		QCOMPARE(wAfter.frameCount(), wBefore.frameCount());
 		QVERIFY2(std::abs(deltaDb) < 0.5, "a stem export moved the next render's level");
+	}
+
+	//! Cluster new-p15-168: a queued track deleted while an earlier stem renders
+	//! is skipped, never dereferenced. exportStems() starts the first stem (Bass)
+	//! and returns before it finishes -- the renderer's finished() is queued to
+	//! this thread -- so Pad is still in the queue when it is deleted, exactly
+	//! what a GUI delete during an export finds. The export must finish, write no
+	//! file for Pad, keep Lead's track-order number, and unmute the survivors.
+	void deletedQueuedTrackIsSkipped()
+	{
+		auto* song = Engine::getSong();
+		QCOMPARE(int(song->tracks().size()), 3);
+		Track* pad = song->tracks()[1];
+		QCOMPARE(pad->name(), QString("Pad"));
+
+		const QString dir = QDir(m_dir.path()).filePath("stems-deleted");
+		QDir().mkpath(dir);
+		bool finished = false;
+		{
+			RenderManager manager(settings(), ProjectRenderer::ExportFileFormat::Wave, dir);
+			QEventLoop loop;
+			QObject::connect(&manager, &RenderManager::finished, &loop,
+					[&finished, &loop] { finished = true; loop.quit(); });
+			QTimer::singleShot(120000, &loop, &QEventLoop::quit);   // hang guard only
+			manager.exportStems(StemExportOptions{});
+			delete pad;
+			loop.exec();
+		}
+		stopHeadlessDevice();
+
+		QVERIFY2(finished, "the stem export did not finish after a queued track was deleted");
+		QCOMPARE(stemPaths(dir), QStringList({"01_Bass.wav", "03_Lead.wav"}));
+		const std::vector<Wav> stems = readStems(dir);
+		QCOMPARE(int(stems.size()), 2);
+		QVERIFY2(stems[0].rms() > 1.0 && stems[1].rms() > 1.0, "a surviving stem is silent");
+		QCOMPARE(int(song->tracks().size()), 2);
+		for (auto* track : song->tracks())
+		{
+			QVERIFY2(!track->isMuted(), qPrintable(track->name() + " was left muted"));
+		}
+
+		// Put the three-track project back for anything that runs after this.
+		song->loadProject(m_project);
+		QCOMPARE(int(song->tracks().size()), 3);
 	}
 
 private:

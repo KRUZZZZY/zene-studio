@@ -31,10 +31,13 @@
 #include <QString>
 #include <QList>
 #include <QMap>
+#include <QStringList>
+#include <QVector>
 
 #include "Midi.h"
 #include "TimePos.h"
 #include "AutomatableModel.h"
+#include "NamedModel.h"
 
 namespace lmms
 {
@@ -65,11 +68,28 @@ class MidiPort : public Model, public SerializingObject
 	mapPropertyFromModel(int,fixedOutputVelocity,setFixedOutputVelocity,m_fixedOutputVelocityModel);
 	mapPropertyFromModel(int,fixedOutputNote,setFixedOutputNote,m_fixedOutputNoteModel);
 	mapPropertyFromModel(int,outputProgram,setOutputProgram,m_outputProgramModel);
+	mapPropertyFromModel(int,outputBankMsb,setOutputBankMsb,m_outputBankMsbModel);
+	mapPropertyFromModel(int,outputBankLsb,setOutputBankLsb,m_outputBankLsbModel);
 	mapPropertyFromModel(int,baseVelocity,setBaseVelocity,m_baseVelocityModel);
 	mapPropertyFromModel(bool,isReadable,setReadable,m_readableModel);
 	mapPropertyFromModel(bool,isWritable,setWritable,m_writableModel);
 public:
 	using Map = QMap<QString, bool>;
+
+	/*! Q050-252.1: one saved setting of the External MIDI device - what a hardware synth is told: the output
+	 *  port, the channel, the bank (CC 0 / CC 32, -1 = "send none") and the program (1..128, as the PROG box
+	 *  counts). Saved with the port, recalled through device.external_preset_recall. */
+	struct DevicePreset
+	{
+		QString name;
+		QString port;      //!< empty: no port named
+		int channel = 1;   //!< 0..16 (0 keeps each note's own)
+		int bankMsb = -1;  //!< -1 or 0..127
+		int bankLsb = -1;  //!< -1 or 0..127
+		int program = 1;   //!< 1..128
+	};
+	static constexpr int MaxDevicePresets = 64;
+	static constexpr int MaxDevicePresetName = 64;
 
 	enum class Mode
 	{
@@ -134,12 +154,47 @@ public:
 		return outputChannel() ? outputChannel() - 1 : 0;
 	}
 
+	/*! Points the channel the port's OUT-events carry at a channel a controller surface answers on
+	 *  (cluster new-p12-199): 1..16 is one channel, 0 keeps every channel ("--"). processOutEvent()
+	 *  hands the client only an event whose channel is this one (or any of them, at 0), so a surface
+	 *  that answers a controller on the channel its knobs came in on has to point this here first, or
+	 *  the write is filtered out and the controller hears nothing.
+	 *
+	 *  An ASSIGNMENT, not an edit: no journal checkpoint, like the readable/writable flags below. The
+	 *  callers are the session-only ports MidiSurfaceInput::open() builds for a surface (no project
+	 *  holds one), where an undo step would sit in the history changing nothing. */
+	void pointOutputChannelAt( int oneBased )
+	{
+		m_outputChannelModel.setValue( oneBased, false, false );
+	}
+
 	void processInEvent( const MidiEvent& event, const TimePos& time = TimePos() );
 	//! @a offset: frames into the engine period the event was produced at (0.5.0 W4), for a client
 	//! that places events inside its cycle (MidiClient::processOutEventAt).
 	//! Exported: the VST3 instrument plug-in writes its output events straight to the port.
 	LMMS_EXPORT void processOutEvent( const MidiEvent& event, const TimePos& time = TimePos(), f_cnt_t offset = 0 );
 
+
+	//! The client this port is registered with (the engine's, unless a test rebound it).
+	MidiClient* midiClient() const { return m_midiClient; }
+	/*! Test seam (Q050-252.1): registers this port with @a client instead, so a test can give it a client with
+	 *  ports and a record of what it was sent. The product never calls it. */
+	LMMS_EXPORT void rebindClientForTest( MidiClient* client );
+
+	/*! Sets the output bank (-1: send none) and program together and sends them to the output ONCE (bank
+	 *  select CC 0 / CC 32, then the program change), instead of once per model as three separate edits
+	 *  would - a hardware synth must not step through the patches in between. Sends when anything changed
+	 *  or @a force is set. @return whether it sent. Main thread (it emits the models' signals). */
+	LMMS_EXPORT bool setOutputPatch( int bankMsb, int bankLsb, int program, bool force = false );
+	//! Sends the current bank select and program change to the output (what the three models do on a change).
+	LMMS_EXPORT void sendOutputPatch();
+
+	const QVector<DevicePreset>& devicePresets() const { return m_devicePresets; }
+	//! The preset called @a name, or nullptr.
+	LMMS_EXPORT const DevicePreset* findDevicePreset( const QString& name ) const;
+	//! Adds @a preset, or replaces the one of that name; false when the list is full (MaxDevicePresets).
+	LMMS_EXPORT bool setDevicePreset( const DevicePreset& preset );
+	LMMS_EXPORT bool removeDevicePreset( const QString& name );
 
 	void saveSettings( QDomDocument& doc, QDomElement& thisElement ) override;
 	void loadSettings( const QDomElement& thisElement ) override;
@@ -151,6 +206,10 @@ public:
 
 	void subscribeReadablePort( const QString& port, bool subscribe = true );
 	void subscribeWritablePort( const QString& port, bool subscribe = true );
+	/*! Switches the output off and FORGETS the ports it was set to - a device preset that names no port.
+	 *  Switching the output off (setWritable(false)) keeps them instead: switching it back on subscribes
+	 *  them again, so disabling MIDI output does not silently empty it (track.midi_out). */
+	void clearWritablePorts();
 
 	const Map& readablePorts() const
 	{
@@ -164,6 +223,9 @@ public:
 
 	void invalidateCilent();
 
+	//! The MIDI page's settings by the control surface's names (track.param_*).
+	NamedModels namedModels();
+
 	gui::MidiPortMenu* m_readablePortsMenu;
 	gui::MidiPortMenu* m_writablePortsMenu;
 
@@ -175,7 +237,7 @@ public slots:
 private slots:
 	void updateReadablePorts();
 	void updateWritablePorts();
-	void updateOutputProgram();
+	void updateOutputProgram();  //!< a bank or program model changed: send the patch
 
 
 private:
@@ -192,12 +254,28 @@ private:
 	IntModel m_fixedOutputVelocityModel;
 	IntModel m_fixedOutputNoteModel;
 	IntModel m_outputProgramModel;
+	IntModel m_outputBankMsbModel;  //!< -1 = send no bank select (every project before Q050-252.1)
+	IntModel m_outputBankLsbModel;
 	IntModel m_baseVelocityModel;
 	BoolModel m_readableModel;
 	BoolModel m_writableModel;
 
 	Map m_readablePorts;
 	Map m_writablePorts;
+
+	//! The destinations the output was set to when it was switched off: switching it back on subscribes
+	//! them again. Disabling the output stops the events, it does not forget the ports.
+	QStringList m_writablePortsBeforeOff;
+
+	//! The ports this port currently sends to (the writable map's true entries).
+	QStringList selectedWritablePorts() const;
+	//! The output was switched off: with @a wasEnabled, keep the destinations it had, then withdraw them.
+	void withdrawWritablePorts( bool wasEnabled );
+	//! The output was switched back on: subscribe the destinations it kept.
+	void restoreWritablePorts();
+
+	QVector<DevicePreset> m_devicePresets;
+	bool m_patchBatch = false;  //!< setOutputPatch() is applying: the models' changes do not send on their own
 
 	//! Output accounting - see the accessors' comment above. Zero-initialized
 	//! atomics, so a port that never writes costs nothing.

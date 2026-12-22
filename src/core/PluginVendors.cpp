@@ -46,7 +46,12 @@ QHash<QString, QString>& vendors()
 	return map;
 }
 
-QString keyOf(const QString& module, const QString& id) { return module + QLatin1Char('\n') + id; }
+//! Length-prefixed pair key: a bare delimiter join is not injective when a module path or
+//! class id itself contains the delimiter, so distinct pairs would share one entry.
+QString keyOf(const QString& module, const QString& id)
+{
+	return QString::number(module.size()) + QLatin1Char(':') + module + id;
+}
 
 } // namespace
 

@@ -1,0 +1,107 @@
+[
+ {
+  "count": 6,
+  "name": "first-beat",
+  "steps": [
+   {
+    "panel": "browser",
+    "target": "shellPanel_browser",
+    "text": "Instruments, presets and samples live here. Drag an instrument onto the arrangement to make a track, or a sample to make an audio clip. The Search source finds anything in your library.",
+    "title": "The browser"
+   },
+   {
+    "panel": "arranger",
+    "target": "shellPanel_arranger",
+    "text": "Each row is a track. Double-click in a track to add a clip, drag clips to move them and drag their edges to trim them.",
+    "title": "The arrangement"
+   },
+   {
+    "panel": "detail",
+    "target": "shellPanel_detail",
+    "text": "Double-click a MIDI clip and its notes open here. Draw with the pencil, paint a run with the brush, and use the Notes menu to quantise or transform.",
+    "title": "The note editor"
+   },
+   {
+    "panel": "",
+    "target": "header_play",
+    "text": "Space starts and stops the song. The header shows the position, tempo and loudness.",
+    "title": "Play it"
+   },
+   {
+    "panel": "inspector",
+    "target": "shellPanel_inspector",
+    "text": "Whatever you select - a track, a clip or a mixer channel - shows its settings here. Its More button lists everything you can do to it.",
+    "title": "The Inspector"
+   },
+   {
+    "panel": "inspector",
+    "target": "shellPanel_inspector",
+    "text": "Three ways to place music, using one example: a kick-and-snare PatternStore pattern at bar 1 is reusable content, referenced by a PatternTrack whose empty PatternClip placeholder sits on the timeline; a one-bar MIDI fill is a clip that holds its own notes at bar 9 on an instrument track; and kick.wav in a launcher cell is a reference that launches on the bar. A PatternTrack placeholder has no mixer channel of its own - the pattern's PatternStore tracks make its sound. Select the sample track and read the Inspector's \"To ...\" channel, then open Mix > Routing; an agent reads the same assignment with track.overview and mixer.get_state.",
+    "title": "Patterns, clips and cells"
+   }
+  ],
+  "title": "Your first beat"
+ },
+ {
+  "count": 4,
+  "name": "mixing",
+  "steps": [
+   {
+    "panel": "mixer",
+    "target": "shellPanel_mixer",
+    "text": "Each strip is a channel: fader, pan, mute and solo, its inserts and its sends. Right-click a strip for its Strip, Listen and Mixer View menus.",
+    "title": "The mixer"
+   },
+   {
+    "panel": "mixer",
+    "target": "newReturnBtn",
+    "text": "A return channel takes sends from other channels - a reverb or delay shared by many tracks. Each send has its own level and pan.",
+    "title": "Returns"
+   },
+   {
+    "panel": "mixer",
+    "target": "vcaArea",
+    "text": "VCA groups move many faders at once. Groups can sit inside other groups and choose whether their level, mute and solo reach their members.",
+    "title": "Groups"
+   },
+   {
+    "panel": "devices",
+    "target": "shellPanel_devices",
+    "text": "The selected channel's devices show here as cards, with the rack's macro knobs. Right-click a device in a rack to insert another beside it, copy it or compare two settings.",
+    "title": "Devices"
+   }
+  ],
+  "title": "Mixing"
+ },
+ {
+  "count": 4,
+  "name": "recording",
+  "steps": [
+   {
+    "panel": "arranger",
+    "target": "shellPanel_arranger",
+    "text": "The round button in a track's header arms it for recording. Its Record menu chooses the input.",
+    "title": "Arm a track"
+   },
+   {
+    "panel": "",
+    "target": "header_record",
+    "text": "Record starts the transport and the armed tracks capture. Record > Count-In and Pre-Roll starts it a bar or more early; Record Mode chooses overdub or replace.",
+    "title": "Record"
+   },
+   {
+    "panel": "inspector",
+    "target": "shellPanel_inspector",
+    "text": "Looped passes become take lanes, shown in the Inspector. Drag along a lane to comp that range; double-click to cycle the take there.",
+    "title": "Takes"
+   },
+   {
+    "panel": "launcher",
+    "target": "shellPanel_launcher",
+    "text": "Cells play patterns and samples in time. With Keep Listening on, Launcher > Record What I Played Into a Cell keeps what you just played as a new pattern.",
+    "title": "The launcher"
+   }
+  ],
+  "title": "Recording"
+ }
+]

@@ -33,6 +33,7 @@
 
 class QAction;
 class QMenu;
+class QWidget;
 
 namespace lmms
 {
@@ -51,9 +52,19 @@ namespace menuparts
 
 LMMS_EXPORT QString tr(const char* text);
 
-//! An entry running @a id with @a fixed - through its form when @a ask, with @a defaults.
+//! The widget @a menu belongs to: the first non-menu ancestor, past every enclosing QMenu (a
+//! CaptionMenu included - qobject_cast, never an exact class). A dialog or form opened from a menu
+//! belongs to it: a context menu is deleted the moment its action is chosen, so a form parented
+//! to an enclosing menu dies with it (gui-1211), while the persistent host - the track header,
+//! the mixer strip view - keeps the form's chrome. A parentless menu chain has no host: the main
+//! window owns the dialog then, so it outlives the menu that opened it.
+LMMS_EXPORT QWidget* hostWidget(QMenu* menu);
+
+//! An entry running @a id with @a fixed - through its form when @a ask, with @a defaults. The form keeps
+//! the entry's words as its title, so @a showCommandId false leaves the raw id off its foot for an entry
+//! that already names the command in words (CommandForm.h's contract; gui-1129, gui-1201, gui-1202).
 LMMS_EXPORT QAction* add(QMenu* menu, const char* label, const char* id, const QJsonObject& fixed, bool ask,
-	const QJsonObject& defaults = {}, bool showResult = false);
+	const QJsonObject& defaults = {}, bool showResult = false, bool showCommandId = true);
 
 //! A submenu of @a id's values for @a key (enum or On/Off), each run at once with @a fixed.
 LMMS_EXPORT void choices(QMenu* menu, const char* label, const char* id, const char* key, const QJsonObject& fixed);
@@ -92,6 +103,18 @@ LMMS_EXPORT void clipLoopEntries(QMenu* menu, Clip* clip, const QJsonObject& sel
 //! 0.5.0 ED-176: an audio clip's "Crossfade Editor..." with the clip overlapping it, disabled while none does
 //! (ShellMenuEntries.cpp).
 LMMS_EXPORT void crossfadeEditorEntries(QMenu* menu, Clip* clip);
+
+//! Q050-339: an audio or instrument track's "Track Delay (N samples)..." - pdc.set_offset through its form, the field
+//! starting at the stored value; nothing for other tracks (ShellMenuEntries.cpp).
+LMMS_EXPORT void trackDelayEntries(QMenu* menu, Track* track, const QString& id);
+
+//! Q050-339: a mixer channel's "Channel Delay (N samples)..." - none for the master, which has no later summing point
+//! (ShellMenuEntries.cpp).
+LMMS_EXPORT void channelDelayEntries(QMenu* menu, const QString& channel);
+
+//! L08: a mixer channel's Strip submenu - polarity, mono, EQ, pan mode, solo safe, its meter mode (Q050-108), trim,
+//! its delay (Q050-339), meters and clip lights (ShellMenuEntries.cpp; moved here from ShellCommandMenus.cpp).
+LMMS_EXPORT void stripEntries(QMenu* strip, const QString& channel);
 
 } // namespace menuparts
 

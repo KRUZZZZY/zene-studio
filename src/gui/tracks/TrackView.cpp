@@ -43,11 +43,18 @@
 #include "AutomatableButton.h"
 #include "AutomationTrack.h"
 #include "ConfigManager.h"
+#include "ControlReversibility.h"
+#include "ControlStructuralSupport.h"
+#include "ControlTrackCreation.h"
+#include "DesignTokens.h"
 #include "DataFile.h"
 #include "DeprecationHelper.h"
 #include "DpiHelper.h"
 #include "Engine.h"
 #include "FadeButton.h"
+#include "GuiApplication.h"
+#include "Song.h"
+#include "SongEditor.h"
 #include "StringPairDrag.h"
 #include "Track.h"
 #include "TrackGrip.h"
@@ -60,6 +67,35 @@
 
 namespace lmms::gui
 {
+
+int trackLaneHeight()
+{
+	// The clip is the 44 px target and the rest of the lane is the touch gap to the next track's
+	// clip. Standard mode keeps its 32 px lane.
+	return tokens::accessibleMode()
+		? std::max(DEFAULT_TRACK_HEIGHT, tokens::targetSize() + tokens::targetSpacing(0))
+		: DEFAULT_TRACK_HEIGHT;
+}
+
+int trackOperationsWidth(bool compact)
+{
+	const int standard = compact ? TRACK_OP_WIDTH_COMPACT : TRACK_OP_WIDTH;
+	if (!tokens::accessibleMode()) { return standard; }
+	// The grip, then the Actions/Mute/Solo/Arm and automation-lane buttons - the most any track shows - a touch gap apart.
+	const int grip = tokens::targetSize();
+	const int buttons = 5 * tokens::targetSize() + 4 * tokens::targetSpacing(2);
+	// QToolButton styles can render a 50 px square after control cues; leave a final 8 px touch
+	// inset so the last control stays within this column on every platform style.
+	return std::max(standard, grip + buttons + 2 * tokens::space::xs + tokens::targetSpacing(2));
+}
+
+int trackSettingsWidth(bool compact)
+{
+	const int standard = compact ? DEFAULT_SETTINGS_WIDGET_WIDTH_COMPACT : DEFAULT_SETTINGS_WIDGET_WIDTH;
+	if (!tokens::accessibleMode()) { return standard; }
+	// Wide enough for the name, channel, monitor and the two knobs at target size with touch gaps.
+	return std::max(standard, 520);
+}
 
 namespace
 {
@@ -114,7 +150,7 @@ TrackView::TrackView( Track * track, TrackContainerView * tcv ) :
 	layout->addWidget( &m_trackOperationsWidget );
 	layout->addWidget( &m_trackSettingsWidget );
 	layout->addWidget( &m_trackContentWidget, 1 );
-	setFixedHeight(scaledPixels(m_track->getHeight()));
+	setFixedHeight(std::max(scaledPixels(m_track->getHeight()), trackLaneHeight()));
 
 	resizeEvent( nullptr );
 
@@ -171,8 +207,18 @@ TrackView::TrackView( Track * track, TrackContainerView * tcv ) :
 
 	m_trackContainerView->addTrackView( this );
 	// WF-107: the subclasses set their own height after this constructor; the spacer goes on after them.
+	// Q050-317.1: the runner is bound to this view, but the TRACK it reads is not owned by the view. A
+	// document replacement (project.new / project.new_document, an opened project) deletes the track while
+	// this zero-delay callback is still queued, and updateFolderIndent()/applySpacer() then dereference a
+	// freed Track - measured as a SIGSEGV in updateFolderIndent right after project.new_document answered.
+	// So the callback asks the view whether it still owns a live track before reading it: the view is
+	// destroyed with its Qt parent, which cancels the callback, and a view whose track went early is silent.
 	QTimer::singleShot(0, this, [this]
 	{
+		// The POINTER is compared, never dereferenced: by now it may name a freed Track, and only
+		// the container's live list can say whether the model this view was built for is still there.
+		const auto& live = m_trackContainerView->model()->tracks();
+		if (m_track == nullptr || std::find(live.begin(), live.end(), m_track) == live.end()) { return; }
 		updateFolderIndent();
 		applySpacer();
 	});
@@ -252,13 +298,13 @@ void TrackView::resizeEvent( QResizeEvent * re )
 	if( ConfigManager::inst()->value( "ui",
 					  "compacttrackbuttons" ).toInt() )
 	{
-		m_trackOperationsWidget.setFixedSize( TRACK_OP_WIDTH_COMPACT, laneHeight() - 1 );
-		m_trackSettingsWidget.setFixedSize( DEFAULT_SETTINGS_WIDGET_WIDTH_COMPACT, laneHeight() - 1 );
+		m_trackOperationsWidget.setFixedSize(trackOperationsWidth(true), laneHeight() - 1);
+		m_trackSettingsWidget.setFixedSize(trackSettingsWidth(true), laneHeight() - 1);
 	}
 	else
 	{
-		m_trackOperationsWidget.setFixedSize( TRACK_OP_WIDTH, laneHeight() - 1 );
-		m_trackSettingsWidget.setFixedSize( DEFAULT_SETTINGS_WIDGET_WIDTH, laneHeight() - 1 );
+		m_trackOperationsWidget.setFixedSize(trackOperationsWidth(false), laneHeight() - 1);
+		m_trackSettingsWidget.setFixedSize(trackSettingsWidth(false), laneHeight() - 1);
 	}
 
 	m_trackContentWidget.setFixedHeight( laneHeight() );
@@ -281,7 +327,7 @@ void TrackView::applySpacer()
 	// No spacer now and none before: the row is left exactly as it always was.
 	if (layout() == nullptr || (spacer == 0 && layout()->contentsMargins().bottom() == 0)) { return; }
 	layout()->setContentsMargins(0, 0, 0, spacer);
-	setFixedHeight(scaledPixels(m_track->getHeight()) + spacer);
+	setFixedHeight(std::max(scaledPixels(m_track->getHeight()), trackLaneHeight()) + spacer);
 }
 
 
@@ -339,7 +385,7 @@ void TrackView::modelChanged()
 	m_trackOperationsWidget.m_muteBtn->setModel( &m_track->m_mutedModel );
 	m_trackOperationsWidget.m_soloBtn->setModel( &m_track->m_soloModel );
 	ModelView::modelChanged();
-	setFixedHeight(scaledPixels(m_track->getHeight()));
+	setFixedHeight(std::max(scaledPixels(m_track->getHeight()), trackLaneHeight()));
 	applySpacer();  // WF-107: a no-op for a row without a spacer
 }
 
@@ -378,7 +424,7 @@ void TrackView::dropEvent( QDropEvent * de )
 	if (arrangerdrop::carriesFile(de->mimeData()))
 	{
 		const TimePos tick = arrangerdrop::tickAtContainerX(trackContainerView(), position(de).x());
-		if (arrangerdrop::dropFileAndReport(de->mimeData(), m_track, tick)) { de->acceptProposedAction(); }
+		if (arrangerdrop::dropFileAndReport(de->mimeData(), m_track, tick, arrangerdrop::dropModifiers(de))) { de->acceptProposedAction(); }
 		else { de->ignore(); }
 		return;
 	}
@@ -426,10 +472,8 @@ void TrackView::mousePressEvent( QMouseEvent * me )
 	}
 
 
-	int widgetTotal = ConfigManager::inst()->value( "ui",
-							"compacttrackbuttons" ).toInt()==1 ?
-		DEFAULT_SETTINGS_WIDGET_WIDTH_COMPACT + TRACK_OP_WIDTH_COMPACT :
-		DEFAULT_SETTINGS_WIDGET_WIDTH + TRACK_OP_WIDTH;
+	const bool compactTrackButtons = ConfigManager::inst()->value("ui", "compacttrackbuttons").toInt() == 1;
+	const int widgetTotal = trackSettingsWidth(compactTrackButtons) + trackOperationsWidth(compactTrackButtons);
 	if (m_trackContainerView->allowRubberband() == true  && pos.x() > widgetTotal)
 	{
 		QWidget::mousePressEvent( me );
@@ -474,10 +518,8 @@ void TrackView::mouseMoveEvent( QMouseEvent * me )
 {
 	const auto pos = position(me);
 
-	int widgetTotal = ConfigManager::inst()->value( "ui",
-							"compacttrackbuttons" ).toInt()==1 ?
-		DEFAULT_SETTINGS_WIDGET_WIDTH_COMPACT + TRACK_OP_WIDTH_COMPACT :
-		DEFAULT_SETTINGS_WIDGET_WIDTH + TRACK_OP_WIDTH;
+	const bool compactTrackButtons = ConfigManager::inst()->value("ui", "compacttrackbuttons").toInt() == 1;
+	const int widgetTotal = trackSettingsWidth(compactTrackButtons) + trackOperationsWidth(compactTrackButtons);
 	if (m_trackContainerView->allowRubberband() == true && pos.x() > widgetTotal)
 	{
 		QWidget::mouseMoveEvent( me );
@@ -492,8 +534,11 @@ void TrackView::mouseMoveEvent( QMouseEvent * me )
 		// debug code
 		//	qDebug( "y position %d", yPos );
 
+		// gui-1129: over a folder row the drag aims at the folder (releasing there moves the track in)
+		// instead of swapping past it; the row's far quarter still swaps, so a track can pass a folder.
+		m_dropFolderId = -1;
 		// a track-widget not equal to ourself?
-		if( trackAtY != nullptr && trackAtY != this )
+		if (trackAtY != nullptr && trackAtY != this && !aimAtFolder(trackAtY, globalPosition(me), pos.y() < 0))
 		{
 			// then move us up/down there!
 			if (pos.y() < 0)
@@ -602,11 +647,98 @@ void TrackView::muteChanged()
 void TrackView::onTrackGripGrabbed()
 {
 	m_action = Action::Move;
+	m_dropFolderId = -1;
 }
 
 void TrackView::onTrackGripReleased()
 {
 	m_action = Action::None;
+	const int folderId = m_dropFolderId;
+	m_dropFolderId = -1;
+	if (folderId >= 0) { dropIntoFolder(folderId); }
+}
+
+/*! The folder under the pointer takes the drag when it is a folder this track is not in and may join (not
+ *  itself, not one of its own descendants), and the pointer is not in the row's far quarter - the quarter
+ *  the drag reaches last, which still swaps the track past the folder. */
+bool TrackView::aimAtFolder(const TrackView* under, const QPoint& global, bool movingUp)
+{
+	const auto* folder = dynamic_cast<const TrackFolder*>(under->getTrack());
+	if (folder == nullptr || m_track->parentFolder() == folder || !folder->canHold(m_track, nullptr)) { return false; }
+	const int y = under->mapFromGlobal(global).y();
+	const bool farSide = movingUp ? y < under->height() / 4 : y >= under->height() * 3 / 4;
+	if (farSide) { return false; }
+	m_dropFolderId = folder->id();
+	return true;
+}
+
+namespace
+{
+
+//! True when @a track sits somewhere under @a folder: in it, or in a folder that is.
+bool isInside(const Track* track, const TrackFolder* folder)
+{
+	for (const TrackFolder* up = track->parentFolder(); up != nullptr; up = up->parentFolder())
+	{
+		if (up == folder) { return true; }
+	}
+	return false;
+}
+
+//! The index @a track takes to sit just under @a folder's last descendant (or under the folder when it has
+//! none), counted in @a list with @a track left out - the index moveTrackToIndex wants.
+int indexUnderFolder(const TrackContainer::TrackList& list, const Track* track, const TrackFolder* folder)
+{
+	int target = 0;
+	int index = 0;
+	for (const Track* each : list)
+	{
+		if (each == track) { continue; }
+		++index;
+		if (each == folder || isInside(each, folder)) { target = index; }
+	}
+	return target;
+}
+
+/*! One direction of a drop into a folder, by id (an undo step never holds a Track* - AGENTS.md): the track
+ *  @a id joins the folder @a folderId (-1 = the root) and its row moves to @a index. The model moves first,
+ *  unjournalled (moveTrackToIndex); the song editor's row then follows through moveTrackView, whose
+ *  TrackContainer::moveTrack finds the model already there and records nothing (placeRowView's pattern). */
+void applyFolderDrop(int id, int folderId, int index)
+{
+	Track* track = control::trackWithId(id);
+	if (track == nullptr) { return; }
+	track->setParentFolder(dynamic_cast<TrackFolder*>(control::trackWithId(folderId)));
+	control::moveTrackToIndex(track, index);
+	SongEditorWindow* window = getGUI() != nullptr ? getGUI()->songEditor() : nullptr;
+	SongEditor* editor = window != nullptr ? window->m_editor : nullptr;
+	if (editor == nullptr) { return; }
+	for (TrackView* view : editor->trackViews())
+	{
+		if (view->getTrack() == track) { editor->moveTrackView(view, index); break; }
+	}
+}
+
+} // namespace
+
+/*! The drag ended on a folder: the track joins it and its row moves to just under the folder's last
+ *  descendant, so the child sits under the folder row. Both are one undo step; undo puts the row back where
+ *  the drag left it and the track back in the folder it was in. Rows the drag swapped on the way were
+ *  journalled as their own steps already. */
+void TrackView::dropIntoFolder(int folderId)
+{
+	Song* song = Engine::getSong();
+	auto* folder = dynamic_cast<TrackFolder*>(control::trackWithId(folderId));
+	if (song == nullptr || folder == nullptr || m_track->trackContainer() != song
+		|| !folder->canHold(m_track, nullptr)) { return; }
+	const int id = m_track->id();
+	const int previous = m_track->parentFolder() != nullptr ? m_track->parentFolder()->id() : -1;
+	const int from = control::trackIndexIn(song, m_track);
+	const int to = indexUnderFolder(song->tracks(), m_track, folder);
+	control::addUndoStep([id, previous, from] { applyFolderDrop(id, previous, from); },
+		[id, folderId, to] { applyFolderDrop(id, folderId, to); });
+	applyFolderDrop(id, folderId, to);
+	song->setModified();
 }
 
 
@@ -622,7 +754,8 @@ void TrackView::resizeToHeight(int h)
 	// @a h is the whole row; the track keeps the part above its spacer (WF-107), set before the realign
 	// that lays the row out from it.
 	const int spacer = spacerPixels();
-	setFixedHeight(qMax<int>(h - spacer, scaledPixels(MINIMAL_TRACK_HEIGHT)) + spacer);
+	const int minimum = std::max(scaledPixels(MINIMAL_TRACK_HEIGHT), trackLaneHeight());
+	setFixedHeight(std::max(h - spacer, minimum) + spacer);
 	m_track->setHeight(unscaledPixels(height() - spacer));
 	m_trackContainerView->realignTracks();
 }

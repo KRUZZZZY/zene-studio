@@ -49,10 +49,12 @@ extern "C"
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QSaveFile>
 
 #include <algorithm>
 #include <cstring>
 #include <deque>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -204,7 +206,7 @@ void enqueueTrackRename(Track* track, const QString& name)
 		return;
 	}
 	ScriptCommand command = makeCommand(ScriptCommand::Type::SetTrackName);
-	command.object0 = track;
+	setCommandTarget(command, track);
 	if (!setCommandText(command, name)) { throw std::runtime_error("setName: name is longer than 255 bytes or contains a NUL byte"); }
 	ScriptEngine::instance()->enqueue(command);
 }
@@ -301,10 +303,10 @@ void registerAll(lua_State* L, ScriptEngine* engine)
 			.addFunction("setInstructionBudget", +[](int budget) {
 				// A negative int would wrap to an all-but-unlimited quint64; 0 would refuse every run.
 				if (budget < 1) { throw std::runtime_error("setInstructionBudget: budget must be >= 1"); }
-				ScriptEngine::instance()->setInstructionBudget(static_cast<quint64>(budget));
+				ScriptEngine::instance()->setScriptInstructionBudget(static_cast<quint64>(budget));
 			})
 			.addFunction("instructionBudget", +[]() -> int {
-				return static_cast<int>(ScriptEngine::instance()->instructionBudget());
+				return static_cast<int>(ScriptEngine::instance()->scriptInstructionBudget());
 			})
 			.addFunction("projectDir", +[]() -> QString {
 				return ScriptEngine::instance()->projectDir();
@@ -555,15 +557,17 @@ bool LuaBoolModel::value() const
 {
 	if (!m_model) { return false; }
 	ScriptEngine::instance()->flushCommandsForRead();
-	// BoolModel::value() hides the base template, so call the typed overload.
-	return m_model->value();
+	// The flush can apply a project replacement that deletes the model, so the
+	// QPointer is checked again here. BoolModel::value() hides the base template,
+	// so call the typed overload.
+	return m_model ? m_model->value() : false;
 }
 
 void LuaBoolModel::setValue(bool value)
 {
 	if (!m_model) { return; }
 	ScriptCommand command = makeCommand(ScriptCommand::Type::SetModelValue);
-	command.object0 = m_model;
+	setCommandTarget(command, m_model.data());
 	command.f0 = value ? 1.0f : 0.0f;
 	if (!ScriptEngine::instance()->enqueue(command))
 	{
@@ -591,7 +595,8 @@ QString LuaInstrumentTrack::name() const
 	if (!m_track) { return QString(); }
 	// Reads see prior writes from the same script (the apply side drains).
 	ScriptEngine::instance()->flushCommandsForRead();
-	return m_track->name();
+	// The flush can apply a project replacement that deletes the track.
+	return m_track ? m_track->name() : QString();
 }
 
 void LuaInstrumentTrack::setName(const QString& name)
@@ -614,7 +619,8 @@ int LuaInstrumentTrack::volume() const
 {
 	if (!m_track) { return 0; }
 	ScriptEngine::instance()->flushCommandsForRead();
-	return m_track->getVolume();
+	// Checked again: the flush can apply a project replacement that deletes the track.
+	return m_track ? m_track->getVolume() : 0;
 }
 
 void LuaInstrumentTrack::setVolume(int volume)
@@ -622,7 +628,7 @@ void LuaInstrumentTrack::setVolume(int volume)
 	if (!m_track) { return; }
 	// Queued, not applied here: the apply side owns the track graph.
 	ScriptCommand command = makeCommand(ScriptCommand::Type::SetTrackVolume);
-	command.object0 = m_track;
+	setCommandTarget(command, m_track.data());
 	command.f0 = static_cast<float>(volume);
 	ScriptEngine::instance()->enqueue(command);
 }
@@ -631,14 +637,15 @@ int LuaInstrumentTrack::panning() const
 {
 	if (!m_track) { return 0; }
 	ScriptEngine::instance()->flushCommandsForRead();
-	return static_cast<int>(m_track->panningModel()->value());
+	// Checked again: the flush can apply a project replacement that deletes the track.
+	return m_track ? static_cast<int>(m_track->panningModel()->value()) : 0;
 }
 
 void LuaInstrumentTrack::setPanning(int panning)
 {
 	if (!m_track) { return; }
 	ScriptCommand command = makeCommand(ScriptCommand::Type::SetModelValue);
-	command.object0 = m_track->panningModel();
+	setCommandTarget(command, m_track->panningModel());
 	command.f0 = static_cast<float>(panning);
 	ScriptEngine::instance()->enqueue(command);
 }
@@ -694,7 +701,8 @@ QString LuaTrack::name() const
 	if (!m_track) { return QString(); }
 	// Reads see prior writes from the same script (the apply side drains).
 	ScriptEngine::instance()->flushCommandsForRead();
-	return m_track->name();
+	// The flush can apply a project replacement that deletes the track.
+	return m_track ? m_track->name() : QString();
 }
 
 void LuaTrack::setName(const QString& name)
@@ -712,7 +720,7 @@ QString LuaTrack::type() const
 		QStringLiteral("instrument"), QStringLiteral("pattern"),
 		QStringLiteral("sample"), QStringLiteral("event"), QStringLiteral("video"),
 		QStringLiteral("automation"), QStringLiteral("hidden_automation"),
-		QStringLiteral("folder"),
+		QStringLiteral("folder"), QStringLiteral("neutral"),
 	};
 	const int index = static_cast<int>(m_track->type());
 	if (index >= 0 && index < static_cast<int>(Track::Type::Count)) { return names[index]; }
@@ -770,14 +778,15 @@ QString LuaPatternClip::name() const
 	if (!m_clip) { return QString(); }
 	// Reads see prior writes from the same script (the apply side drains).
 	ScriptEngine::instance()->flushCommandsForRead();
-	return m_clip->name();
+	// The flush can apply a project replacement that deletes the clip.
+	return m_clip ? m_clip->name() : QString();
 }
 
 void LuaPatternClip::setName(const QString& name)
 {
 	if (!m_clip) { return; }
 	ScriptCommand command = makeCommand(ScriptCommand::Type::SetClipName);
-	command.object0 = m_clip;
+	setCommandTarget(command, m_clip.data());
 	if (!setCommandText(command, name)) { throw std::runtime_error("setName: name is longer than 255 bytes or contains a NUL byte"); }
 	ScriptEngine::instance()->enqueue(command);
 }
@@ -793,7 +802,7 @@ void LuaPatternClip::setLengthTicks(int ticks)
 {
 	if (!m_clip) { return; }
 	ScriptCommand command = makeCommand(ScriptCommand::Type::SetClipLength);
-	command.object0 = m_clip;
+	setCommandTarget(command, m_clip.data());
 	command.i0 = std::max(1, ticks);
 	ScriptEngine::instance()->enqueue(command);
 }
@@ -802,7 +811,8 @@ int LuaPatternClip::noteCount() const
 {
 	if (!m_clip) { return 0; }
 	ScriptEngine::instance()->flushCommandsForRead();
-	return static_cast<int>(m_clip->notes().size());
+	// Checked again: the flush can apply a project replacement that deletes the clip.
+	return m_clip ? static_cast<int>(m_clip->notes().size()) : 0;
 }
 
 LuaNote& LuaPatternClip::note(int index) const
@@ -825,11 +835,18 @@ void LuaPatternClip::addNote(const LuaNote& note)
 void LuaPatternClip::addPannedNote(int key, int pos, int length, int volume, int panning)
 {
 	if (!m_clip) { return; }
+	// Position and length bound each other: the note's end is their sum, and
+	// Note::endPos() (include/Note.h) adds it in tick_t. Clamping one value at
+	// a time does not see that sum, so a position at the top of the range with
+	// a length of one tick wrapped the end negative - a note that ends before
+	// it starts. The position the script asked for is kept and the length
+	// gives way, so only a pair that would overflow changes.
+	constexpr tick_t MaxTick = std::numeric_limits<tick_t>::max();
 	ScriptCommand command = makeCommand(ScriptCommand::Type::AddNote);
-	command.object0 = m_clip;
+	setCommandTarget(command, m_clip.data());
 	command.i0 = std::clamp(key, 0, NumKeys - 1);
-	command.i1 = std::max(0, pos);
-	command.i2 = std::max(1, length);
+	command.i1 = std::clamp(pos, 0, static_cast<int>(MaxTick - 1));
+	command.i2 = std::clamp(length, 1, static_cast<int>(MaxTick - command.i1));
 	command.i3 = std::clamp(volume, 0, 255);
 	command.f0 = static_cast<float>(std::clamp(panning, -128, 127));  // panning_t's range, as LuaNote::toNote
 	ScriptEngine::instance()->enqueue(command);
@@ -837,18 +854,19 @@ void LuaPatternClip::addPannedNote(int key, int pos, int length, int volume, int
 
 void LuaPatternClip::removeNote(int index)
 {
-	if (!m_clip) { return; }
+	auto outOfRange = [this, index] { return !m_clip || index < 0 || index >= static_cast<int>(m_clip->notes().size()); };
+	if (outOfRange()) { ScriptEngine::instance()->flushCommandsForRead(); }
+	if (outOfRange()) { return; }
 	ScriptCommand command = makeCommand(ScriptCommand::Type::RemoveNote);
-	command.object0 = m_clip;
-	command.i0 = index;
-	ScriptEngine::instance()->enqueue(command);
+	setCommandTarget(command, m_clip.data());
+	command.i0 = m_clip->notes()[static_cast<std::size_t>(index)]->id(); ScriptEngine::instance()->enqueue(command); // stable id, not the index
 }
 
 void LuaPatternClip::clearNotes()
 {
 	if (!m_clip) { return; }
 	ScriptCommand command = makeCommand(ScriptCommand::Type::ClearNotes);
-	command.object0 = m_clip;
+	setCommandTarget(command, m_clip.data());
 	ScriptEngine::instance()->enqueue(command);
 }
 
@@ -856,7 +874,7 @@ void LuaPatternClip::addCheckPoint()
 {
 	if (!m_clip) { return; }
 	ScriptCommand command = makeCommand(ScriptCommand::Type::AddCheckPoint);
-	command.object0 = static_cast<JournallingObject*>(m_clip.data());
+	setCommandTarget(command, static_cast<JournallingObject*>(m_clip.data()), m_clip.data());
 	ScriptEngine::instance()->enqueue(command);
 }
 
@@ -1066,13 +1084,26 @@ bool LuaProjectFile::write(const QString& path, const QString& contents) const
 	{
 		throw std::runtime_error(QStringLiteral("ProjectFile.write: %1").arg(error).toStdString());
 	}
-	QFile file(resolved);
-	if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+	// A directory cannot be replaced atomically: QSaveFile would write a sibling
+	// temp and only fail at commit. Refuse at open time, as QFile did.
+	if (QFileInfo(resolved).isDir())
 	{
 		throw std::runtime_error(QStringLiteral("ProjectFile.write: cannot open %1").arg(path).toStdString());
 	}
-	const QByteArray bytes = contents.toUtf8();  // a short write (full disk) or failed flush is false
-	return file.write(bytes) == bytes.size() && file.flush();
+	const QByteArray bytes = contents.toUtf8();
+	// Written whole or not at all: a write the kernel cuts short is cancelled, never
+	// committed, so the previous contents survive.
+	QSaveFile file(resolved);
+	if (!file.open(QIODevice::WriteOnly))
+	{
+		throw std::runtime_error(QStringLiteral("ProjectFile.write: cannot open %1").arg(path).toStdString());
+	}
+	if (file.write(bytes) != bytes.size())
+	{
+		file.cancelWriting();
+		return false;
+	}
+	return file.commit();
 }
 
 QStringList LuaProjectFile::list(const QString& path) const

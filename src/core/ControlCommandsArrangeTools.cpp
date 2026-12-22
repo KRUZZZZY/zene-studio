@@ -72,30 +72,34 @@ ControlResult listClips(const QJsonObject& args)
 	const QString onTrack = args.value(QStringLiteral("track")).toString();
 	const QString text = args.value(QStringLiteral("name")).toString();
 	const int limit = args.value(QStringLiteral("limit")).toInt(500);
-	// A 'track' that names no live track is a typo, not an empty track: refuse it the way
-	// automation.get_state (ControlCommandsAutomation.cpp:129) refuses a filter that matched
-	// nothing, so a misspelt id cannot read as a successful answer about the wrong track.
 	QJsonArray clips;
-	bool matchedTrack = onTrack.isEmpty();
-	for (const Track* track : Engine::getSong()->tracks())
+	const auto appendTrack = [&](const Track* track)
 	{
-		if (!onTrack.isEmpty() && trackIdOf(track) != onTrack) { continue; }
-		matchedTrack = true;
 		for (const Clip* clip : track->getClips())
 		{
 			if (!text.isEmpty() && !clip->name().contains(text, Qt::CaseInsensitive)) { continue; }
 			if (clips.size() >= limit) { break; }
-			clips.append(QJsonObject{{QStringLiteral("clip"), clipIdOf(clip)}, {QStringLiteral("name"), clip->name()},
+			QJsonObject entry{{QStringLiteral("clip"), clipIdOf(clip)}, {QStringLiteral("name"), clip->name()},
 				{QStringLiteral("track"), trackIdOf(track)}, {QStringLiteral("track_name"), track->name()},
 				{QStringLiteral("start"), static_cast<int>(clip->startPosition().getTicks())},
 				{QStringLiteral("length"), static_cast<int>(clip->length().getTicks())},
-				{QStringLiteral("kind"), track->type() == Track::Type::Instrument ? QStringLiteral("midi") : kindOf(clip)}});
+				{QStringLiteral("kind"), track->type() == Track::Type::Instrument ? QStringLiteral("midi") : kindOf(clip)}};
+			insertClipLockAndLoop(&entry, clip, track);  // Rune W2: locked, track_locked, loop_*
+			clips.append(entry);
 		}
-	}
-	if (!matchedTrack)
+	};
+	if (onTrack.isEmpty())
 	{
-		return ControlResult::failure(ControlErrorKind::NotFound,
-			QStringLiteral("no track %1 (the song has %2)").arg(onTrack).arg(Engine::getSong()->tracks().size()));
+		for (const Track* track : Engine::getSong()->tracks()) { appendTrack(track); }
+	}
+	else
+	{
+		// A 'track' that names no live track is a typo, not an empty track: refuse it the way automation.get_state
+		// refuses a filter that matched nothing. A Pattern Editor track answers its clip per pattern (Rune D11).
+		ControlResult error;
+		const Track* track = resolveSongOrPatternTrack(onTrack, &error);
+		if (track == nullptr) { return error; }
+		appendTrack(track);
 	}
 	return ControlResult::success({{QStringLiteral("clips"), clips}, {QStringLiteral("count"), clips.size()}});
 }
@@ -284,7 +288,8 @@ void add(ControlRegistry& registry, const char* id, const QString& description, 
 void registerArrangeToolCommands(ControlRegistry& registry)
 {
 	add(registry, "clip.list", QStringLiteral("The arrangement's clips: id, name, track, start, length and kind - every one, a "
-		"'track''s, or those whose name holds 'name' (any case), at most 'limit' (500)."),
+		"'track''s, or those whose name holds 'name' (any case), at most 'limit' (500). Naming a Pattern Editor track "
+		"(pattern.get_state lists them) answers its clips, one a pattern; the arrangement's list leaves those out."),
 		{{QStringLiteral("track"), stringProperty()}, {QStringLiteral("name"), stringProperty()}, {QStringLiteral("limit"), integerProperty(1, 10000)}},
 		{}, false, listClips);
 	add(registry, "arrangement.next_transient", QStringLiteral("Move the play position to the next (or, with 'direction' previous, "

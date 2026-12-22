@@ -86,7 +86,7 @@ QList<Binding> bindings(QMenuBar* bar)
 {
 	const QJsonObject chosen = overrides();
 	QList<Binding> out;
-	for (const PaletteEntry& entry : paletteMenuEntries(bar))
+	for (const PaletteEntry& entry : paletteMenuEntries(bar, true))
 	{
 		if (entry.action.isNull()) { continue; }
 		Binding binding;
@@ -107,7 +107,7 @@ QList<Binding> bindings(QMenuBar* bar)
 void apply(QMenuBar* bar)
 {
 	const QJsonObject chosen = overrides();
-	for (const PaletteEntry& entry : paletteMenuEntries(bar))
+	for (const PaletteEntry& entry : paletteMenuEntries(bar, true))
 	{
 		if (!entry.action.isNull()) { applyTo(entry, chosen); }
 	}
@@ -117,18 +117,27 @@ QString portable(const QString& keys, bool* ok)
 {
 	const QString trimmed = keys.trimmed();
 	const QKeySequence sequence = QKeySequence::fromString(trimmed, QKeySequence::PortableText);
-	const bool parsed = trimmed.isEmpty() || !sequence.isEmpty();
+	// Qt takes a word it does not know as a key without a name: such a chord has an empty text.
+	const QString text = sequence.toString(QKeySequence::PortableText);
+	const bool parsed = trimmed.isEmpty() || !text.split(QStringLiteral(", ")).contains(QString());
 	if (ok != nullptr) { *ok = parsed; }
-	return parsed ? sequence.toString(QKeySequence::PortableText) : QString();
+	return parsed ? text : QString();
 }
 
 QStringList conflicts(const QList<Binding>& all, const QString& keys, const QString& except)
 {
 	QStringList out;
 	if (keys.isEmpty()) { return out; }
+	// A conflict is two bindings that fire in the SAME place: the global menu map, or one panel
+	// scope. The same key in two panels is the point of a scoped map, not a clash.
+	QString scope;
 	for (const Binding& binding : all)
 	{
-		if (binding.id != except && binding.keys == keys) { out.append(binding.id); }
+		if (binding.id == except) { scope = binding.scope; break; }
+	}
+	for (const Binding& binding : all)
+	{
+		if (binding.id != except && binding.keys == keys && binding.scope == scope) { out.append(binding.id); }
 	}
 	return out;
 }

@@ -49,7 +49,7 @@ InstrumentSoundShaping::InstrumentSoundShaping(
 	m_volumeParameters(1., this),
 	m_cutoffParameters(0., this),
 	m_resonanceParameters(0., this),
-	m_filterEnabledModel( false, this ),
+	m_filterEnabledModel( false, this, tr( "Filter on / off" ) ),
 	m_filterModel( this, tr( "Filter type" ) ),
 	m_filterCutModel( 14000.0, 1.0, 14000.0, 1.0, this, tr( "Cutoff frequency" ) ),
 	m_filterResModel(0.5f, BasicFilters<>::minQ(), 10.f, 0.01f, this, tr("Q/Resonance"))
@@ -137,11 +137,16 @@ void InstrumentSoundShaping::processAudioBuffer( SampleFrame* buffer,
 		int old_filter_cut = 0;
 		int old_filter_res = 0;
 
-		if( n->m_filter == nullptr )
+		// cluster new-p12-96: this runs on the audio thread, so the state is built in
+		// place in the note handle (optionals), never with a heap allocation.
+		if( !n->m_filter.has_value() )
 		{
-			n->m_filter = std::make_unique<BasicFilters<>>( Engine::audioEngine()->outputSampleRate() );
+			const auto sampleRate = Engine::audioEngine()->outputSampleRate();
+			n->m_filter.emplace( sampleRate );
+			n->m_filterSubFilter.emplace( sampleRate );
 		}
-		n->m_filter->setFilterType( static_cast<BasicFilters<>::FilterType>(m_filterModel.value()) );
+		n->m_filter->setFilterType( static_cast<BasicFilters<>::FilterType>(m_filterModel.value()),
+				&*n->m_filterSubFilter );
 
 		if (cutoffParameters.isUsed())
 		{
@@ -321,6 +326,17 @@ f_cnt_t InstrumentSoundShaping::releaseFrames() const
 static void saveEnvelopeAndLFOParameters(EnvelopeAndLfoParameters& p, const QString & tagName, QDomDocument & _doc, QDomElement & _this)
 {
 	p.saveState(_doc, _this).setTagName(tagName);
+}
+
+NamedModels InstrumentSoundShaping::namedModels()
+{
+	NamedModels models{{QStringLiteral("filter.enabled"), &m_filterEnabledModel},
+		{QStringLiteral("filter.type"), &m_filterModel}, {QStringLiteral("filter.cutoff"), &m_filterCutModel},
+		{QStringLiteral("filter.q"), &m_filterResModel}};
+	appendNamedModels(&models, QStringLiteral("env.vol."), m_volumeParameters.namedModels());
+	appendNamedModels(&models, QStringLiteral("env.cut."), m_cutoffParameters.namedModels());
+	appendNamedModels(&models, QStringLiteral("env.res."), m_resonanceParameters.namedModels());
+	return models;
 }
 
 void InstrumentSoundShaping::saveSettings( QDomDocument & _doc, QDomElement & _this )

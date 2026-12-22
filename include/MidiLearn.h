@@ -32,6 +32,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 
 namespace lmms
 {
@@ -42,9 +43,16 @@ class MidiEvent;
 
 /*! Bind @a target to MIDI control-change @a controllerNum on @a channel (1..16): a parentless
  *  MidiController listening on every readable port, owned by the ControllerConnection the target now
- *  holds (MIDI learn, a controller template and controller.map all bind this way). UI thread.
+ *  holds (MIDI learn, a controller template and controller.map all bind this way). UI thread. The target keeps the
+ *  value it has until the device moves (a new controller would stand at 0 and take a fader there), or goes to
+ *  @a position, 0..1, when one is given.
  *  Returns the controller, for the caller to set soft takeover or feedback on. */
-MidiController* bindMidiController(AutomatableModel* target, int channel, int controllerNum);
+MidiController* bindMidiController(AutomatableModel* target, int channel, int controllerNum, float position = -1.f);
+
+//! Where a controller's 0..1 travel gives the value @a model has now, on its own (linear or logarithmic) scale.
+float controllerPositionOf(const AutomatableModel& model);
+//! The other way round: the value a controller at @a position (0..1) gives @a model.
+float valueAtControllerPosition(const AutomatableModel& model, float position);
 
 //! Global, one-shot MIDI-learn state.
 //
@@ -88,6 +96,13 @@ public:
 	//! is kept as a QPointer, so it is nulled by the model's own destruction
 	//! instead of going stale while a binding is in flight.
 	void setFocusTarget(AutomatableModel* model);
+
+	/*! Arms a learn for @a target whose binding @a binder makes, instead of bindFocusedControl(): it is called once, on the
+	 *  GUI thread, with the 1-based channel and the controller number (midi.learn_start makes the mapping an undoable
+	 *  command). setEnabled() either way ends such a learn, so the two kinds cannot be on together. GUI thread only. */
+	void learnFor(AutomatableModel* target, std::function<void(int, int)> binder);
+	//! Whether a learnFor() is still waiting for its control-change. GUI thread only.
+	bool hasBinder() const { return m_binder != nullptr; }
 	AutomatableModel* focusTarget() const;
 
 	//! The single entry point every MIDI input path feeds. Called from the MIDI
@@ -152,6 +167,8 @@ private:
 	//! the GUI thread); it reads this flag instead.
 	std::atomic<bool> m_focusTargetSet{false};
 	QPointer<AutomatableModel> m_focusTarget;
+	//! What makes the binding of a learnFor(); empty for the ordinary learn. GUI thread only.
+	std::function<void(int, int)> m_binder;
 
 	std::atomic<unsigned int> m_bindingCount{0};
 	std::atomic<Qt::HANDLE> m_lastBindingThreadId{nullptr};

@@ -50,6 +50,7 @@
 #include "ControlReversibility.h"
 #include "ControlVocabulary.h"
 #include "Engine.h"
+#include "PatternStore.h"
 #include "SessionModel.h"
 #include "SessionScheduler.h"
 #include "Song.h"
@@ -70,17 +71,26 @@ namespace
 
 // sessionBlockXml / restoreSessionBlock live in ControlCommandsSessionShared.h (0.5.0 L02: capture_to_slot uses them too).
 
-/*! Records the edit as ONE action checkpoint on the engine's own ProjectJournal
- *  and returns the A16 transaction payload for the command's result. The step is
- *  on the journal on purpose: an agent's control.undo and a user's Ctrl+Z must be
- *  the same history, so the recorded inverse is a real undo step and not a
- *  private stack. `applies: journal` is explicit rather than implied, so the
- *  record cannot be read as naming a command that would restore it. */
-QJsonObject recordSessionEdit(const QString& captured, const QJsonObject& before,
+/*! Records the edit as ONE action checkpoint on the engine's own ProjectJournal, and fills
+ *  @a result with the A16 transaction payload for the command's reply - nothing when the edit
+ *  changed no block (see the no-op rule inside). The step is on the journal on purpose: an
+ *  agent's control.undo and a user's Ctrl+Z must be the same history, so the recorded inverse
+ *  is a real undo step and not a private stack. `applies: journal` is explicit rather than
+ *  implied, so the record cannot be read as naming a command that would restore it. */
+void recordSessionEdit(QJsonObject& result, const QString& captured, const QJsonObject& before,
 	const QString& what)
 {
 	// Called once the edit is made, so the block now is what a redo puts back (a step without one is a silently dropped redo).
 	const QString edited = Engine::getSong() != nullptr ? sessionBlockXml(Engine::getSong()->sessionModel()) : QString();
+	// An edit that changed no block is no edit: a step that puts back what is already there sits
+	// ON TOP of the last real change, so the next control.undo spends itself on it while the edit
+	// the caller meant to take back stays applied - and the project is marked unsaved although
+	// nothing was touched. The note edits ask the same question before they checkpoint
+	// (NoteNoOpEditUndoStepTest); this is the one seam every <session> block edit passes
+	// (cluster new-p11-50-port). Nothing to sync either: the grid the launcher would be told about is
+	// the one it already has, and no `__transaction` is inserted, so the control surface records
+	// no inverse for a change that did not happen.
+	if (captured == edited) { return; }
 	// Every closure resolves the Song when it RUNS, the same way the block restore does, so a
 	// step never marks one Song while restoring into another. The restore marks the song too:
 	// an undo leaves the same dirty state the edit set, not the flag of an undone edit.
@@ -88,7 +98,7 @@ QJsonObject recordSessionEdit(const QString& captured, const QJsonObject& before
 		Song* song = Engine::getSong();
 		if (song != nullptr)
 		{
-			restoreSessionBlock(song->sessionModel(), block);
+			restoreSessionBlockAndSync(*song, block);  // Q050-489: and the launcher follows the grid back
 			song->setModified();
 		}
 	};
@@ -97,15 +107,16 @@ QJsonObject recordSessionEdit(const QString& captured, const QJsonObject& before
 	// SessionModel is not a JournallingObject and holds no Song back-pointer of its own: nothing
 	// else marks the song.
 	if (Song* song = Engine::getSong(); song != nullptr) { song->setModified(); }
+	syncLauncherFrom(sessionModelOf(captured));  // Q050-489: a playing cell sounds (or stops for) what the edit left
 	control::addUndoStep([restore, captured]() { restore(captured); }, [restore, edited]() { restore(edited); });
 	// The inverse is the journal step just pushed: no registered command replays a
 	// <session> block, so control.undo reaches it through the journal (it checks
 	// inverse.applies for "command" and finds none) and the op names it (E19).
-	return control::transactionPayload(before,
+	result.insert(QStringLiteral("__transaction"), control::transactionPayload(before,
 		QStringLiteral("control.undo"),
 		QJsonObject(), true,
 		QStringLiteral("ProjectJournal (action checkpoint): one control.undo or Ctrl+Z restores the "
-			"captured <session> block (%1)").arg(what));
+			"captured <session> block (%1)").arg(what)));
 }
 
 //! Captures the block, for a command that is about to edit it.
@@ -154,6 +165,21 @@ bool applySlotReference(ClipSlot& slot, const QJsonObject& args, ControlResult* 
 	}
 	*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
 		QStringLiteral("'type' must be empty, midi or audio - and audio needs a non-empty 'source'"));
+	return false;
+}
+
+// A midi reference names a PatternStore id, and that id must exist: the store is
+// what a PatternTrack fills. The key choice mirrors applySlotReference (type empty
+// or 'midi' reads 'pattern'); the check runs before any write, so a refusal leaves
+// the grid as it was. Restored sessions are not checked here (SessionModel stays permissive).
+bool checkSlotPatternExists(const QJsonObject& args, ControlResult* error)
+{
+	const QString type = args.value(QStringLiteral("type")).toString();
+	if (!(type.isEmpty() || type == QLatin1String("midi")) || !args.contains(QStringLiteral("pattern"))) { return true; }
+	const int id = args.value(QStringLiteral("pattern")).toInt();
+	const int count = Engine::patternStore() != nullptr ? Engine::patternStore()->numOfPatterns() : 0;
+	if (id >= 0 && id < count) { return true; }
+	*error = ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("pattern %1 is not in the PatternStore (it holds %2): add a pattern track; session.pattern_list lists the stored patterns").arg(id).arg(count));
 	return false;
 }
 
@@ -302,8 +328,8 @@ void registerSessionSetGrid(ControlRegistry& registry)
 	grid.group = QStringLiteral("session");
 	grid.verb = QStringLiteral("set_grid");
 	grid.description = QStringLiteral("Resize the Session View grid (column = a song track, "
-		"row = a scene). Existing cells keep their content and position; new cells are empty. "
-		"Reversible through the ProjectJournal (action checkpoint on the <session> block).");
+		"row = a scene). Existing cells keep their content and position; new cells are empty; a playing "
+		"cell the grid no longer holds stops. Reversible through the ProjectJournal (action checkpoint on the <session> block).");
 	grid.argsSchema = objectSchema({
 		{QStringLiteral("tracks"), integerProperty(0, 256)},
 		{QStringLiteral("scenes"), integerProperty(0, 512)},
@@ -322,8 +348,8 @@ void registerSessionSetGrid(ControlRegistry& registry)
 		model->setSceneCount(args.value(QStringLiteral("scenes")).toInt());
 		QJsonObject result;
 		result.insert(QStringLiteral("grid"), gridState(*model, clipSlots(*model)));
-		result.insert(QStringLiteral("__transaction"),
-			recordSessionEdit(captured, before, QStringLiteral("the previous grid dimensions")));
+		recordSessionEdit(result, captured, before,
+			QStringLiteral("the previous grid dimensions"));
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(grid);
@@ -357,8 +383,8 @@ void registerSessionSetQuantisation(ControlRegistry& registry)
 		QJsonObject result;
 		result.insert(QStringLiteral("quantisation"),
 			quantisationName(model->globalLaunchQuantisation()));
-		result.insert(QStringLiteral("__transaction"), recordSessionEdit(captured, before,
-			QStringLiteral("the previous global launch quantisation")));
+		recordSessionEdit(result, captured, before,
+			QStringLiteral("the previous global launch quantisation"));
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(quantisation);
@@ -371,6 +397,19 @@ bool sceneColorValid(const QJsonObject& args, ControlResult* error)
 	const QString color = args.value(QStringLiteral("color")).toString();
 	if (color.isEmpty() || isValidColorName(color)) { return true; }
 	*error = ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("'%1' is not a colour (\"#rrggbb\")").arg(color));
+	return false;
+}
+
+//! A scene's `tempo` argument: a tempo override is a Song tempo, so it takes the engine's own range
+//! (Song.h MinTempo..MaxTempo). Outside it, or not a number, false with @a error - before anything is
+//! written. The project load does not apply this: a saved value is read back as it was stored.
+bool sceneTempoValid(const QJsonObject& args, ControlResult* error)
+{
+	if (!args.contains(QStringLiteral("tempo"))) { return true; }
+	const double tempo = args.value(QStringLiteral("tempo")).toDouble();
+	if (tempo >= static_cast<double>(MinTempo) && tempo <= static_cast<double>(MaxTempo)) { return true; }
+	*error = ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("tempo %1 is outside the engine's %2..%3 BPM")
+		.arg(tempo).arg(static_cast<double>(MinTempo)).arg(static_cast<double>(MaxTempo)));
 	return false;
 }
 
@@ -428,14 +467,14 @@ void registerSessionSetScene(ControlRegistry& registry)
 		std::optional<std::vector<FollowAction>> chain;
 		if (!followActionsArg(args, model->sceneCount(), &chain, &error)) { return error; }
 		if (!sceneColorValid(args, &error)) { return error; }
+		if (!sceneTempoValid(args, &error)) { return error; }
 		const QString captured = captureSession(*model);
 		const QJsonObject before = gridState(*model, clipSlots(*model));
 		Scene& sceneModel = model->scene(index);
 		applySceneEdits(sceneModel, args, chain);
 		QJsonObject result;
 		result.insert(QStringLiteral("scene"), sceneState(index, sceneModel));
-		result.insert(QStringLiteral("__transaction"),
-			recordSessionEdit(captured, before, QStringLiteral("the previous scene settings")));
+		recordSessionEdit(result, captured, before, QStringLiteral("the previous scene settings"));
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(scene);
@@ -452,7 +491,7 @@ void registerSessionSetSlot(ControlRegistry& registry)
 		"'pattern'), an audio clip ('type':'audio' + 'source'), or empty ('type':'empty'); plus its "
 		"launch mode, launch quantisation and playback settings, and `follow_actions`, the cell's "
 		"persisted Follow Action chain ([] clears it; session.follow_set arms it). Only the fields "
-		"supplied are written. Reversible through the ProjectJournal (action checkpoint on the <session> block).");
+		"supplied are written; a playing cell sounds its new content at once, and one emptied stops. Reversible through the ProjectJournal (action checkpoint on the <session> block).");
 	slot.argsSchema = objectSchema({
 		{QStringLiteral("track"), integerProperty(0, 255)},
 		{QStringLiteral("scene"), integerProperty(0, 511)},
@@ -484,6 +523,8 @@ void registerSessionSetSlot(ControlRegistry& registry)
 		const int track = args.value(QStringLiteral("track")).toInt();
 		const int scene = args.value(QStringLiteral("scene")).toInt();
 		if (!gridContains(*model, track, scene, &error)) { return error; }
+		if (!checkSlotPatternExists(args, &error)) { return error; }
+		if (!slotWarpBpmValid(args, model->slot(track, scene), &error)) { return error; }
 		const QString captured = captureSession(*model);
 		const QJsonObject before = gridState(*model, clipSlots(*model));
 		// Parsed BEFORE anything is written, so a refused chain leaves the slot as it was.
@@ -496,8 +537,8 @@ void registerSessionSetSlot(ControlRegistry& registry)
 		if (chain) { target.setFollowActions(*chain); }
 		QJsonObject result;
 		result.insert(QStringLiteral("slot"), clipSlotState(track, scene, target));
-		result.insert(QStringLiteral("__transaction"), recordSessionEdit(captured, before,
-			QStringLiteral("the previous content of slot (%1, %2)").arg(track).arg(scene)));
+		recordSessionEdit(result, captured, before,
+			QStringLiteral("the previous content of slot (%1, %2)").arg(track).arg(scene));
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(slot);
@@ -510,7 +551,8 @@ void registerSessionClearSlot(ControlRegistry& registry)
 	clearSlot.id = QStringLiteral("session.clear_slot");
 	clearSlot.group = QStringLiteral("session");
 	clearSlot.verb = QStringLiteral("clear_slot");
-	clearSlot.description = QStringLiteral("Empty one grid cell, whatever it held. Reversible "
+	clearSlot.description = QStringLiteral("Empty one grid cell, whatever it held; if it is playing or "
+		"queued it stops, as session.stop_slot stops it. Undo puts the clip back without launching it. Reversible "
 		"through the ProjectJournal (action checkpoint on the <session> block).");
 	clearSlot.argsSchema = objectSchema({
 		{QStringLiteral("track"), integerProperty(0, 255)},
@@ -533,8 +575,8 @@ void registerSessionClearSlot(ControlRegistry& registry)
 		target.clear();
 		QJsonObject result;
 		result.insert(QStringLiteral("slot"), clipSlotState(track, scene, target));
-		result.insert(QStringLiteral("__transaction"), recordSessionEdit(captured, before,
-			QStringLiteral("the previous content of slot (%1, %2)").arg(track).arg(scene)));
+		recordSessionEdit(result, captured, before,
+			QStringLiteral("the previous content of slot (%1, %2)").arg(track).arg(scene));
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(clearSlot);
@@ -548,7 +590,7 @@ void registerSessionClear(ControlRegistry& registry)
 	clear.group = QStringLiteral("session");
 	clear.verb = QStringLiteral("clear");
 	clear.description = QStringLiteral("Empty the whole Session View: no grid, no slot, no scene "
-		"override, default quantisation. A project that never used the session then re-saves "
+		"override, default quantisation; every playing cell stops. A project that never used the session then re-saves "
 		"byte-identically (the <session> block is dropped). Reversible through the ProjectJournal.");
 	clear.argsSchema = objectSchema();
 	clear.resultSchema = objectSchema({
@@ -564,8 +606,7 @@ void registerSessionClear(ControlRegistry& registry)
 		model->clear();
 		QJsonObject result;
 		result.insert(QStringLiteral("grid"), gridState(*model, clipSlots(*model)));
-		result.insert(QStringLiteral("__transaction"), recordSessionEdit(captured, before,
-			QStringLiteral("the whole grid")));
+		recordSessionEdit(result, captured, before, QStringLiteral("the whole grid"));
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(clear);

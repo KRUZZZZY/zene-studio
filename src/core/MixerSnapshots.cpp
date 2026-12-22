@@ -39,6 +39,13 @@ namespace lmms
 namespace
 {
 
+#ifdef LMMS_TESTING
+//! The tap-write probe (see the header). Test builds only, and a plain pointer test - it
+//! allocates nothing, locks nothing and is never set in the product.
+void (*s_tapWriteProbeForTest)(void*) = nullptr;
+void* s_tapWriteProbeContextForTest = nullptr;
+#endif
+
 MixerChannel* channelWithId(int id)
 {
 	Mixer* mixer = Engine::mixer();
@@ -90,6 +97,9 @@ int applySends(MixerChannel* channel, const std::vector<MixerSendState>& sends)
 		(*route)->amount()->setValue(send.amount);
 		(*route)->pan()->setValue(send.pan);
 		(*route)->enabledModel()->setValue(send.enabled);
+#ifdef LMMS_TESTING
+		if (s_tapWriteProbeForTest != nullptr) { s_tapWriteProbeForTest(s_tapWriteProbeContextForTest); }
+#endif
 		// Luna cluster 1501: the tap point is restored with the rest of the send, so a send switched to
 		// the other side of the fader since the capture comes back to where the snapshot found it.
 		(*route)->setPreFader(send.preFader);
@@ -130,8 +140,9 @@ int idAttribute(const QDomElement& element, const QString& name)
 //! (no NaN/inf may be stored into a snapshot and recalled into the mixer).
 float floatAttribute(const QDomElement& element, const QString& name, float fallback)
 {
-	const float value = element.attribute(name, QString::number(fallback)).toFloat();
-	return std::isfinite(value) ? value : fallback;
+	bool ok = false;
+	const float value = element.attribute(name, QString::number(fallback)).toFloat(&ok);
+	return ok && std::isfinite(value) ? value : fallback;
 }
 
 MixerChannelState channelFrom(const QDomElement& element)
@@ -167,6 +178,14 @@ MixerSnapshots& MixerSnapshots::instance()
 	}();
 	return *snapshots;
 }
+
+#ifdef LMMS_TESTING
+void MixerSnapshots::setTapWriteProbeForTest(void (*probe)(void* context), void* context)
+{
+	s_tapWriteProbeForTest = probe;
+	s_tapWriteProbeContextForTest = context;
+}
+#endif
 
 const MixerSnapshot* MixerSnapshots::find(const QString& name) const
 {
@@ -240,17 +259,33 @@ void MixerSnapshots::save(QDomDocument& doc, QDomElement& parent) const
 void MixerSnapshots::load(const QDomElement& element)
 {
 	m_snapshots.clear();
-	for (QDomElement child = element.firstChildElement(QStringLiteral("snapshot"));
-		!child.isNull() && static_cast<int>(m_snapshots.size()) < MaxSnapshots; child = child.nextSiblingElement(QStringLiteral("snapshot")))
+	int dropped = 0;
+	for (QDomElement child = element.firstChildElement(QStringLiteral("snapshot")); !child.isNull();
+		child = child.nextSiblingElement(QStringLiteral("snapshot")))
 	{
 		MixerSnapshot snapshot;
 		snapshot.name = child.attribute(QStringLiteral("name"));
+		if (find(snapshot.name) != nullptr) { continue; }
+		if (static_cast<int>(m_snapshots.size()) >= MaxSnapshots)
+		{
+			++dropped;
+			continue;
+		}
 		for (QDomElement channel = child.firstChildElement(QStringLiteral("channel")); !channel.isNull();
 			channel = channel.nextSiblingElement(QStringLiteral("channel")))
 		{
 			snapshot.channels.push_back(channelFrom(channel));
 		}
 		m_snapshots.push_back(snapshot);
+	}
+	if (dropped > 0)
+	{
+		// The ones that did not fit are gone from the next save, so the loss is
+		// said out loud here instead of showing up as a smaller saved project.
+		qWarning("MixerSnapshots: the project holds more than the %d snapshots this "
+			"project can carry; %d of them were left out of this load and will not "
+			"be saved again.",
+			MaxSnapshots, dropped);
 	}
 }
 

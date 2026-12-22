@@ -39,6 +39,7 @@
 #include <json.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <fstream>
 #include <limits>
@@ -47,8 +48,39 @@
 #include "NamModelValidation.h"
 #include "NamTanh.h"
 
+// Windows-only path decoding below. <filesystem> is included only here, never
+// from NamModel.h: the macOS build targets below 10.15, where libc++ marks
+// std::filesystem unavailable, and that target never compiles this branch.
+#ifdef _WIN32
+// Guarded: the build and mingw's own headers may have defined them already.
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <filesystem>
+#include <windows.h>
+#endif // _WIN32
+
 namespace lmms::nam
 {
+
+#ifdef ZENE_NAM_TEST_SEAM
+namespace test_seam
+{
+
+/// Test builds only (new-p14-205): receives, for every model-file open, whether
+/// the loader opened it through the native wide path. Defined by the test
+/// executable (NamModelLoaderTest / NeuralAmpModelLoadTest), never by product
+/// code, so the test binaries still build and run with this loader reverted -
+/// they then observe no wide selection and fail. On Windows the selection is
+/// what decides whether a non-ASCII name is found; on POSIX both selections
+/// open the same UTF-8 bytes, so the selection itself is the observable.
+extern void (*onPathSelected)(bool widePath, const std::string& displayPath);
+
+}  // namespace test_seam
+#endif
 
 namespace
 {
@@ -105,19 +137,248 @@ struct WeightCursor
 	}
 };
 
+/// Report the path representation a load actually opened through (see the
+/// test_seam declaration above). A no-op outside test builds.
+#ifdef ZENE_NAM_TEST_SEAM
+void reportPathSelection(bool widePath, const std::string& displayPath)
+{
+	if (test_seam::onPathSelected != nullptr)
+	{
+		test_seam::onPathSelected(widePath, displayPath);
+	}
+}
+#else
+void reportPathSelection(bool, const std::string&) {}
+#endif
+
+#ifdef _WIN32
+/// Decode a UTF-8 path (what QString::toStdString() produces) to a wide
+/// path. Returns false when the bytes are not valid UTF-8, so the caller
+/// can keep the narrow open for e.g. ANSI-encoded argv instead of guessing.
+bool decodeUtf8Path(const std::string& utf8, std::wstring& wide)
+{
+	if (utf8.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))
+	{
+		return false;
+	}
+	const int byteCount = static_cast<int>(utf8.size());
+	const int wideCount = ::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+		utf8.data(), byteCount, nullptr, 0);
+	if (wideCount <= 0)
+	{
+		return false;
+	}
+	wide.assign(static_cast<std::size_t>(wideCount), L'\0');
+	const int converted = ::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+		utf8.data(), byteCount, wide.data(), wideCount);
+	if (converted != wideCount)
+	{
+		wide.clear();
+		return false;
+	}
+	return true;
+}
+
+
+/// A UTF-8 rendering of a wide path for error messages. Lossy by design:
+/// it is only ever shown in a refusal, never used to open the file.
+std::string displayPathForWide(const std::wstring& wide)
+{
+	if (wide.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))
+	{
+		return "<path is not valid Unicode>";
+	}
+	const int wideCount = static_cast<int>(wide.size());
+	const int byteCount = ::WideCharToMultiByte(CP_UTF8, 0, wide.data(), wideCount,
+		nullptr, 0, nullptr, nullptr);
+	if (byteCount <= 0)
+	{
+		return "<path is not valid Unicode>";
+	}
+	std::string display(static_cast<std::size_t>(byteCount), '\0');
+	const int converted = ::WideCharToMultiByte(CP_UTF8, 0, wide.data(), wideCount,
+		display.data(), byteCount, nullptr, nullptr);
+	if (converted != byteCount)
+	{
+		return "<path is not valid Unicode>";
+	}
+	return display;
+}
+#else
+/// Encode a native wide path (UTF-32 where wchar_t is 4 bytes) as UTF-8,
+/// the byte encoding POSIX filenames use. Returns false for a code point
+/// no filename can hold.
+bool encodeWidePath(const std::wstring& wide, std::string& utf8)
+{
+	utf8.clear();
+	utf8.reserve(wide.size());
+	for (const wchar_t wc : wide)
+	{
+		const auto codePoint = static_cast<std::uint32_t>(wc);
+		if (codePoint > 0x10FFFF || (codePoint >= 0xD800 && codePoint <= 0xDFFF))
+		{
+			return false;
+		}
+		if (codePoint < 0x80)
+		{
+			utf8.push_back(static_cast<char>(codePoint));
+		}
+		else if (codePoint < 0x800)
+		{
+			utf8.push_back(static_cast<char>(0xC0 | (codePoint >> 6)));
+			utf8.push_back(static_cast<char>(0x80 | (codePoint & 0x3F)));
+		}
+		else if (codePoint < 0x10000)
+		{
+			utf8.push_back(static_cast<char>(0xE0 | (codePoint >> 12)));
+			utf8.push_back(static_cast<char>(0x80 | ((codePoint >> 6) & 0x3F)));
+			utf8.push_back(static_cast<char>(0x80 | (codePoint & 0x3F)));
+		}
+		else
+		{
+			utf8.push_back(static_cast<char>(0xF0 | (codePoint >> 18)));
+			utf8.push_back(static_cast<char>(0x80 | ((codePoint >> 12) & 0x3F)));
+			utf8.push_back(static_cast<char>(0x80 | ((codePoint >> 6) & 0x3F)));
+			utf8.push_back(static_cast<char>(0x80 | (codePoint & 0x3F)));
+		}
+	}
+	return true;
+}
+
+
+/// True when \a codePoint is a scalar value a sequence of at least \a minimum
+/// encodes (rejects overlong forms, surrogates and values past U+10FFFF).
+bool isValidCodePoint(std::uint32_t codePoint, std::uint32_t minimum)
+{
+	return codePoint >= minimum && codePoint <= 0x10FFFF &&
+		(codePoint < 0xD800 || codePoint > 0xDFFF);
+}
+
+
+void appendCodePoint(std::wstring& wide, std::uint32_t codePoint)
+{
+	if (sizeof(wchar_t) == 2 && codePoint >= 0x10000)
+	{
+		const std::uint32_t adjusted = codePoint - 0x10000;
+		wide.push_back(static_cast<wchar_t>(0xD800 + (adjusted >> 10)));
+		wide.push_back(static_cast<wchar_t>(0xDC00 + (adjusted & 0x3FF)));
+	}
+	else
+	{
+		wide.push_back(static_cast<wchar_t>(codePoint));
+	}
+}
+
+
+/// The head byte of one UTF-8 sequence: its payload bits, how many
+/// continuation bytes follow, and the smallest code point that sequence
+/// length may encode. A stray continuation byte (0x80-0xBF) is no head.
+bool decodeSequenceHead(unsigned char lead, std::uint32_t& codePoint,
+	int& continuations, std::uint32_t& minimum)
+{
+	if (lead < 0x80)
+	{
+		codePoint = lead;
+		continuations = 0;
+		minimum = 0;
+		return true;
+	}
+	if (lead >= 0xC0 && lead < 0xE0)
+	{
+		codePoint = lead & 0x1F;
+		continuations = 1;
+		minimum = 0x80;
+		return true;
+	}
+	if (lead >= 0xE0 && lead < 0xF0)
+	{
+		codePoint = lead & 0x0F;
+		continuations = 2;
+		minimum = 0x800;
+		return true;
+	}
+	if (lead >= 0xF0 && lead < 0xF5)
+	{
+		codePoint = lead & 0x07;
+		continuations = 3;
+		minimum = 0x10000;
+		return true;
+	}
+	return false;
+}
+
+
+bool consumeContinuations(const std::string& utf8, std::size_t& index,
+	int continuations, std::uint32_t& codePoint)
+{
+	for (int n = 0; n < continuations; ++n)
+	{
+		if (index >= utf8.size())
+		{
+			return false;
+		}
+		const auto byte = static_cast<unsigned char>(utf8[index]);
+		if ((byte & 0xC0) != 0x80)
+		{
+			return false;
+		}
+		codePoint = (codePoint << 6) | (byte & 0x3F);
+		++index;
+	}
+	return true;
+}
+
+
+/// Decode a UTF-8 path (what QString::toStdString() produces) to a wide
+/// path, the POSIX twin of the Windows decodeUtf8Path above. Returns false
+/// when the bytes are not valid UTF-8, so the caller can keep the narrow
+/// open for e.g. raw argv bytes instead of guessing. On failure \a wide may
+/// hold a partial decode and must not be used.
+bool decodeUtf8Path(const std::string& utf8, std::wstring& wide)
+{
+	wide.clear();
+	if (utf8.empty())
+	{
+		return false;
+	}
+	std::size_t index = 0;
+	while (index < utf8.size())
+	{
+		std::uint32_t codePoint = 0;
+		std::uint32_t minimum = 0;
+		int continuations = 0;
+		const auto lead = static_cast<unsigned char>(utf8[index]);
+		if (!decodeSequenceHead(lead, codePoint, continuations, minimum))
+		{
+			return false;
+		}
+		++index;
+		if (!consumeContinuations(utf8, index, continuations, codePoint))
+		{
+			return false;
+		}
+		if (!isValidCodePoint(codePoint, minimum))
+		{
+			return false;
+		}
+		appendCodePoint(wide, codePoint);
+	}
+	return true;
+}
+#endif
+
+
 }  // namespace
 
 
-std::unique_ptr<NamModel> NamModel::loadFromFile(const std::string& path, std::string* error)
+/// Parse an already-open model file. The two loadFromFile() overloads own
+/// opening it (narrow or wide, per platform); everything after the open -
+/// the size refusal and the parse - is shared, so both report identically.
+std::unique_ptr<NamModel> NamModel::loadFromOpenedFile(std::istream& in,
+	const std::string& displayPath, std::string* error)
 {
 	try
 	{
-		std::ifstream in(path, std::ios::binary);
-		if (!in)
-		{
-			throw ParseError("cannot open file: " + path);
-		}
-
 		// Refuse an oversized file before the parser reads it: json::parse
 		// allocates in proportion to the file, and the model-size checks
 		// below only run once it has finished.
@@ -126,7 +387,7 @@ std::unique_ptr<NamModel> NamModel::loadFromFile(const std::string& path, std::s
 		in.seekg(0, std::ios::beg);
 		if (fileBytes < 0)
 		{
-			throw ParseError("cannot determine the size of file: " + path);
+			throw ParseError("cannot determine the size of file: " + displayPath);
 		}
 		if (static_cast<std::uintmax_t>(fileBytes) > detail::kMaxModelFileBytes)
 		{
@@ -157,6 +418,10 @@ std::unique_ptr<NamModel> NamModel::loadFromFile(const std::string& path, std::s
 		if (root.contains("sample_rate") && !root["sample_rate"].is_null())
 		{
 			spec.sampleRate = root["sample_rate"].get<double>();
+			if (!std::isfinite(spec.sampleRate) || spec.sampleRate <= 0.0)
+			{
+				throw ParseError("sample_rate must be finite and positive");
+			}
 		}
 		if (root.contains("metadata") && root["metadata"].is_object())
 		{
@@ -360,7 +625,12 @@ std::unique_ptr<NamModel> NamModel::loadFromFile(const std::string& path, std::s
 		weights.reserve(weightsJson.size());
 		for (const json& w : weightsJson)
 		{
-			weights.push_back(w.get<float>());
+			const float weight = w.get<float>();
+			if (!std::isfinite(weight))
+			{
+				throw ParseError("weights array contains a non-finite value after float conversion");
+			}
+			weights.push_back(weight);
 		}
 
 		// Build the engine (all allocation happens here, never in process()).
@@ -490,6 +760,62 @@ std::unique_ptr<NamModel> NamModel::loadFromFile(const std::string& path, std::s
 		}
 		return nullptr;
 	}
+}
+
+
+std::unique_ptr<NamModel> NamModel::loadFromFile(const std::string& path, std::string* error)
+{
+	// QString::toStdString() produces UTF-8. A narrow std::ifstream would
+	// read those bytes through the Windows ANSI code page and miss every
+	// name that page cannot represent, so valid UTF-8 is decoded to the
+	// native wide path and opened through the wide overload on every
+	// platform (on POSIX the decode/encode round-trip is the identity);
+	// only a string that is not valid UTF-8 at all (e.g. ANSI-encoded argv)
+	// keeps the narrow open it had before.
+	std::wstring widePath;
+	if (decodeUtf8Path(path, widePath))
+	{
+		return loadFromFile(widePath, error);
+	}
+	reportPathSelection(false, path);
+	std::ifstream in(path, std::ios::binary);
+	if (!in)
+	{
+		if (error != nullptr) { *error = "cannot open file: " + path; }
+		return nullptr;
+	}
+	return loadFromOpenedFile(in, path, error);
+}
+
+
+std::unique_ptr<NamModel> NamModel::loadFromFile(const std::wstring& path, std::string* error)
+{
+#ifdef _WIN32
+	const std::string displayPath = displayPathForWide(path);
+	reportPathSelection(true, displayPath);
+	std::ifstream in(std::filesystem::path(path), std::ios::binary);
+	if (!in)
+	{
+		if (error != nullptr) { *error = "cannot open file: " + displayPath; }
+		return nullptr;
+	}
+	return loadFromOpenedFile(in, displayPath, error);
+#else
+	std::string utf8Path;
+	if (!encodeWidePath(path, utf8Path))
+	{
+		if (error != nullptr) { *error = "cannot open file: <path is not valid Unicode>"; }
+		return nullptr;
+	}
+	reportPathSelection(true, utf8Path);
+	std::ifstream in(utf8Path, std::ios::binary);
+	if (!in)
+	{
+		if (error != nullptr) { *error = "cannot open file: " + utf8Path; }
+		return nullptr;
+	}
+	return loadFromOpenedFile(in, utf8Path, error);
+#endif
 }
 
 }  // namespace lmms::nam

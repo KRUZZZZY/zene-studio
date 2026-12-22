@@ -31,21 +31,24 @@
 
 #include <cerrno>
 #include <chrono>
-#include <cmath>
 #include <cstring>
-#include <limits>
 
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
+#include <QPointer>
 #include <QSocketNotifier>
 #include <QTimer>
 
+#include "ControlDeferred.h"
+#include "ControlEventHub.h"
 #include "ControlRegistry.h"
+#include "ControlRequestLine.h"
 #include "ProvenanceSection.h"
 
 #if defined(Q_OS_UNIX)
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -55,88 +58,10 @@
 namespace lmms
 {
 
+using namespace control;
+
 namespace
 {
-
-//! The control protocol version this build speaks (AGENT-TOOLING.md #2: the
-//! protocol number moves independently of the product version).
-constexpr int ControlProtocolVersion = 1;
-
-QByteArray responseLine(int id, const ControlResult& result)
-{
-	QJsonObject reply;
-	reply.insert(QStringLiteral("id"), id);
-	reply.insert(QStringLiteral("ok"), result.ok);
-	if (result.ok)
-	{
-		reply.insert(QStringLiteral("result"), result.result);
-	}
-	else
-	{
-		QJsonObject error;
-		error.insert(QStringLiteral("kind"), controlErrorKindName(result.errorKind));
-		error.insert(QStringLiteral("message"), result.errorMessage);
-		reply.insert(QStringLiteral("error"), error);
-	}
-	return QJsonDocument(reply).toJson(QJsonDocument::Compact);
-}
-
-QByteArray errorLine(int id, ControlErrorKind kind, const QString& message)
-{
-	return responseLine(id, ControlResult::failure(kind, message));
-}
-
-//! True when the request speaks this protocol; otherwise \p reply is filled.
-bool protoMatches(const QJsonObject& request, int id, QByteArray* reply)
-{
-	if (!request.contains(QStringLiteral("proto"))) { return true; }
-	if (request.value(QStringLiteral("proto")).toInt(-1) == ControlProtocolVersion) { return true; }
-	*reply = errorLine(id, ControlErrorKind::Refused,
-		QStringLiteral("unsupported protocol version; this instance speaks proto %1")
-			.arg(ControlProtocolVersion));
-	return false;
-}
-
-//! True when the request carries an object (or no) 'args'; otherwise \p reply is filled.
-bool readArgs(const QJsonObject& request, QJsonObject* args, int id, QByteArray* reply)
-{
-	if (!request.contains(QStringLiteral("args"))) { return true; }
-	if (!request.value(QStringLiteral("args")).isObject())
-	{
-		*reply = errorLine(id, ControlErrorKind::InvalidArgs,
-			QStringLiteral("request 'args' must be an object"));
-		return false;
-	}
-	*args = request.value(QStringLiteral("args")).toObject();
-	return true;
-}
-
-//! The request's integer id, or a filled \p reply when it is not one. BUG-SRV-1
-//! (2026-09-24): a string, a fraction, NaN, an infinity or an out-of-32-bit id is
-//! a typed invalid_args, not a silent cast - the bounds are checked on the DOUBLE
-//! before the cast, because casting an out-of-range double to int is undefined
-//! behaviour. Split out of dispatchLine() for the complexity ratchet.
-bool readRequestId(const QJsonObject& request, int* id, QByteArray* reply)
-{
-	const QJsonValue idValue = request.value(QStringLiteral("id"));
-	if (!idValue.isDouble())
-	{
-		*reply = errorLine(-1, ControlErrorKind::InvalidArgs,
-			QStringLiteral("request 'id' must be an integer"));
-		return false;
-	}
-	const double idNumber = idValue.toDouble();
-	if (!std::isfinite(idNumber) || std::trunc(idNumber) != idNumber ||
-		idNumber < static_cast<double>(std::numeric_limits<int>::min()) ||
-		idNumber > static_cast<double>(std::numeric_limits<int>::max()))
-	{
-		*reply = errorLine(-1, ControlErrorKind::InvalidArgs,
-			QStringLiteral("request 'id' must be a finite integer in the signed 32-bit range"));
-		return false;
-	}
-	*id = static_cast<int>(idNumber);
-	return true;
-}
 
 #if defined(Q_OS_UNIX)
 //! BUG 8: client idle deadlines are measured on the MONOTONIC clock. The wall
@@ -163,6 +88,7 @@ ControlServer::ControlServer(ControlRegistry* registry, QObject* parent) :
 	m_clientSweep->setInterval(1000);
 	connect(m_clientSweep, &QTimer::timeout, this, &ControlServer::retireIdleClients);
 	m_clientSweep->start();
+	control::ControlEventHub::instance();  // Q050-334.1: the event sequence counts from here, subscribers or not
 }
 
 ControlServer::~ControlServer()
@@ -186,18 +112,70 @@ void ControlServer::Client::retire() const
 	if (notifier) { notifier->setEnabled(false); notifier->deleteLater(); }
 }
 
+bool ControlServer::hangupCandidate(int fd) const
+{
+#if !defined(Q_OS_UNIX)
+	Q_UNUSED(fd);
+	return false;
+#else
+	struct pollfd pfd {};
+	pfd.fd = fd;
+	pfd.events = POLLHUP | POLLERR;
+	int polled;
+	do { polled = ::poll(&pfd, 1, 0); } while (polled < 0 && errno == EINTR);
+	if (polled > 0 && (pfd.revents & (POLLHUP | POLLERR | POLLNVAL)) != 0) { return true; }
+	// EOF-with-no-data portability (the pre-round-3 probe): peek 0 or a fatal
+	// error means the peer is gone; EAGAIN means nothing (yet) to read.
+	char byte = 0;
+	const ssize_t n = ::recv(fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT);
+	return n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR);
+#endif
+}
+
+void ControlServer::processHungUpClient(int fd)
+{
+#if !defined(Q_OS_UNIX)
+	Q_UNUSED(fd);
+#else
+	// Loop while each pass makes progress: consumes queued bytes (buffer
+	// grows past the snapshot, or a draining chunk is eaten) or transitions
+	// normal->draining exactly once. A pass that does none of these ends the
+	// reap for this fd; a closed peer's queue is finite, so this terminates.
+	for (;;)
+	{
+		const auto it = m_clients.find(fd);
+		if (it == m_clients.end()) { return; }
+		const qsizetype bufferedBefore = it->buffer.size();
+		const bool drainingBefore = it->draining;
+		onClientReadable(fd);
+		const auto after = m_clients.find(fd);
+		if (after == m_clients.end()) { return; }
+		if (after->buffer.size() <= bufferedBefore && after->draining == drainingBefore) { return; }
+	}
+#endif
+}
+
 void ControlServer::reapHungUpClients()
 {
 #if defined(Q_OS_UNIX)
-	QList<int> closed;
-	for (auto it = m_clients.cbegin(); it != m_clients.cend(); ++it)
+	// new-p20-38: a 1-byte MSG_PEEK cannot tell a hung-up peer from a live one
+	// that sent something (queued data is delivered before EOF), and feeding
+	// every client through the readable handler refreshes live idle peers'
+	// deadlines (and dispatches their queued lines) on a stranger's
+	// connection attempt. Detect first (hangupCandidate), read only
+	// candidates (processHungUpClient): complete queued lines still dispatch
+	// before the drop exactly as on the normal path, draining and over-cap
+	// tails are fully reaped within this accept activation, and live peers
+	// are never read, dispatched, or deadline-refreshed here. Snapshot the
+	// fd list: the reads can erase from m_clients.
+	QList<int> fds;
+	for (auto it = m_clients.cbegin(); it != m_clients.cend(); ++it) { fds.append(it.key()); }
+	for (const int fd : fds)
 	{
-		char byte = 0;
-		const ssize_t n = ::recv(it.key(), &byte, 1, MSG_PEEK | MSG_DONTWAIT);
-		// 0: an orderly shutdown; an error other than "nothing to read yet" (or a signal): a reset peer.
-		if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) { closed.append(it.key()); }
+		if (!m_clients.contains(fd)) { continue; }
+		if (!hangupCandidate(fd)) { continue; }
+		processHungUpClient(fd);
 	}
-	for (const int fd : closed) { dropClient(fd); }
 #endif
 }
 
@@ -227,6 +205,7 @@ void ControlServer::onNewConnection()
 		::fcntl(fd, F_SETFL, O_NONBLOCK);
 		Client client;
 		client.fd = fd;
+		client.eventConnection = control::ControlEventHub::nextConnectionKey();
 		client.deadlineMs = monotonicNowMs() + ClientIdleTimeoutMs;
 		client.notifier = new QSocketNotifier(fd, QSocketNotifier::Read, this);
 		connect(client.notifier, &QSocketNotifier::activated, this, [this, fd]() { onClientReadable(fd); });
@@ -246,21 +225,27 @@ void ControlServer::onNewConnection()
 namespace
 {
 
-//! Read and DISCARD everything a draining peer has sent, one bounded chunk at a
-//! time. Returns true at EOF: the tail of the over-cap request line has been read
-//! and nobody kept it, so closing now is a clean FIN rather than an RST that
-//! would make the peer's kernel throw away the typed refusal already in its
-//! receive buffer (see Client::draining).
-bool drainPeer(int fd)
+//! Read and DISCARD what a draining peer has sent, reading at most \p budgetBytes
+//! in this activation. Returns true only at EOF: the tail of the over-cap request
+//! line has been read and nobody kept it, so closing now is a clean FIN rather
+//! than an RST that would make the peer's kernel throw away the typed refusal
+//! already in its receive buffer (see Client::draining). False on EAGAIN and once
+//! the budget is spent; the socket is still readable then, so the level-triggered
+//! notifier fires again on the next loop pass and the rest is drained there.
+bool drainPeer(int fd, int budgetBytes)
 {
 	char sink[8192];
-	while (true)
+	int consumed = 0;
+	while (consumed < budgetBytes)
 	{
-		const ssize_t got = ::read(fd, sink, sizeof(sink));
-		if (got > 0) { continue; }
+		const int room = budgetBytes - consumed;
+		const size_t want = room < static_cast<int>(sizeof(sink)) ? static_cast<size_t>(room) : sizeof(sink);
+		const ssize_t got = ::read(fd, sink, want);
+		if (got > 0) { consumed += static_cast<int>(got); continue; }
 		if (got < 0 && errno == EINTR) { continue; }
 		return got == 0;
 	}
+	return false;
 }
 
 //! Read one chunk into \p buffer (appending it) and say whether to read again.
@@ -323,8 +308,14 @@ void ControlServer::retireIdleClients()
 #if defined(Q_OS_UNIX)
 	const qint64 now = monotonicNowMs();
 	QVector<int> expired;
-	for (auto it = m_clients.constBegin(); it != m_clients.constEnd(); ++it)
+	const control::ControlEventHub& hub = control::ControlEventHub::instance();
+	for (auto it = m_clients.begin(); it != m_clients.end(); ++it)
 	{
+		// Q050-334.1: a subscriber waits quietly for events by design. One stalled on a reply or event tail still
+		// times out, a full period after the sweep last saw its write path idle.
+		if (it->pending.isEmpty() && hub.isSubscribed(it->eventConnection)) { it->deadlineMs = now + ClientIdleTimeoutMs; }
+		// Q050-518: a peer waiting for a deferred reply is not idle - the engine owes it an answer.
+		if (it->awaiting) { it->deadlineMs = now + ClientIdleTimeoutMs; }
 		if (it->deadlineMs <= now) { expired.append(it.key()); }
 	}
 	for (const int fd : expired) { dropClient(fd); }
@@ -343,7 +334,7 @@ void ControlServer::onClientReadable(int fd)
 	{
 		// The rest of an over-cap request line: read it and keep none of it, so the
 		// close below is a clean FIN (see Client::draining).
-		if (drainPeer(fd)) { dropClient(fd); }
+		if (drainPeer(fd, ControlServer::DrainBytesPerActivation)) { dropClient(fd); }
 		return;
 	}
 
@@ -372,8 +363,32 @@ void ControlServer::onClientReadable(int fd)
 #endif
 }
 
+void ControlServer::onDeferredReply(int fd, quint64 eventConnection, const QByteArray& reply)
+{
+#if !defined(Q_OS_UNIX)
+	// Windows answers late from the client's own thread, which waits for it (win32Dispatch).
+	Q_UNUSED(fd); Q_UNUSED(eventConnection); Q_UNUSED(reply);
+#else
+	// The fd may have been closed and reused while the work ran; the event key never is.
+	const auto it = m_clients.find(fd);
+	if (it == m_clients.end() || it->eventConnection != eventConnection || !it->awaiting) { return; }
+	it->awaiting = false;
+	it->deadlineMs = monotonicNowMs() + ClientIdleTimeoutMs;
+	if (!reply.isEmpty() && !sendBytes(fd, reply + '\n'))
+	{
+		dropClient(fd);
+		return;
+	}
+	// Whatever the peer sent while it waited is served now, through the ordinary read path.
+	onClientReadable(fd);
+#endif
+}
+
 bool ControlServer::dispatchPendingLines(int fd, QByteArray& buffer)
 {
+	// A connection waiting for a deferred reply is not read ahead: its lines stay buffered.
+	const auto self = m_clients.constFind(fd);
+	if (self != m_clients.constEnd() && self->awaiting) { return true; }
 	int newline = buffer.indexOf('\n');
 	while (newline >= 0)
 	{
@@ -391,7 +406,33 @@ bool ControlServer::dispatchPendingLines(int fd, QByteArray& buffer)
 			refuseOverCapLine(fd, false);
 			return false;
 		}
-		const QByteArray reply = dispatchLine(line);
+		// Q050-334.1: events.* commands act for this connection while it is dispatched.
+		const quint64 eventConnection = m_clients.constFind(fd)->eventConnection;
+		control::ControlEventHub::Connection connection;
+		connection.key = eventConnection;
+		connection.owner = this;
+		connection.wake = [this, fd, eventConnection]() { postEventFlush(fd, eventConnection); };
+		const control::ControlEventHub::ConnectionScope eventScope(connection);
+		// Q050-518: a deferred command answers later (ControlDeferred.h). `late` tells the callback
+		// which of the two it is: called before dispatchLineAsync returns, it fills `reply` here;
+		// called after, this frame is gone and the reply goes out through onDeferredReply.
+		const auto late = std::make_shared<bool>(false);
+		QByteArray reply;
+		bool answered = false;
+		dispatchLineAsync(line, [this, fd, eventConnection, late, &reply, &answered](const QByteArray& bytes) {
+			if (*late) { onDeferredReply(fd, eventConnection, bytes); return; }
+			reply = bytes;
+			answered = true;
+		});
+		if (!answered)
+		{
+			// One request, one reply, in order: this connection's next line waits in its buffer
+			// until the reply has gone. Every OTHER connection is served meanwhile - the point.
+			*late = true;
+			const auto waiting = m_clients.find(fd);
+			if (waiting != m_clients.end()) { waiting->awaiting = true; }
+			return true;
+		}
 		if (!reply.isEmpty() && !sendBytes(fd, reply + '\n'))
 		{
 			// A REAL write error (the peer is gone, ECONNRESET): nothing this
@@ -415,6 +456,7 @@ void ControlServer::refuseOverCapLine(int fd, bool closed)
 	// The refusal goes out BEFORE the drain, and the drain is why it arrives:
 	// see Client::draining.
 	sendBytes(fd, refusal + '\n');
+	control::ControlEventHub::instance().connectionClosed(it->eventConnection);
 	it->draining = true;
 	it->buffer.clear();
 	it->buffer.squeeze();
@@ -433,6 +475,7 @@ void ControlServer::dropClient(int fd)
 #else
 	const auto it = m_clients.find(fd);
 	if (it == m_clients.end()) { return; }
+	control::ControlEventHub::instance().connectionClosed(it->eventConnection);
 	it->retire();
 	::close(it->fd);
 	m_clients.erase(it);
@@ -497,51 +540,89 @@ void ControlServer::onClientWritable(int fd)
 	}
 	if (it->pending.isEmpty()) { it->writeNotifier->setEnabled(false); }
 	it->deadlineMs = monotonicNowMs() + ClientIdleTimeoutMs;
+	if (it->pending.isEmpty()) { flushClientEvents(fd, it->eventConnection); }  // Q050-334.1: events waited behind it
 #endif
+}
+
+bool ControlServer::parseRequest(const QByteArray& trimmed, int* id, QString* command, QJsonObject* args,
+	QByteArray* refusal) const
+{
+	QJsonParseError parseError;
+	const QJsonDocument document = QJsonDocument::fromJson(trimmed, &parseError);
+	if (parseError.error != QJsonParseError::NoError || !document.isObject())
+	{
+		*refusal = errorLine(-1, ControlErrorKind::InvalidArgs,
+			QStringLiteral("malformed JSON request: %1").arg(parseError.errorString()));
+		return false;
+	}
+
+	const QJsonObject request = document.object();
+	if (!readRequestId(request, id, refusal)) { return false; }
+	if (!protoMatches(request, *id, refusal)) { return false; }
+
+	const QJsonValue cmdValue = request.value(QStringLiteral("cmd"));
+	if (!cmdValue.isString() || cmdValue.toString().isEmpty())
+	{
+		*refusal = errorLine(*id, ControlErrorKind::InvalidArgs,
+			QStringLiteral("request 'cmd' must be a non-empty command id"));
+		return false;
+	}
+	*command = cmdValue.toString();
+	return readArgs(request, args, *id, refusal);
 }
 
 QByteArray ControlServer::dispatchLine(const QByteArray& line)
 {
 	const QByteArray trimmed = line.trimmed();
 	if (trimmed.isEmpty()) { return QByteArray(); }
-	const auto finishExchange = [this, &trimmed](const QByteArray& response)
-	{
-		emit exchanged(trimmed, response);
-		return response;
-	};
 
-	QJsonParseError parseError;
-	const QJsonDocument document = QJsonDocument::fromJson(trimmed, &parseError);
-	if (parseError.error != QJsonParseError::NoError || !document.isObject())
-	{
-		return finishExchange(errorLine(-1, ControlErrorKind::InvalidArgs,
-			QStringLiteral("malformed JSON request: %1").arg(parseError.errorString())));
-	}
-
-	const QJsonObject request = document.object();
-	QByteArray reply;
 	int id = -1;
-	if (!readRequestId(request, &id, &reply)) { return finishExchange(reply); }
-	if (!protoMatches(request, id, &reply)) { return finishExchange(reply); }
-
-	const QJsonValue cmdValue = request.value(QStringLiteral("cmd"));
-	if (!cmdValue.isString() || cmdValue.toString().isEmpty())
+	QString command;
+	QJsonObject args;
+	QByteArray reply;
+	if (parseRequest(trimmed, &id, &command, &args, &reply))
 	{
-		return finishExchange(errorLine(id, ControlErrorKind::InvalidArgs,
-			QStringLiteral("request 'cmd' must be a non-empty command id")));
+		// Every control-socket client is an agent session (SPEC-ARCH-4 1.9): while
+		// this dispatch runs, the provenance it may record says actor="agent" - a
+		// session KIND, never a person - and the default (human) is restored when
+		// the scope ends.
+		const provenance::AgentScope agentSession;
+		reply = responseLine(id, m_registry->invoke(command, args));
+	}
+	emit exchanged(trimmed, reply);
+	return reply;
+}
+
+void ControlServer::dispatchLineAsync(const QByteArray& line, std::function<void(const QByteArray&)> done)
+{
+	const QByteArray trimmed = line.trimmed();
+	if (trimmed.isEmpty())
+	{
+		done(QByteArray());
+		return;
 	}
 
+	int id = -1;
+	QString command;
 	QJsonObject args;
-	if (!readArgs(request, &args, id, &reply)) { return finishExchange(reply); }
+	QByteArray refusal;
+	if (!parseRequest(trimmed, &id, &command, &args, &refusal))
+	{
+		emit exchanged(trimmed, refusal);
+		done(refusal);
+		return;
+	}
 
-	// Every control-socket client is an agent session (SPEC-ARCH-4 1.9): while
-	// this dispatch runs, the provenance it may record says actor="agent" - a
-	// session KIND, never a person - and the default (human) is restored when
-	// the scope ends.
+	// The agent scope covers the handler's own main-thread work, as in dispatchLine. A deferred
+	// command (ControlDeferred.h) is read-only by rule, so what it finishes later records no provenance.
 	const provenance::AgentScope agentSession;
-	const ControlResult result = m_registry->invoke(cmdValue.toString(), args);
-	reply = responseLine(id, result);
-	return finishExchange(reply);
+	const QPointer<ControlServer> self(this);
+	control::invokeDeferred(m_registry, command, args,
+		[self, trimmed, id, done = std::move(done)](const ControlResult& result) {
+			const QByteArray reply = responseLine(id, result);
+			if (self != nullptr) { emit self->exchanged(trimmed, reply); }
+			done(reply);
+		});
 }
 
 } // namespace lmms

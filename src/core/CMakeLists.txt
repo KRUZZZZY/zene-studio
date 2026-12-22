@@ -15,6 +15,10 @@ IF(LMMS_HAVE_STEM_SPLIT)
 		core/ExternalProcessStemSeparator.cpp
 		core/StemJobManager.cpp
 		core/StemModelStore.cpp
+		core/StemPythonDiscovery.cpp
+		# cluster 5399: the bound on the finished stem buffers a job manager keeps, in
+		# its own translation unit for the file-length ratchet.
+		core/StemResultRetention.cpp
 		core/StemTrackBuilder.cpp
 		# The agent surface of the same engine (feature row 26, task #653): the
 		# socket-facing half - the instance's one job manager, its availability
@@ -24,6 +28,7 @@ IF(LMMS_HAVE_STEM_SPLIT)
 		# it there is no engine for any of them to drive; each file is split the
 		# way this tree splits a group, for the file-length ratchet.
 		core/ControlStemSupport.cpp
+		core/ControlStemSource.cpp
 		core/ControlStemModel.cpp
 		core/ControlStemWav.cpp
 		core/ControlCommandsStems.cpp
@@ -64,6 +69,10 @@ SET(LMMS_COLLAB_SRCS
 	core/CollabPolicy.cpp
 	core/ControlCommandsCollab.cpp
 	core/ControlReversibilityTableCollab.cpp
+	# Q050-205: the OSC server's commands and its wire codec are always built; the UDP listener needs Qt Network.
+	core/ControlCommandsOsc.cpp
+	core/ControlReversibilityTableOsc.cpp
+	core/OscBridge.cpp
 )
 IF(ZENE_HAVE_COLLAB)
 	LIST(APPEND LMMS_COLLAB_SRCS
@@ -77,12 +86,18 @@ IF(ZENE_HAVE_COLLAB)
 		core/PortMappingCodec.cpp
 		core/PortMappingPmp.cpp
 		core/PortMappingUpnp.cpp
+		core/OscServer.cpp
 	)
 ENDIF()
 
 # The telemetry.* command group is the client's agent surface, so it travels with
 # the client (SPEC A15). Kept in its own variable so the big source list below
 # keeps the position it has always had.
+# Q050-501: the update check, with its own packager switch (not telemetry's).
+SET(LMMS_UPDATE_CHECK_SRCS)
+IF(ZENE_UPDATE_CHECK_ENABLED)
+	LIST(APPEND LMMS_UPDATE_CHECK_SRCS core/UpdateCheck.cpp core/ControlCommandsUpdateCheck.cpp)
+ENDIF()
 SET(LMMS_TELEMETRY_COMMAND_SRCS)
 IF(ZENE_TELEMETRY_ENABLED)
 	LIST(APPEND LMMS_TELEMETRY_COMMAND_SRCS core/ControlCommandsTelemetry.cpp)
@@ -118,6 +133,8 @@ SET(LMMS_SESSION_SRCS
 		# its own TU because SessionScheduler.h is AT the file-length limit, so
 		# the new declarations' bodies cannot live beside their class.
 		core/SessionPlayback.cpp
+		# Q050-489: the one boundary that keeps the launcher in step with grid edits, undo, redo and pattern renumbering.
+		core/SessionTransitions.cpp
 		# The session.* control-surface group (SPEC A11-A16): always compiled
 		# with the data layer since ARCH-4 S10 removed WANT_SESSION_VIEW.
 		core/ControlCommandsSession.cpp
@@ -136,6 +153,10 @@ SET(LMMS_SESSION_SRCS
 		core/ControlCommandsSessionRecordLand.cpp
 		# 0.5.0 L02 (WF-055): the audio take a launcher cell records (include/SessionAudioRecorder.h).
 		core/SessionAudioRecorder.cpp
+		# Q050-089.2: render.realtime's capture of the master mix (include/RealtimeExport.h).
+		core/RealtimeExport.cpp
+		# gui-1203: the memory the render thread touches is pinned in RAM (include/RealtimeMemory.h).
+		core/RealtimeMemory.cpp
 		# ...and a launched audio cell rendering its clip through its sample track (include/SessionAudioCells.h).
 		core/SessionAudioCells.cpp
 		core/SessionAudioBake.cpp
@@ -148,6 +169,10 @@ set(LMMS_SRCS
 	core/AudioBus.cpp
 	core/AudioBusHandle.cpp
 	core/AudioEngine.cpp
+	# 0.5.0 L10 (Q050-156): the bounded input take recorded into a sampler (include/SamplerTakeRecorder.h).
+	core/SamplerTakeRecorder.cpp
+	# A record-armed sample track records into a clip when the transport records (include/ArmedTrackRecordClips.h).
+	core/ArmedTrackRecordClips.cpp
 	core/AudioEngineProfiler.cpp
 	core/AudioEngineWorkerThread.cpp
 	# The worker wake's platform half (Q050-167): compare-and-wait on the generation word,
@@ -169,9 +194,12 @@ set(LMMS_SRCS
 	core/AutomationRamp.cpp
 	core/BandLimitedWave.cpp
 	core/base64.cpp
+	# Q050-486: the one bounded, validating loader for saved plug-in waveform data.
+	core/WaveformData.cpp
 	core/BrowserCatalog.cpp
 	core/BrowserMetadata.cpp
 	core/BrowserPeakCache.cpp
+	core/PeakJobs.cpp
 	core/BrowserSearch.cpp
 	core/BrowserTagStore.cpp
 	# Import detection (feature row 34 of docs/FEATURE-LIST-0.3.0.md): the Qt-free
@@ -186,6 +214,7 @@ set(LMMS_SRCS
 	core/ImportDetection.cpp
 	core/ProjectKey.cpp
 	core/BounceInPlace.cpp
+	core/BounceOutputs.cpp
 	core/BufferManager.cpp
 	core/Clipboard.cpp
 	core/ComboBoxModel.cpp
@@ -196,6 +225,11 @@ set(LMMS_SRCS
 	# baseline) by splitting that file: the async-signal-safe formatters and the
 	# Windows no-op half live in their own translation units.
 	core/CrashReporterFormat.cpp
+	# Q050-224.3: module attribution for the frames (table outside signals, rows in
+	# the handler, names in the next process).
+	core/CrashReporterModules.cpp
+	# Q050-224.4: the report text read back as data, for crash.list_reports.
+	core/CrashReporterContext.cpp
 	core/CrashReporterWindows.cpp
 	# Safe-start mode after a crash (feature row 77, board task #666): the crash
 	# MARKER and the load-time predicate. Beside the crash reporter because it is
@@ -211,6 +245,8 @@ set(LMMS_SRCS
 	core/ControlCommandsConsolidate.cpp
 	core/ControlCommandsMonitor.cpp
 	core/ControlCommandsPluginEditor.cpp
+	# Q050-502: the Qt platform a Wayland desktop runs on, so plug-in editors can embed (XWayland).
+	core/PluginWindowPlatform.cpp
 	core/ControlBounceSupport.cpp
 	core/ControlCommandsBounceLand.cpp
 	core/ControlCommandsBrowserCollections.cpp
@@ -266,9 +302,13 @@ set(LMMS_SRCS
 	core/ControlCommandsMixer.cpp
 	core/ControlCommandsMixerListen.cpp
 	core/ControlCommandsMixerStrip.cpp
+	core/ControlCommandsConsoleStrip.cpp
+	core/ControlCommandsTrackOffset.cpp
+	core/ControlCommandsInputMeters.cpp
 	core/ControlCommandsMixerRename.cpp
 	core/ControlCommandsDeviceCopy.cpp
 	core/ControlCommandsDrumRack.cpp
+	core/DrumPadState.cpp
 	core/ControlCommandsHandoff.cpp
 	core/ControlCommandsImportTracks.cpp
 	core/ControlCommandsLaunchBindings.cpp
@@ -280,6 +320,10 @@ set(LMMS_SRCS
 	core/ControlCommandsRecordingPass.cpp
 	core/ControlCommandsSessionCapture.cpp
 	core/ControlCommandsSessionAudioRecord.cpp
+	# 0.5.0 L10 (Q050-156): record.sampler_capture / _stop / _status / _land - an input take into a sampler.
+	core/ControlCommandsSamplerTake.cpp
+	# 0.5.0 L10 (Q050-263): plugin.slice_get / plugin.slice_set - the per-slice SlicerT controls.
+	core/ControlCommandsSlicerSlices.cpp
 	core/ControlCommandsTrackPresets.cpp
 	core/ControlCommandsRemote.cpp
 	core/ControlDeviceMoves.cpp
@@ -311,6 +355,10 @@ set(LMMS_SRCS
 	core/ControlMasteringSupport.cpp
 	core/ControlCommandsMastering.cpp
 	core/ControlCommandsMasteringRun.cpp
+	# 0.5.0 L12 (Q050-317.1): the release sequence of a mastering document - the model
+	# (MasteringSequence.h, a ProjectSection) and the mastering.song_* commands that edit it.
+	core/MasteringSequence.cpp
+	core/ControlCommandsMasteringSequence.cpp
 	# Import detection (feature row 34): detect.analyze (the SUGGESTION - one audio
 	# file in, tempo + first transient + key out, nothing written), detect.apply
 	# (the acceptance: the tempo into the tempo map and the key into the project's
@@ -328,6 +376,7 @@ set(LMMS_SRCS
 	# drivable.
 	core/ControlCommandsMeter.cpp
 	core/ControlCommandsMeterFile.cpp
+	core/ControlCommandsMeterSpeech.cpp
 	# ... which is also the group's shared JSON vocabulary and the target it
 	# reports against (include/ControlMeterSupport.h), so the live readout and a
 	# measured file cannot drift into two spellings of one number.
@@ -354,6 +403,10 @@ set(LMMS_SRCS
 	core/ControlCommandsModulatorRoutes.cpp
 	core/ControlCommandsNoteExpression.cpp
 	core/ControlCommandsMidi.cpp
+	core/ControlCommandsMidiTakes.cpp
+	core/ControlCommandsLfoWave.cpp
+	core/ControlCommandsMidiEntry.cpp
+	core/ControlCommandsMidiTest.cpp
 	core/ControlCommandsMidiReconnect.cpp
 	core/ControlCommandsMidiReconnectEdit.cpp
 	core/ControlCommandsNotes.cpp
@@ -363,6 +416,20 @@ set(LMMS_SRCS
 	core/ControlCommandsNoteProbability.cpp
 	# note.edit (0.5.0 note editor): a batch of note edits as one journal checkpoint.
 	core/ControlCommandsNoteEdit.cpp
+	# note.step_get_state / note.step_set (Q050-294.1): the melodic step grid view of a MIDI clip.
+	core/ControlCommandsNoteStep.cpp
+	# note.step_fill (Q050-294.3): a seeded shape or random fill of a clip's step columns, in the active scale.
+	core/ControlCommandsNoteStepFill.cpp
+	# note.step_input (Q050-211): step entry - one note or chord per call at the clip's step
+	# cursor, the cursor advancing by the grid step, and the cursor store itself
+	# (ControlStepInput.h): edit state, not project state.
+	core/ControlCommandsNoteStepInput.cpp
+	core/ControlStepInput.cpp
+	# note.record_on / note.record_off / note.record_end (Q050-211): live recording's two MIDI
+	# edges and the end of a take, with the take's held notes and its one undo step
+	# (ControlNoteRecord.h).
+	core/ControlCommandsNoteRecord.cpp
+	core/ControlNoteRecord.cpp
 	# The 0.3.0 note/scale/device wave (board task #648; feature-list rows 11, 66 and
 	# 81): the note randomisation verbs (note.random_seed_get/_set, note.randomize),
 	# the slide verbs (note.slide_set / note.slide_clear), the three note transforms,
@@ -382,6 +449,8 @@ set(LMMS_SRCS
 	core/ControlCommandsPluginParams.cpp
 	core/ControlCommandsPluginPreset.cpp
 	core/ControlCommandsPluginState.cpp
+# Cluster 2896: the host's own "absolute path" rule (plugin.state_save).
+core/ControlPathRules.cpp
 	# The crash reporter's agent surface (feature row 54) and the plugin scan
 	# cache + quarantine group (feature row 46: the read half, then the edit
 	# half). Separate translation units for the reason the automation and warp
@@ -390,6 +459,9 @@ set(LMMS_SRCS
 	# The reporter's ARM pair (crash.enable / crash.disable, feature row 54, board
 	# task #643), in its own TU: ControlCommandsCrash.cpp is at 476 lines.
 	core/ControlCommandsCrashControl.cpp
+	# Q050-224.4: the crash context (thread, fault address, frames, modules) in a
+	# crash.list_reports entry.
+	core/ControlCommandsCrashContext.cpp
 	core/ControlCommandsPluginScan.cpp
 	core/ControlCommandsPluginScanEdit.cpp
 	# Q050-090: the background rescan's three commands (scan_start /
@@ -436,7 +508,14 @@ set(LMMS_SRCS
 	core/ControlCommandsHostNotes.cpp
 	core/ControlCommandsArrangementState.cpp
 	core/ControlCommandsProject.cpp
+	core/ControlRenderJob.cpp
+	core/ControlRenderStaging.cpp
 	core/ControlCommandsProjectFiles.cpp
+	# Cluster 1175: the session half of a revision restore. The ledger records which session state a restore that
+	# undoes a project.save puts back; the steps file holds project.restore_revision's recorded undo/redo and its
+	# transaction (split out so the handler stays inside the complexity and file-length gates).
+	core/ControlSessionLedger.cpp
+	core/ControlRestoreSteps.cpp
 	# M3.2: the File menu / toolbar verbs the registry lacked (project.new, ...).
 	core/ControlCommandsProjectLifecycle.cpp
 	# The in-app revision timeline (feature-list row 76, OWNER-31 item 30): the
@@ -456,6 +535,8 @@ set(LMMS_SRCS
 	# render.sections (0.5.0 L12, Q050-009): the song's named sections exported one
 	# bounded file each, through render.render.
 	core/ControlCommandsRenderSections.cpp
+	# render.realtime (Q050-089.2): the project played through the device, so hardware inserts are heard.
+	core/ControlCommandsRenderRealtime.cpp
 	core/ControlCommandsRack.cpp
 	core/ControlCommandsRackMacros.cpp
 	core/ControlCommandsRackZones.cpp
@@ -470,10 +551,14 @@ set(LMMS_SRCS
 	# (controlExportPresetRenderArgs), so there is no second render path.
 	core/ControlCommandsExportPresets.cpp
 	core/ControlExportPresetSupport.cpp
+	core/ControlRenderOptions.cpp
 	# board card #709: the feedback.* group - the cycle-permitted
 	# signal-graph submode (get_state / enable / disable) and its engine seam.
 	core/ControlCommandsFeedback.cpp
 	core/ControlCommandsFreeze.cpp
+	# Q050-124: freeze.bus / freeze.unfreeze_bus and the bus's frozen take.
+	core/ControlCommandsBusFreeze.cpp
+	core/MixerBusFreeze.cpp
 	# The session tempo/phase sync model and its wire (D11 "Ableton Link sync"):
 	# the model, the transport seam, the UDP multicast transport, and the
 	# link.* commands that make the whole of it drivable. See docs/LINK-SYNC.md.
@@ -499,9 +584,14 @@ set(LMMS_SRCS
 	# ControlCommandsArrangement.cpp is at the file-length ratchet.
 	core/ControlCommandsStructure.cpp
 	${LMMS_TELEMETRY_COMMAND_SRCS}
+	${LMMS_UPDATE_CHECK_SRCS}
 	core/ControlCommandsTransport.cpp
 	core/ControlCommandsTrackChannel.cpp
+	core/ControlCommandsTrackRouting.cpp
+	core/ControlTrackRouting.cpp
 	core/ControlCommandsTrackFolder.cpp
+	core/ControlCommandsTrackRole.cpp
+	core/ControlTrackRoleLinks.cpp
 	core/ControlCommandsTrackFolderSets.cpp
 	# VCA / mix-and-edit groups (OWNER-31 item 11): the group+entity half, the
 	# mix half (fader/mute/solo/membership) and the phase-locked edit half, each
@@ -518,13 +608,37 @@ set(LMMS_SRCS
 	# The bounded-undo slice: the depth caps, the coalescing window, and the
 	# commands that expose them (SPEC A16, task #623).
 	core/ControlCommandsUndo.cpp
+	core/ControlUndoRefusal.cpp
+	core/SelfProcess.cpp
+	core/ControlInterfaceRequirement.cpp
+	core/ControlTransportEvents.cpp
+	core/ControlControllerEvents.cpp
 	# WF-033: the undo history saved with the project - the policy and section,
 	# its two commands, and the journal's snapshot carriage.
 	core/UndoHistory.cpp
 	core/ControlCommandsUndoHistory.cpp
 	core/ControlCommandsTransportMap.cpp
+	core/ControlTempoMapState.cpp
 	# Punch in/out (0.3.0): the transport's punch region, on the transport group.
 	core/ControlCommandsPunch.cpp
+	# Q050-521 (Rune E5): transport.loop_get / loop_set, and clip.get_state / clip.rename with clip.move's
+	# move to another track.
+	core/ControlCommandsTransportLoop.cpp
+	core/ControlCommandsClipState.cpp
+	# Rune engine gaps (2026-12-02): the project notes, also kept without the interface.
+	core/ControlCommandsProjectNotes.cpp
+	# Rune engine gaps (2026-12-02): one auditioned note.
+	core/ControlCommandsNoteAudition.cpp
+	# Rune engine gaps (2026-12-02): the Pattern Editor's own tracks.
+	core/ControlCommandsPattern.cpp
+	# Rune engine gaps (2026-12-03): a track's own knobs (volume, panning, pitch and the rest).
+	core/ControlCommandsTrackParams.cpp
+	# Rune engine gaps (2026-12-03): the song's LFO and peak controllers (the Controller Rack).
+	core/ControlCommandsSongController.cpp
+	core/ControlCommandsSongControllerConnect.cpp
+	# Rune engine lane 3 (2026-12-21): the phase scope read and the file browser's favourites.
+	core/ControlCommandsBrowserFavorites.cpp
+	core/ControlCommandsMeterScope.cpp
 	# Recording crash recovery (0.3.0): the take journal and the two halves of the
 	# record.* group (the journalling verbs and the recovery verbs).
 	core/ControlCommandsRecording.cpp
@@ -567,16 +681,25 @@ set(LMMS_SRCS
 	# (core/ControlDeviceHosted.cpp). Its own translation unit so neither of
 	# those files grows for a format they do not own.
 	core/ControlDeviceVst3.cpp
+	core/ControlDeviceVst2.cpp
+	core/LegacyVst2Conversion.cpp
 	# The CLAP half of the device catalogue (feature row 79, board task #669):
 	# plugin.list enumerates the CLAP hosts' own classes - the effect host's and
 	# the instrument host's this lane adds - and plugin.load loads one onto a
 	# track. Its own translation unit, the same rule as the VST3 half above.
 	core/ControlDeviceClap.cpp
+	# Q050-491: the Audio Unit half of the catalogue, and the format-neutral AU rules (component ids,
+	# scan-cache records and quarantine, status names) it and the macOS-only hosts share.
+	core/ControlDeviceAu.cpp
+	core/AuComponent.cpp
 	# The chain PRESET store and the chain.* group (the 0.3.0 ladder's
 	# "plugin-chain presets", OWNER-31 item 2): the store, its read/capture half
 	# and its edit half. A chain preset is NOT a rack chain - see
 	# control/ControlCommandsChain.cpp.
 	core/ControlChainPresetSupport.cpp
+	core/PresetBindings.cpp
+	core/ControllerScript.cpp
+	core/ControlCommandsControllerScripts.cpp
 	core/ControlCommandsChain.cpp
 	core/ControlCommandsChainEdit.cpp
 	# The chord engine (feature row 35): the read-only view over the piano roll's
@@ -600,6 +723,8 @@ set(LMMS_SRCS
 	core/ControlModulationSupport.cpp
 	core/ControlRackSupport.cpp
 	core/ControlRegistry.cpp
+	core/ControlHandlerGuard.cpp
+	core/ControlRegistryShutdown.cpp
 	# The undo-record bookkeeping of nested and wrapped commands (aggregate records, merged runs).
 	core/ControlRegistryRecords.cpp
 	# The registry's COMPOSITION - which command groups exist and in what order -
@@ -637,6 +762,8 @@ set(LMMS_SRCS
 	# the file ratchet; reversibilityRowTable() joins it, so the block keeps ONE
 	# row count and each row's class still comes from the row.
 	core/ControlReversibilityTableVerbs.cpp
+	# Q050-521: the rows of transport.loop_*, clip.get_state and clip.rename.
+	core/ControlReversibilityTableRuneLink.cpp
 	# The plugin scan-cache and crash-reporter groups' rows (feature rows 46
 	# and 54), in their own file for the reason the routing surface's rows are:
 	# the passive block and the live block are both at the file-length cap.
@@ -709,13 +836,20 @@ set(LMMS_SRCS
 	# seam as the routing and mastering rows above.
 	core/ControlReversibilityTableArchive.cpp
 	# project.missing_assets / project.hash_assets / project.relink, the engine
-	# half of feature row 38 split into its READ and WRITE translation units
-	# (the automation/warp/vca/chain read-edit split, for the file-length
-	# ratchet): the scan+hash half and the relink rewrite, sharing
+	# half of feature row 38 split into its DOCUMENT, SCAN/HASH and WRITE
+	# translation units (the automation/warp/vca/chain read-edit split, for the
+	# file-length ratchet): reading the project document, scanning it and hashing
+	# its media, and the relink rewrite, sharing
 	# core/ControlProjectAssetsShared.h.
 	core/ControlCommandsProjectArchive.cpp
 	core/ControlProjectAssets.cpp
+	core/ControlProjectAssetsDocument.cpp
 	core/ControlProjectAssetsRelink.cpp
+	# project.media_usage / project.media_cleanup (Q050-121): the Project Media inventory
+	# (per-file usage counts, unused local assets, distinct missing/external states) and the
+	# irreversible cleanup of selected still-unused files. Built on ControlProjectAssets' scan.
+	core/ControlProjectMedia.cpp
+	core/ControlCommandsProjectMedia.cpp
 	core/ControlProjectTransplantChannels.cpp
 	# The mmpz-git depth group (feature row 42, task #612): the control-surface
 	# wrappers around tools/mmpz-git/mmpz_git.py.
@@ -798,7 +932,11 @@ set(LMMS_SRCS
 	core/ControlSchema.cpp
 	core/ControlVocabulary.cpp
 	core/ControlServer.cpp
+	core/ControlRequestLine.cpp
 	core/ControlServerSocket.cpp
+	core/ControlServerEvents.cpp
+	core/ControlEventHub.cpp
+	core/ControlCommandsEvents.cpp
 	# The one reader of a caller's sample array (include/ControlSampleArray.h):
 	# the rules an 'input' array has to satisfy before a render or a process
 	# is driven with it. Pure Qt and no wasmtime, so it is compiled in EVERY
@@ -806,12 +944,20 @@ set(LMMS_SRCS
 	# group's today, but the reader is the control layer's, and its regression
 	# test has to run in a build without the wasmtime C API.
 	core/ControlSampleArray.cpp
+	# The shape rules a Windows pipe path must satisfy before listenWin32()
+	# may report success (cluster 4083): pure Qt with no Win32 dependency, so
+	# it compiles on every platform and the regression test drives the very
+	# function the Windows listener calls.
+	core/ControlPipePath.cpp
 	# The Windows half of the control transport: the same JSON-RPC contract, the
 	# same command ids, served over a named pipe (CODE-9, feature row 83). Named
 	# here because LMMS_SRCS is an explicit list rather than a glob; on POSIX the
 	# file preprocesses to nothing and the listener stays the AF_UNIX socket
 	# ControlServerSocket.cpp binds.
 	core/ControlServerWin32.cpp
+	core/ControlDeferred.cpp
+	# Q050-520: the `changes` object of structural clip edits' replies and events (before/after photographs).
+	core/ControlChangeReport.cpp
 	core/ControlSession.cpp
 	# The inverse of a STRUCTURAL operation - a deleted track (with its clips), a
 	# reordered track, a removed device (task #664, feature row 75). Its own TU:
@@ -823,6 +969,7 @@ set(LMMS_SRCS
 	${CMAKE_SOURCE_DIR}/include/ControlEdit.h
 	${CMAKE_SOURCE_DIR}/include/ControlRegistry.h
 	${CMAKE_SOURCE_DIR}/include/ControlServer.h
+	${CMAKE_SOURCE_DIR}/include/ControlPipePath.h
 	core/Controller.cpp
 	core/ControllerConnection.cpp
 	core/DataFile.cpp
@@ -836,6 +983,7 @@ set(LMMS_SRCS
 	# carries a whole-tree file-length baseline row (Gate 7's tolerance is zero).
 	core/EffectChainPatcher.cpp
 	core/Engine.cpp
+	core/EngineServe.cpp
 	core/EnvelopeAndLfoParameters.cpp
 	core/ExportDither.cpp
 	# Noise-shaped TPDF requantisation for 16-bit export (040/dither, owner decision 13).
@@ -877,6 +1025,7 @@ set(LMMS_SRCS
 	core/MidiClipControllers.cpp
 	core/MidiInputTransform.cpp
 	core/MidiClock.cpp
+	core/MidiClockCapture.cpp
 	core/MidiClockState.cpp
 	core/MidiClockTracker.cpp
 	core/MixHelpers.cpp
@@ -903,6 +1052,10 @@ set(LMMS_SRCS
 	core/VideoAudioExtract.cpp
 	core/VideoFramePump.cpp
 	core/ControlCommandsVideo.cpp
+	core/ControlCommandsInterface.cpp
+	core/ControlCommandsVideoFrame.cpp
+	core/ControlFrontEnd.cpp
+	core/ControlCommandsVideoRender.cpp
 	core/ControlReversibilityTableVideo.cpp
 	# 0.5.0 theme 24: the background task area's reporting API and task.* commands.
 	core/TaskCenter.cpp
@@ -910,11 +1063,15 @@ set(LMMS_SRCS
 	core/ControlReversibilityTableTask.cpp
 	core/MixerSendPan.cpp
 	core/MixerStrip.cpp
+	core/ConsoleStrip.cpp
+	core/StripMeters.cpp
+	core/InputReadings.cpp
 	core/Model.cpp
 	core/ModelVisitor.cpp
 	# Q050-016: scheduled playback of a note's MPE expression event streams -
 	# the per-note pitch/pressure/timbre points, each sent at its own offset.
 	core/MpeExpressionStreamPlayback.cpp
+	core/MpeSynthExpression.cpp
 	# ARCH-4 S1a: the document format's namespace table and the resolver that
 	# reads it (design/specs/SPEC-ARCH-4-DOCUMENT-MODEL-DRAFT.md 1.3). Additive
 	# on purpose - nothing in the load or save path consults it yet.
@@ -947,6 +1104,8 @@ set(LMMS_SRCS
 	core/PluginScanCache.cpp
 	# The vendor each VST3 / CLAP class's own factory reports, recorded by the hosts' discovery.
 	core/PluginVendors.cpp
+	# Cluster stress-3: the reason a hosted plug-in module's entry point produced no plug-in.
+	core/PluginInstantiationFailure.cpp
 	# 0.5.0 Q050-018: the placeholders a project open could not load (name, format, vendor)
 	core/MissingDevices.cpp
 	core/PresetPreviewPlayHandle.cpp
@@ -964,12 +1123,16 @@ set(LMMS_SRCS
 	# abnormal exit (0.3.0, docs/KNOWN-LIMITATIONS.md for the stated bound).
 	core/RecordingJournal.cpp
 	core/ProjectIds.cpp
+	core/OfflineRenderBarrier.cpp
 	core/ProjectRenderer.cpp
+	core/ProjectRevisionUndo.cpp
 	core/ProjectRevisions.cpp
 	core/ProjectVersion.cpp
 	core/RecordOptions.cpp
 	core/MusicalTime.cpp
 	core/RemoteControls.cpp
+	core/RenderDiagnostics.cpp
+	core/AudioDeviceDiagnostics.cpp
 	core/RemotePlugin.cpp
 	core/Rack.cpp
 	core/RackMacros.cpp
@@ -980,6 +1143,7 @@ set(LMMS_SRCS
 	core/InstrumentOutputBuses.cpp
 	core/InstrumentMidiParts.cpp
 	core/InstrumentLayers.cpp
+	core/InstrumentLayerZoneRemap.cpp
 	core/ModulationVoices.cpp
 	core/ControlCommandsPluginBuses.cpp
 	core/ControlCommandsPluginParts.cpp
@@ -1000,6 +1164,7 @@ set(LMMS_SRCS
 	core/SampleBuffer.cpp
 	core/SampleBufferResample.cpp
 	core/SampleClip.cpp
+	core/SampleClipEffects.cpp
 	core/SampleDecoder.cpp
 	core/SamplePlayHandle.cpp
 	core/SampleRecordHandle.cpp
@@ -1016,7 +1181,9 @@ set(LMMS_SRCS
 	core/ScriptDawEdit.cpp
 	core/ScriptDawEffects.cpp
 	core/ScriptEngine.cpp
+	core/ScriptEngineAsync.cpp
 	core/ScriptImport.cpp
+	core/ScriptMidiOut.cpp
 	core/ScriptPackage.cpp
 	core/LmmsSemaphore.cpp
 	core/SerializingObject.cpp
@@ -1098,6 +1265,7 @@ set(LMMS_SRCS
 	core/ControlCommandsAutomationLanes.cpp
 	core/ControlCommandsClipArrange.cpp
 	core/ControlCommandsClipControllers.cpp
+	core/ControlCommandsControllerConvert.cpp
 	core/ControlCommandsClipEnvelope.cpp
 	core/ControlCommandsKeyNames.cpp
 	core/ControlCommandsMarkers.cpp
@@ -1107,10 +1275,12 @@ set(LMMS_SRCS
 	core/ControlCommandsNoteClipboard.cpp
 	core/ControlCommandsRackMacroPair.cpp
 	core/ControlCommandsNoteTools.cpp
+	core/ControlCommandsNoteMelody.cpp
 	core/ControlCommandsNoteMoves.cpp
 	core/ControlCommandsNoteHarmony.cpp
 	core/ControlCommandsNotePlayback.cpp
 	core/ControlCommandsMixerTools.cpp
+	core/ControlCommandsChainTools.cpp
 	core/ControlCommandsSessionPerform.cpp
 	core/ControlCommandsSessionSubScenes.cpp
 	core/SessionSubScenes.cpp
@@ -1119,6 +1289,8 @@ set(LMMS_SRCS
 	core/MetronomeOptions.cpp
 	core/ControlCommandsArrangeTools.cpp
 	core/FolderSummary.cpp
+	core/ClipGroupEdits.cpp
+	core/ControlCommandsFolderSpans.cpp
 	core/ControlCommandsSections.cpp
 	core/ArrangementSections.cpp
 	core/ControlCommandsSampleTools.cpp
@@ -1127,6 +1299,7 @@ set(LMMS_SRCS
 	core/ControlCommandsAudioAnalysis.cpp
 	core/SmfNoteRead.cpp
 	core/ControlCommandsClipImportFile.cpp
+	core/LoopImportWarp.cpp
 	# 0.5.0 W3 L13 / L14: customisation and access.
 	core/JsonFile.cpp
 	core/TrackLooks.cpp
@@ -1156,7 +1329,12 @@ set(LMMS_SRCS
 	# 0.5.0 L11 (W3): a clip into the library, the library index and similar sounds, thumbnails and the
 	# matched preview, the browser's history and remembered sources.
 	core/ControlCommandsLibraryClips.cpp
+	# Q050-273.1: one launcher cell's source audio, saved to the library - bounded by DECODED size,
+	# written atomically through QSaveFile (the decoded-memory hole the 512 MiB input check left).
+	core/LibraryCellAudio.cpp
 	core/ControlCommandsBrowserIndex.cpp
+	# Q050-183.1: audio.test_tone / audio.test_tone_stop
+	core/ControlCommandsAudioTestTone.cpp
 	core/ControlCommandsBrowserMedia.cpp
 	core/ControlCommandsBrowserNavigation.cpp
 	core/BrowserIndex.cpp
@@ -1167,16 +1345,29 @@ set(LMMS_SRCS
 	core/ControlCommandsTrackFlatten.cpp
 	core/RenderQueue.cpp
 	core/RenderQueueBounce.cpp
+	# Q050-327: freeze.tracks - several tracks rendered concurrently, one task, one undo step.
+	core/BatchFreeze.cpp
+	core/ControlCommandsFreezeBatch.cpp
 	core/ControlCommandsSubprojects.cpp
 	core/ControlCommandsAlternatives.cpp
 	core/ControlTrackCreation.cpp
 	core/PitchTrack.cpp
 	core/ControlCommandsSampleRange.cpp
+	# Q050-106: the stereo pair - sample.split_stereo writes the two channels as mono WAVs.
+	core/ControlCommandsSampleStereo.cpp
+	# Q050-523 (Rune E7): ranged peaks (pyramid, worker build) and ranged sample reads, json/base64/handle-file transport.
+	core/ControlCommandsSampleWaveform.cpp
+	core/ControlSampleWaveform.cpp
+	core/WaveformHandles.cpp
+	core/WaveformPeaks.cpp
+	core/WaveformPyramids.cpp
 	core/ControlCommandDef.cpp
+	core/ControlCommandsMixerMasking.cpp
 	core/ControlCommandsMixerMeters.cpp
 	core/PreviewOutput.cpp
 	core/ControlRoom.cpp
 	core/ControlCommandsTrackMidiOut.cpp
+	core/ControlCommandsExternalDevice.cpp
 	core/TrackVersions.cpp
 	core/ControlCommandsTrackVersions.cpp
 	core/ProjectSectionRegistry.cpp
@@ -1208,6 +1399,8 @@ set(LMMS_SRCS
 	core/ArticulationMap.cpp
 	core/ArticulationRemap.cpp
 	core/MidiPlayback.cpp
+	core/MidiTakeCapture.cpp
+	core/MidiTakeRecorder.cpp
 	core/NoteConditions.cpp
 	core/ControlCommandsRange.cpp
 	core/ProjectMarkers.cpp
@@ -1216,6 +1409,8 @@ set(LMMS_SRCS
 	core/TrackMixModels.cpp
 	core/TimePos.cpp
 	core/TakeLane.cpp
+	core/TakeLanePersistence.cpp
+	core/TakeLaneLookup.cpp
 	core/CompSlip.cpp
 	core/ToolPlugin.cpp
 	core/Track.cpp
@@ -1226,6 +1421,7 @@ set(LMMS_SRCS
 	core/UnclaimedElements.cpp
 	core/Clip.cpp
 	core/ClipTransients.cpp
+	core/TransientRepeat.cpp
 	core/ValueBuffer.cpp
 	core/VstSyncController.cpp
 	core/StepRecorder.cpp
@@ -1271,6 +1467,7 @@ set(LMMS_SRCS
 	core/midi/MidiJack.cpp
 	core/midi/MidiOss.cpp
 	core/midi/MidiSndio.cpp
+	core/midi/MidiTest.cpp
 	core/midi/MidiApple.cpp
 	core/midi/MidiPort.cpp
 	core/midi/MidiReconnect.cpp
@@ -1322,6 +1519,8 @@ set(LMMS_SRCS
 # and register into the same registry from there.
 SET(ZENE_API_SRCS
 	core/ControlRegistry.cpp
+	core/ControlHandlerGuard.cpp
+	core/ControlRegistryShutdown.cpp
 	# The undo-record bookkeeping of nested and wrapped commands (aggregate records, merged runs).
 	core/ControlRegistryRecords.cpp
 	core/ControlRegistryRegistrations.cpp
@@ -1384,6 +1583,7 @@ SET(ZENE_API_SRCS
 	core/ControlReversibilityTableCollab.cpp
 	core/CollabCommandTap.cpp
 	core/ControlReversibilityTableTask.cpp
+	core/ControlReversibilityTableRuneLink.cpp
 )
 
 # The boundary is what the registry is compiled by: every file named above is

@@ -30,6 +30,7 @@
 #ifdef LMMS_HAVE_OSS
 
 #include <atomic>
+#include <cstdint>
 #include <future>
 #include <memory>
 #include <thread>
@@ -52,6 +53,10 @@ public:
 
 	static QString probeDevice();
 
+	/*! The output bytes that were not delivered: refused because the (non-blocking) output
+	 *  pipe was full or its write failed, or read by the writer but never taken by the
+	 *  device. Counted, never lost silently, as in MidiAlsaRaw and MidiSndio. */
+	std::uint64_t outputQueueOverflowCount() const noexcept override;
 
 	inline static QString name()
 	{
@@ -75,9 +80,22 @@ private:
 
 	static bool openOutputPipe( int fds[2] );
 
+	/*! Asks the reader to stop, wakes it out of its poll and joins it. Idempotent, and it
+	 *  never terminates the thread: the wake pipe returns the poll at once, and the idle
+	 *  timeout is the backstop if a wake byte is ever lost (cluster new-p9-279). */
+	void stopWorker();
+	//! One byte on the wake pipe. Non-blocking: a full pipe already holds a wake-up.
+	void wakeWorker();
+	static bool openWakePipe( int fds[2] );
+	void closeWakePipe();
+
 	int m_fd;
+	//! Read by the reader, written by the destructor: both hold the atomic.
 	std::atomic<bool> m_quit;
 	int m_outPipe[2];
+	//! Self-pipe: the read end is the reader's poll set's last entry, so a stop request
+	//! ends an idle wait immediately instead of after the idle timeout.
+	int m_wakePipe[2];
 	std::shared_ptr<OutputWriter> m_output;
 	std::thread m_writer;
 	std::future<void> m_writerDone;

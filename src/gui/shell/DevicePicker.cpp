@@ -56,7 +56,7 @@ constexpr int PageRows = 10;
 
 struct Row
 {
-	int index;
+	int index;  //!< the entry's stable dev-<n> number (ControlDeviceEntry::number), not its place in the list
 	bool favourite;
 	ControlDeviceEntry entry;
 };
@@ -97,6 +97,7 @@ QString devicelabels::formatLabel(const QString& format)
 	if (format == QLatin1String("builtin")) { return DevicePicker::tr("Built-in"); }
 	if (format == QLatin1String("ladspa")) { return QStringLiteral("LADSPA"); }
 	if (format == QLatin1String("lv2")) { return QStringLiteral("LV2"); }
+	if (format == QLatin1String("au")) { return QStringLiteral("Audio Unit"); }  // Q050-491, macOS builds
 	return format.toUpper();  // vst3, clap
 }
 
@@ -169,7 +170,7 @@ void DevicePicker::fill(Kind kind)
 		const ControlDeviceEntry& entry = catalogue.at(i);
 		const QString key = entry.kind == wanted ? pluginorganiser::keyOf(entry) : QString();
 		const pluginorganiser::Entry organised = key.isEmpty() ? pluginorganiser::Entry{} : pluginorganiser::entry(key);
-		if (entry.kind == wanted && !organised.hidden) { rows.push_back(Row{i, organised.favourite, entry}); }
+		if (entry.kind == wanted && !organised.hidden) { rows.push_back(Row{entry.number, organised.favourite, entry}); }
 	}
 	// Favourites first, then by name - the order a musician scans.
 	std::stable_sort(rows.begin(), rows.end(), [](const Row& l, const Row& r) {

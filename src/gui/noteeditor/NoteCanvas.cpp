@@ -38,6 +38,7 @@
 #include "NoteEditor.h"
 #include "Song.h"
 #include "TempoMap.h"
+#include "TouchInput.h"
 #include "Track.h"
 #include "WcagContrast.h"
 
@@ -69,9 +70,11 @@ QColor labelColour(const QColor& fill, const tokens::Palette& pal)
 	return a11y::contrastRatio(pal.textOnAccent, shown) >= a11y::contrastRatio(pal.text, shown) ? pal.textOnAccent : pal.text;
 }
 
-//! 0.5.0 theme 11: the narrowest a note's click target gets - the design system's, larger in accessible mode.
+//! 0.5.0 theme 11: the narrowest a note's click target gets - the design system's; in accessible mode (Q050-141)
+//! the touch minimum, 44 px.
 int minimumTarget()
 {
+	if (tokens::accessibleMode()) { return tokens::targetSize(); }
 	return static_cast<int>(std::lround(tokens::space::md * tokens::targetFactor()));
 }
 
@@ -85,6 +88,18 @@ void paintEdge(QPainter& p, const Note& note, const QRect& r, const QColor& soli
 	p.drawRect(r.adjusted(0, 0, -1, -1));
 }
 
+//! The fill of an in-scale row. The tonic's rows are mixed a third of the way to the accent, so the root reads
+//! stronger than the other in-scale rows at a glance (gui-1129); the mix follows every theme, as both roles do,
+//! where a fixed second tint would not.
+QColor scaleRowFill(const tokens::Palette& pal, bool root)
+{
+	constexpr qreal tonic = 0.35;
+	if (!root) { return pal.scaleRow; }
+	return QColor::fromRgbF(pal.scaleRow.redF() + (pal.accent.redF() - pal.scaleRow.redF()) * tonic,
+		pal.scaleRow.greenF() + (pal.accent.greenF() - pal.scaleRow.greenF()) * tonic,
+		pal.scaleRow.blueF() + (pal.accent.blueF() - pal.scaleRow.blueF()) * tonic);
+}
+
 } // namespace
 
 NoteCanvas::NoteCanvas(NoteEditor* editor)
@@ -96,6 +111,14 @@ NoteCanvas::NoteCanvas(NoteEditor* editor)
 	setFocusPolicy(Qt::StrongFocus);
 	setMouseTracking(true);
 	setAttribute(Qt::WA_OpaquePaintEvent, true);
+	// 0.5.0 Q050-141: a finger's tap selects the note under it, as a left click does. In accessible mode a
+	// row is a 44 px note target plus the 8 px gap to the next row, and vertical zoom cannot go below that.
+	touch::installSingleTouch(this);
+	if (tokens::accessibleMode())
+	{
+		m_state.grid.setMinRowHeight(tokens::targetSize() + tokens::targetSpacing(0));
+		m_state.grid.setRowHeight(m_state.grid.rowHeight());
+	}
 	a11y::announce(this, tr("Notes"),
 		tr("The clip's notes, edited as in FL Studio's piano roll. P draw, B paint, D delete, T mute, C slice, "
 			"E select, Y play, Z zoom to the selection (1 to 7 pick the tools too). A click draws, a drag on a note "
@@ -105,8 +128,10 @@ NoteCanvas::NoteCanvas(NoteEditor* editor)
 			"Ctrl+B copy, cut, paste and duplicate; Delete removes the selection; the arrow keys move it. Alt+wheel "
 			"over a note changes its velocity (Ctrl+Alt finely, Shift+Alt nudges it). The wheel scrolls; with Ctrl it "
 			"zooms, with Shift it scrolls sideways; the middle button drags the view. Without a mouse: Alt+Left and "
-			"Alt+Right go to the previous and next note (Shift adds it), Alt+Up and Alt+Down to the chord's note above "
-			"and below, Home and End to the first and last; Ctrl+Left and Ctrl+Right shorten and lengthen the selection, "
+			"Alt+Right go to the previous and next note, Alt+Up and Alt+Down to the chord's note above "
+			"and below, Home and End to the first and last; Shift adds the note the walk reaches, with Alt and with "
+			"Shift+Left and Shift+Right (Shift+Up and Shift+Down nudge an octave); "
+			"Ctrl+Left and Ctrl+Right shorten and lengthen the selection, "
 			"Ctrl+Up and Ctrl+Down change its velocity; Insert adds a note after the cursor, Enter opens its properties, "
 			"Ctrl+Shift+L the editable note list."));
 	installKeyboardAccess();  // theme 10 (NoteCanvasAccess.cpp)
@@ -187,7 +212,21 @@ QRect NoteCanvas::rectFor(int key, int start, int end) const
 	const double x0 = m_state.grid.xOfTick(start);
 	const double x1 = m_state.grid.xOfTick(end);
 	const int w = std::max(3, static_cast<int>(x1 - x0));
-	return QRect(static_cast<int>(x0), m_state.grid.yOfKey(key) + 1, w, m_state.grid.rowHeight() - 1);
+	const int rowTop = m_state.grid.yOfKey(key);
+	if (tokens::accessibleMode())
+	{
+		// A target-high note centred in its row: the row's remaining height is the gap to the next row's note.
+		const int h = std::min(tokens::targetSize(), m_state.grid.rowHeight() - 1);
+		return QRect(static_cast<int>(x0), rowTop + (m_state.grid.rowHeight() - h) / 2, w, h);
+	}
+	return QRect(static_cast<int>(x0), rowTop + 1, w, m_state.grid.rowHeight() - 1);
+}
+
+QRect NoteCanvas::touchRect(const Note& note) const
+{
+	const QRect r = noteRect(note);
+	const int grow = minimumTarget() - r.width();
+	return grow > 0 && !r.isEmpty() ? r.adjusted(-grow / 2, 0, grow - grow / 2, 0) : r;
 }
 
 QRect NoteCanvas::noteRect(const Note& note) const
@@ -204,19 +243,24 @@ Note* NoteCanvas::noteAt(const QPoint& pos) const
 	{
 		if (noteRect(*notes[static_cast<std::size_t>(i)]).contains(pos)) { return notes[static_cast<std::size_t>(i)]; }
 	}
-	// 0.5.0 theme 11: a note narrower than the minimum target is hit anywhere in a target that wide, centred
-	// on it - only where no note is hit exactly, so a short note never takes a click from its neighbour.
-	const int minimum = minimumTarget();
+	// 0.5.0 theme 11 / Q050-141: a note narrower than the minimum target is hit anywhere in its touch target -
+	// only where no note is hit exactly, so a short note never takes a tap from its neighbour; where several
+	// targets hold the tap, the note whose centre is nearest wins.
+	Note* nearest = nullptr;
+	int nearestDistance = 0;
 	for (int i = last - 1; i >= first; --i)
 	{
-		const QRect r = noteRect(*notes[static_cast<std::size_t>(i)]);
-		const int grow = minimum - r.width();
-		if (!r.isEmpty() && grow > 0 && r.adjusted(-grow / 2, 0, grow - grow / 2, 0).contains(pos))
+		Note* note = notes[static_cast<std::size_t>(i)];
+		const QRect r = touchRect(*note);
+		if (r.isEmpty() || !r.contains(pos)) { continue; }
+		const int distance = std::abs(noteRect(*note).center().x() - pos.x());
+		if (nearest == nullptr || distance < nearestDistance)
 		{
-			return notes[static_cast<std::size_t>(i)];
+			nearest = note;
+			nearestDistance = distance;
 		}
 	}
-	return nullptr;
+	return nearest;
 }
 
 bool NoteCanvas::onResizeHandle(const Note& note, const QPoint& pos) const
@@ -234,6 +278,12 @@ bool NoteCanvas::onStartHandle(const Note& note, const QPoint& pos) const
 void NoteCanvas::resizeEvent(QResizeEvent*)
 {
 	m_state.grid.setViewport(width(), height());
+	// gui-1211: layout can give the canvas its usable size after the editor's own resize check
+	// ran (the parent is resized before its children are laid out), leaving a clip opened on a
+	// small canvas unfitted at the default rows. Retry the deferred fit now that we are sized;
+	// fitIfPending is a no-op without a pending fit or below its size floor, and an explicit
+	// zoom (setZoom) has already cleared the flag, so it cannot resurrect a cancelled fit.
+	m_editor->fitIfPending();
 }
 
 void NoteCanvas::paintEvent(QPaintEvent* event)
@@ -265,7 +315,7 @@ void NoteCanvas::paintRows(QPainter& p, const QRect& area) const
 	{
 		const int key = g.rows()[static_cast<std::size_t>(row)];
 		QColor fill = NoteGrid::isBlackKey(key) ? pal.keyBlackRow : pal.keyWhiteRow;
-		if (m_state.highlightScale && g.inScale(key)) { fill = pal.scaleRow; }
+		if (m_state.highlightScale && g.inScale(key)) { fill = scaleRowFill(pal, key % 12 == g.scaleRoot()); }
 		const int y = row * rowH - g.scrollY();
 		p.fillRect(QRect(area.left(), y, area.width(), rowH - 1), fill);
 		if (key % 12 == 0) { p.fillRect(QRect(area.left(), y + rowH - 1, area.width(), 1), pal.gridBeat); }
@@ -402,6 +452,25 @@ void NoteCanvas::paintNote(QPainter& p, const Note& note, const QRect& r) const
 	if (note.slide()) { p.fillRect(QRect(r.right() - 3, r.top(), 3, r.height()), pal.text); }
 }
 
+void NoteCanvas::paintNewNotePreview(QPainter& p, const QRect& note, const QColor& solid) const
+{
+	// The note under the Draw tool, before it exists: the fill and the edge a real note paints, so the
+	// note under the pointer reads as the note the click makes. The edge is what a bare tint lacks - it
+	// marks where the note starts and ends, which is what stays legible where the crosshair cursor sits
+	// on the middle of the cell. The idle preview and the preview the press shows both come through
+	// here, so the same prospective note looks the same before and during the gesture.
+	if (note.isEmpty()) { return; }
+	QColor fill = solid;
+	fill.setAlpha(170);
+	p.save();
+	p.setRenderHint(QPainter::Antialiasing, false);  // a 1 px edge stays crisp, not smeared over two pixels
+	p.fillRect(note, fill);
+	p.setPen(QPen(solid, 1));
+	p.setBrush(Qt::NoBrush);
+	p.drawRect(note.adjusted(0, 0, -1, -1));
+	p.restore();
+}
+
 bool NoteCanvas::stroked(const Note& note) const
 {
 	return std::binary_search(m_strokeIds.begin(), m_strokeIds.end(), note.id());
@@ -460,7 +529,7 @@ void NoteCanvas::paintOverlay(QPainter& p) const
 	{
 		p.setPen(pal.textMuted);
 		p.setFont(tokens::font(tokens::TextRole::Body));
-		p.drawText(rect(), Qt::AlignCenter, tr("Open a clip: double-click a MIDI clip in the arranger."));
+		p.drawText(rect(), Qt::AlignCenter, tr("Click to start a clip on the selected instrument, or double-click a MIDI clip in the arranger."));
 	}
 }
 

@@ -128,6 +128,21 @@ private slots:
 		pluginvendors::remember(QStringLiteral("vst3"), QStringLiteral("Gain"), QStringLiteral("Other Co"));
 		QCOMPARE(pluginvendors::vendorOf(QStringLiteral("vst3"), QStringLiteral("Gain")), QStringLiteral("Other Co"));
 	}
+
+	void newlineInModuleOrIdCannotCollideWithAnotherPair()
+	{
+		// ("a", "b\nc") and ("a\nb", "c") joined with '\n' would both be "a\nb\nc".
+		pluginvendors::remember(QStringLiteral("n156a"), QStringLiteral("b\nc"), QStringLiteral("VendorOne"));
+		pluginvendors::remember(QStringLiteral("n156a\nb"), QStringLiteral("c"), QStringLiteral("VendorTwo"));
+		QCOMPARE(pluginvendors::vendorOf(QStringLiteral("n156a"), QStringLiteral("b\nc")), QStringLiteral("VendorOne"));
+		QCOMPARE(pluginvendors::vendorOf(QStringLiteral("n156a\nb"), QStringLiteral("c")), QStringLiteral("VendorTwo"));
+
+		// A newline at the end of the module and at the start of the id collide the same way.
+		pluginvendors::remember(QStringLiteral("n156x\n"), QStringLiteral("y"), QStringLiteral("VendorThree"));
+		pluginvendors::remember(QStringLiteral("n156x"), QStringLiteral("\ny"), QStringLiteral("VendorFour"));
+		QCOMPARE(pluginvendors::vendorOf(QStringLiteral("n156x\n"), QStringLiteral("y")), QStringLiteral("VendorThree"));
+		QCOMPARE(pluginvendors::vendorOf(QStringLiteral("n156x"), QStringLiteral("\ny")), QStringLiteral("VendorFour"));
+	}
 };
 
 QTEST_GUILESS_MAIN(PluginHostMetadataTest)

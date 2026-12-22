@@ -30,14 +30,42 @@
 #include <QDomElement>
 
 #include "AudioBus.h"
+#include "AudioBusHandle.h"
 #include "AudioEngine.h"
 #include "Engine.h"
+#include "InstrumentTrack.h"
 #include "LatencyCompensation.h"
 #include "Mixer.h"
 #include "SampleFrame.h"
 
 namespace lmms
 {
+
+#ifdef LMMS_TESTING
+namespace
+{
+
+std::atomic<int> s_mixerIndexCacheHitsForTesting{0};
+std::atomic<int> s_mixerIndexFallbacksForTesting{0};
+
+} // namespace
+
+LMMS_EXPORT void resetMixerIndexLookupCountsForTesting()
+{
+	s_mixerIndexCacheHitsForTesting.store(0, std::memory_order_relaxed);
+	s_mixerIndexFallbacksForTesting.store(0, std::memory_order_relaxed);
+}
+
+LMMS_EXPORT auto mixerIndexCacheHitsForTesting() -> int
+{
+	return s_mixerIndexCacheHitsForTesting.load(std::memory_order_relaxed);
+}
+
+LMMS_EXPORT auto mixerIndexFallbacksForTesting() -> int
+{
+	return s_mixerIndexFallbacksForTesting.load(std::memory_order_relaxed);
+}
+#endif
 
 //! One bus's route and the storage its audio passes through.
 struct InstrumentOutputBuses::Slot
@@ -110,6 +138,11 @@ void InstrumentOutputBuses::setLayout(const std::vector<InstrumentOutputBus>& bu
 {
 	const auto count = std::min<std::size_t>(buses.size(), MaxBuses);
 	ChangeGuard guard;
+	for (int bus = static_cast<int>(count); bus < busCount(); ++bus)
+	{
+		// A route loaded for a bus absent from the previous layout is retained for a future layout.
+		if (routeOf(bus) >= 0) { storeRoute(bus, -1); }
+	}
 	m_layout.assign(buses.begin(), buses.begin() + static_cast<std::ptrdiff_t>(count));
 }
 
@@ -131,7 +164,11 @@ void InstrumentOutputBuses::storeRoute(int bus, int channelId)
 	auto& slot = m_slots[static_cast<std::size_t>(bus)];
 	const f_cnt_t frames = Engine::audioEngine() != nullptr ? Engine::audioEngine()->framesPerPeriod() : 0;
 	std::unique_ptr<Slot> prepared;
-	if (slot == nullptr || (channelId >= 0 && frames != 0 && slot->block.size() != static_cast<std::size_t>(frames)))
+	// A route that changes (removed, or moved to another channel) starts from an empty delay line, so audio
+	// buffered for the old route never emerges on the new one. Re-publishing the same channel keeps it.
+	const bool routeChanged = slot != nullptr && slot->channelId.load(std::memory_order_relaxed) != channelId;
+	if (slot == nullptr || routeChanged
+		|| (channelId >= 0 && frames != 0 && slot->block.size() != static_cast<std::size_t>(frames)))
 	{
 		prepared = std::make_unique<Slot>();
 		// Prepare detached storage before the guard; render readers only see it after publication.
@@ -143,17 +180,48 @@ void InstrumentOutputBuses::storeRoute(int bus, int channelId)
 	slot->cachedIndex.store(-1, std::memory_order_relaxed);
 }
 
+auto InstrumentOutputBuses::activeInLayout(int bus) const -> bool
+{
+	return bus >= 0 && bus < busCount() && m_layout[static_cast<std::size_t>(bus)].firstChannel >= 0;
+}
+
+auto InstrumentOutputBuses::activate(int bus) -> bool
+{
+	return m_enable && m_enable(bus) && activeInLayout(bus);
+}
+
+auto InstrumentOutputBuses::deactivate(int bus) -> bool
+{
+	if (!m_disable || !m_disable(bus)) { return false; }
+	return !activeInLayout(bus);
+}
+
 auto InstrumentOutputBuses::route(int bus, int channelId) -> bool
 {
 	if (bus < 1 || bus >= busCount()) { return false; }
-	if (channelId >= 0 && m_layout[static_cast<std::size_t>(bus)].firstChannel < 0)
-	{
-		// An inactive bus (a VST3 aux output) is switched on by the host, which reports the new layout.
-		if (!m_enable || !m_enable(bus)) { return false; }
-		if (bus >= busCount() || m_layout[static_cast<std::size_t>(bus)].firstChannel < 0) { return false; }
-	}
+	if (channelId >= 0 && !activeInLayout(bus) && !activate(bus)) { return false; }
 	storeRoute(bus, channelId);
 	return true;
+}
+
+auto InstrumentOutputBuses::activation() const -> Activation
+{
+	Activation state(m_layout.size(), false);
+	for (int bus = 0; bus < busCount(); ++bus) { state[static_cast<std::size_t>(bus)] = activeInLayout(bus); }
+	return state;
+}
+
+auto InstrumentOutputBuses::restoreActivation(const Activation& before) -> bool
+{
+	bool restored = true;
+	// Highest first, so a host that keeps its tail buses together switches the tail off first.
+	for (int bus = busCount() - 1; bus >= 1; --bus)
+	{
+		const bool wasActive = static_cast<std::size_t>(bus) < before.size() && before[static_cast<std::size_t>(bus)];
+		if (wasActive || !activeInLayout(bus)) { continue; }
+		if (!deactivate(bus)) { restored = false; }
+	}
+	return restored;
 }
 
 auto InstrumentOutputBuses::routeOf(int bus) const -> int
@@ -214,8 +282,17 @@ auto InstrumentOutputBuses::mixerIndexOf(Slot& slot, int channelId) const -> int
 	if (mixer == nullptr) { return -1; }
 	const int channels = static_cast<int>(mixer->numChannels());
 	const int cached = slot.cachedIndex.load(std::memory_order_relaxed);
-	if (cached > 0 && cached < channels && mixer->mixerChannel(cached)->id() == channelId) { return cached; }
+	if (cached >= 0 && cached < channels && mixer->mixerChannel(cached)->id() == channelId)
+	{
+#ifdef LMMS_TESTING
+		s_mixerIndexCacheHitsForTesting.fetch_add(1, std::memory_order_relaxed);
+#endif
+		return cached;
+	}
 	// The master (index 0) is a valid target too; a linear scan of pointers, no allocation.
+#ifdef LMMS_TESTING
+	s_mixerIndexFallbacksForTesting.fetch_add(1, std::memory_order_relaxed);
+#endif
 	for (int i = 0; i < channels; ++i)
 	{
 		if (mixer->mixerChannel(i)->id() != channelId) { continue; }
@@ -236,18 +313,24 @@ auto InstrumentOutputBuses::routedIndex(int bus) -> int
 
 auto InstrumentOutputBuses::routedBuffer(int bus, f_cnt_t frames) -> SampleFrame*
 {
-	if (bus < 1 || bus >= MaxBuses || m_slots[static_cast<std::size_t>(bus)] == nullptr) { return nullptr; }
+	if (bus < 1 || bus >= busCount() || m_slots[static_cast<std::size_t>(bus)] == nullptr) { return nullptr; }
 	Slot& slot = *m_slots[static_cast<std::size_t>(bus)];
 	if (slot.channelId.load(std::memory_order_acquire) < 0) { return nullptr; }
 	return slot.block.size() == static_cast<std::size_t>(frames) ? slot.block.data() : nullptr;
 }
 
-void InstrumentOutputBuses::send(int bus, f_cnt_t frames, bool muted)
+auto InstrumentOutputBuses::trackGain(InstrumentTrack* track) -> float
+{
+	if (track == nullptr) { return 1.0f; }
+	return track->isMuted() ? 0.0f : track->audioBusHandle()->gain();
+}
+
+void InstrumentOutputBuses::send(int bus, f_cnt_t frames, float gain)
 {
 	SampleFrame* block = routedBuffer(bus, frames);
 	if (block == nullptr) { return; }
 	Slot& slot = *m_slots[static_cast<std::size_t>(bus)];
-	if (muted)
+	if (!(gain > 0.0f))  // muted, or silenced by a layer's mute/solo (NaN counts as silent)
 	{
 		slot.delay.advanceSilence(frames);
 		return;
@@ -258,13 +341,17 @@ void InstrumentOutputBuses::send(int bus, f_cnt_t frames, bool muted)
 	// MX-157: the bus is already as late as the instrument; only the rest of the alignment is added.
 	slot.delay.setDelayFrames(mixer->channelInputLatency(static_cast<mix_ch_t>(index)) - sourceLatencyFrames());
 	slot.delay.processInPlace(block, frames);
+	if (gain != 1.0f)  // a layer's level; 1 stays bit-identical
+	{
+		for (f_cnt_t frame = 0; frame < frames; ++frame) { block[frame] *= gain; }
+	}
 	SampleFrame* pair = block;
 	AudioBus audio{&pair, 1, frames};
 	audio.updateAll();
 	mixer->mixToChannel(audio, static_cast<mix_ch_t>(index));
 }
 
-void InstrumentOutputBuses::deliver(const float* const* channels, int channelCount, f_cnt_t frames, bool muted)
+void InstrumentOutputBuses::deliver(const float* const* channels, int channelCount, f_cnt_t frames, float gain)
 {
 	for (int bus = 1; bus < busCount(); ++bus)
 	{
@@ -274,7 +361,7 @@ void InstrumentOutputBuses::deliver(const float* const* channels, int channelCou
 		const int right = layout.channels > 1 && layout.firstChannel + 1 < channelCount
 			? layout.firstChannel + 1 : layout.firstChannel;
 		interleave(block, channels[layout.firstChannel], channels[right], frames);
-		send(bus, frames, muted);
+		send(bus, frames, gain);
 	}
 }
 

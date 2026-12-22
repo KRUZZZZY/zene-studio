@@ -27,6 +27,8 @@
  *  chosen length and check it, Fade shape sets both ramps, and one control.undo takes a change
  *  back. A fade longer than the clip is refused and leaves the clip alone. */
 
+#include <limits>
+
 #include <QtTest>
 
 #include <QAction>
@@ -39,6 +41,7 @@
 #include "ConfigManager.h"
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
+#include "EditLocks.h"
 #include "Engine.h"
 #include "SampleClip.h"
 #include "SampleTrack.h"
@@ -74,6 +77,27 @@ QMenu* editsMenu(QMenu& parent, Clip* clip)
 	return submenu(&parent, QStringLiteral("Gain and fades"));
 }
 
+//! The trim/slip part of a fresh menu for @a clip, and the slip item @a text in it.
+QAction* slipItem(QMenu& menu, Clip* clip, const QString& text)
+{
+	menu.clear();
+	addClipTrimActions(&menu, clip);
+	return item(&menu, text);
+}
+
+/*! Renders @a menu as the interface shows it to <ZENE_CLIP_MENU_SHOT_DIR>/<name>.png when that directory
+ *  is named, and does nothing otherwise. The slip items' enabled state IS the fix, and a QMenu popup can
+ *  be neither opened nor captured over the control socket (`window.tool_menu` is headless by design), so
+ *  this GUI harness is what a reviewer can look at. */
+void captureMenu(QMenu& menu, const QString& name)
+{
+	const QString dir = QString::fromLocal8Bit(qgetenv("ZENE_CLIP_MENU_SHOT_DIR"));
+	if (dir.isEmpty()) { return; }
+	menu.ensurePolished();
+	menu.adjustSize();
+	menu.grab().save(dir + QLatin1Char('/') + name + QStringLiteral(".png"), "PNG");
+}
+
 } // namespace
 
 class ClipEditsMenuTest : public QObject
@@ -87,6 +111,11 @@ private slots:
 		ConfigManager::inst()->loadConfigFile(m_home.filePath(QStringLiteral("zene.xml")));
 		Engine::init(true);
 		ControlRegistry::setReady(true);
+	}
+
+	void cleanup()
+	{
+		EditLocks::instance().clear();
 	}
 
 	void cleanupTestCase()
@@ -227,6 +256,119 @@ private slots:
 		QVERIFY(!item(&outside, QStringLiteral("Trim start to playhead"))->isEnabled());
 		QVERIFY(!item(&outside, QStringLiteral("Trim end to playhead"))->isEnabled());
 		seek(0);
+	}
+
+	/*! BUG 9 (cluster new-p16-323): "Slip content +-1 beat" adds a beat to the clip's own source offset,
+	 *  and that offset is the `off` attribute a file states, which SampleClip::loadSettings and
+	 *  AutomationClip::loadSettings take unbounded (the command's own schema is the only limit). At the
+	 *  edge of the tick range the sum left the int the menu computed it in, so the item is disabled
+	 *  instead - the same checked addition clip.trim's planTrim makes on the command side - and only
+	 *  the offsets that would leave the range lose it. A MIDI clip holds the same `off` through the
+	 *  base Clip without a frame conversion in the way, so it is what an edge offset is driven on. */
+	void slipStopsAtTheTickRange()
+	{
+		const tick_t highest = std::numeric_limits<tick_t>::max();
+		const tick_t lowest = std::numeric_limits<tick_t>::min();
+		const int beat = DefaultTicksPerBar / 4;
+		Track* track = Track::create(Track::Type::Instrument, Engine::getSong());
+		QVERIFY(track != nullptr);
+		Clip* clip = track->createClip(TimePos(0));
+		QVERIFY(clip != nullptr);
+		QMenu menu;
+
+		// The top edge: one more beat than the tick type can hold is not offered, and not written.
+		clip->setStartTimeOffset(TimePos(highest));
+		QAction* up = slipItem(menu, clip, QStringLiteral("Slip content +1 beat"));
+		QVERIFY(up != nullptr && !up->isEnabled());
+		captureMenu(menu, QStringLiteral("clip-slip-menu-at-the-limit"));
+		qInfo("offset %d: 'Slip content +1 beat' is %s", clip->startTimeOffset().getTicks(),
+			up->isEnabled() ? "enabled" : "disabled");
+		up->trigger();
+		QCOMPARE(clip->startTimeOffset().getTicks(), highest);
+		qInfo("after triggering it: offset %d", clip->startTimeOffset().getTicks());
+
+		// The last offset a beat still fits onto keeps its item: the guard rejects only what cannot fit.
+		clip->setStartTimeOffset(TimePos(highest - beat));
+		QVERIFY(slipItem(menu, clip, QStringLiteral("Slip content +1 beat"))->isEnabled());
+		captureMenu(menu, QStringLiteral("clip-slip-menu-last-fit"));
+		qInfo("offset %d: 'Slip content +1 beat' is enabled", clip->startTimeOffset().getTicks());
+
+		// The bottom edge, the other direction.
+		clip->setStartTimeOffset(TimePos(lowest));
+		QAction* down = slipItem(menu, clip, QStringLiteral("Slip content -1 beat"));
+		QVERIFY(down != nullptr && !down->isEnabled());
+		down->trigger();
+		QCOMPARE(clip->startTimeOffset().getTicks(), lowest);
+
+		// An ordinary offset keeps both items and still slips.
+		clip->setStartTimeOffset(TimePos(0));
+		QVERIFY(slipItem(menu, clip, QStringLiteral("Slip content -1 beat"))->isEnabled());
+		item(&menu, QStringLiteral("Slip content -1 beat"))->trigger();
+		QCOMPARE(clip->startTimeOffset().getTicks(), -beat);
+	}
+
+	/*! BUG 10 (cluster new-p9-8): the Trim / Slip items stay offered on a locked clip (or a clip of a
+	 *  locked track), although the arranger's delete/cut and the registry's clip.trim / clip.slip
+	 *  refusal both hold the lock. The items are disabled while locked, a stale menu built unlocked
+	 *  writes nothing once the clip is locked, the commands themselves refuse, and unlocking offers
+	 *  and runs them again. */
+	void lockedClipTrimAndSlipAreNotOffered()
+	{
+		auto* track = dynamic_cast<SampleTrack*>(Track::create(Track::Type::Sample, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		auto* clip = dynamic_cast<SampleClip*>(track->createClip(TimePos(0)));
+		QVERIFY(clip != nullptr);
+		clip->setAutoResize(false);
+		clip->changeLength(TimePos(4 * DefaultTicksPerBar));
+		QVERIFY(ControlRegistry::instance()->invoke(QStringLiteral("transport.seek"),
+			{{QStringLiteral("ticks"), DefaultTicksPerBar}}).ok);
+
+		EditLocks::instance().setClipLocked(clip->id(), true);
+		QMenu menu;
+		addClipTrimActions(&menu, clip);
+		captureMenu(menu, QStringLiteral("clip-trim-slip-locked"));
+		qInfo("locked clip: trim start %s, slip +1 beat %s",
+			item(&menu, QStringLiteral("Trim start to playhead"))->isEnabled() ? "enabled" : "disabled",
+			item(&menu, QStringLiteral("Slip content +1 beat"))->isEnabled() ? "enabled" : "disabled");
+		QVERIFY(!item(&menu, QStringLiteral("Trim start to playhead"))->isEnabled());
+		QVERIFY(!item(&menu, QStringLiteral("Trim end to playhead"))->isEnabled());
+		QVERIFY(!item(&menu, QStringLiteral("Slip content -1 beat"))->isEnabled());
+		QVERIFY(!item(&menu, QStringLiteral("Slip content +1 beat"))->isEnabled());
+		item(&menu, QStringLiteral("Trim start to playhead"))->trigger();
+		item(&menu, QStringLiteral("Slip content +1 beat"))->trigger();
+		QCOMPARE(clip->startPosition().getTicks(), 0);
+		QCOMPARE(clip->startTimeOffset().getTicks(), 0);
+		QVERIFY(!ControlRegistry::instance()->invoke(QStringLiteral("clip.trim"),
+			{{QStringLiteral("clip"), control::clipIdOf(clip)}, {QStringLiteral("start"), DefaultTicksPerBar}}).ok);
+		QVERIFY(!ControlRegistry::instance()->invoke(QStringLiteral("clip.slip"),
+			{{QStringLiteral("clip"), control::clipIdOf(clip)}, {QStringLiteral("offset"), DefaultTicksPerBar / 4}}).ok);
+		QCOMPARE(clip->startPosition().getTicks(), 0);
+		QCOMPARE(clip->startTimeOffset().getTicks(), 0);
+
+		EditLocks::instance().setClipLocked(clip->id(), false);
+		QMenu stale;
+		addClipTrimActions(&stale, clip);
+		EditLocks::instance().setClipLocked(clip->id(), true);
+		item(&stale, QStringLiteral("Trim start to playhead"))->trigger();
+		item(&stale, QStringLiteral("Slip content +1 beat"))->trigger();
+		QCOMPARE(clip->startPosition().getTicks(), 0);
+		QCOMPARE(clip->startTimeOffset().getTicks(), 0);
+		EditLocks::instance().setClipLocked(clip->id(), false);
+
+		EditLocks::instance().setTrackLocked(track->id(), true);
+		QMenu trackLocked;
+		addClipTrimActions(&trackLocked, clip);
+		QVERIFY(!item(&trackLocked, QStringLiteral("Trim end to playhead"))->isEnabled());
+		QVERIFY(!item(&trackLocked, QStringLiteral("Slip content -1 beat"))->isEnabled());
+		EditLocks::instance().setTrackLocked(track->id(), false);
+
+		QMenu again;
+		addClipTrimActions(&again, clip);
+		QVERIFY(item(&again, QStringLiteral("Slip content +1 beat"))->isEnabled());
+		item(&again, QStringLiteral("Slip content +1 beat"))->trigger();
+		QCOMPARE(clip->startTimeOffset().getTicks(), DefaultTicksPerBar / 4);
+		QVERIFY(ControlRegistry::instance()->invoke(QStringLiteral("transport.seek"),
+			{{QStringLiteral("ticks"), 0}}).ok);
 	}
 
 	void noClipNoMenu()

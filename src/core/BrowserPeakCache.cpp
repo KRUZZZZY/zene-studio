@@ -36,7 +36,10 @@
 
 #include <algorithm>
 #include <limits>
+#include <utility>
 
+#include <QByteArray>
+#include <QDataStream>
 #include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
@@ -56,23 +59,50 @@ namespace
 //! small enough that the block is a few hundred KiB at most.
 constexpr int kReadBlockFrames = 4096;
 
-//! Reduces the base-resolution peaks to \a buckets output buckets. Every output
-//! bucket spans at least one base peak, so a request coarser than the base is a
-//! min/max merge and never a resample of samples that are no longer there.
-QList<BrowserPeak> aggregatePeaks(const QList<BrowserPeak>& base, int buckets)
+//! Fingerprint sampling: windows/runs spread over the file, each this long.
+constexpr qint64 kFingerprintRuns = 8;
+constexpr qint64 kFingerprintRunBytes = 4096;
+constexpr qint64 kFingerprintMaxBytes = kFingerprintRuns * kFingerprintRunBytes;
+
+/*! Reduces the base-resolution peaks to \a buckets output buckets, bucket i
+ *  covering the frames [i * \a bucketFrames, (i + 1) * \a bucketFrames) that the
+ *  answer reports for it - the two cannot disagree when the frame count is not a
+ *  multiple of the bucket count, which an even split of the stored peaks got
+ *  wrong.
+ *
+ *  A bucket whose span begins past the last frame covers no frame and is
+ *  silence, the same {0, 0} peaksFromBounds gives a bucket no frame landed in.
+ *  A span boundary that falls inside one stored peak gives that peak to both
+ *  neighbours: it can widen a bucket by one stored peak (frames / BaseBuckets
+ *  frames of a long file), but a frame in the bucket is never dropped.
+ */
+QList<BrowserPeak> aggregatePeaks(const QList<BrowserPeak>& base, qint64 frames,
+	qint64 bucketFrames, int buckets)
 {
 	QList<BrowserPeak> out;
 	if (base.isEmpty() || buckets <= 0) { return out; }
+	const qint64 stored = base.size();
+	out.reserve(buckets);
 	for (int i = 0; i < buckets; ++i)
 	{
-		const int begin = static_cast<int>(static_cast<qint64>(i) * base.size() / buckets);
-		const int end = static_cast<int>(static_cast<qint64>(i + 1) * base.size() / buckets);
-		BrowserPeak merged = base.at(begin);
-		for (int j = begin + 1; j < std::max(end, begin + 1); ++j)
+		const qint64 firstFrame = static_cast<qint64>(i) * bucketFrames;
+		BrowserPeak merged;
+		if (firstFrame < frames)
 		{
-			const BrowserPeak& peak = base.at(j);
-			merged.min = std::min(merged.min, peak.min);
-			merged.max = std::max(merged.max, peak.max);
+			const qint64 lastFrame = std::min(firstFrame + bucketFrames, frames) - 1;
+			// The stored peak a frame belongs to, the same partition
+			// bucketOf() used to store it.
+			const int begin = static_cast<int>(std::clamp<qint64>(
+				firstFrame * stored / frames, 0, stored - 1));
+			const int end = static_cast<int>(std::clamp<qint64>(
+				lastFrame * stored / frames, begin, stored - 1));
+			merged = base.at(begin);
+			for (int j = begin + 1; j <= end; ++j)
+			{
+				const BrowserPeak& peak = base.at(j);
+				merged.min = std::min(merged.min, peak.min);
+				merged.max = std::max(merged.max, peak.max);
+			}
 		}
 		out.append(merged);
 	}
@@ -97,13 +127,14 @@ int bucketOf(qint64 frame, qint64 frames, int buckets)
 //! the buckets the missing frames would have filled are still at their initial
 //! +/-infinity, which peaksFromBounds would report as silence.
 qint64 accumulatePeaks(SNDFILE* file, qint64 frames, int channels, QVector<float>* lowest,
-	QVector<float>* highest)
+	QVector<float>* highest, const std::atomic<bool>* cancel, std::atomic<double>* progress)
 {
 	const int buckets = static_cast<int>(lowest->size());
 	QVector<float> block(kReadBlockFrames * channels);
 	qint64 frame = 0;
 	while (frame < frames)
 	{
+		if (cancel != nullptr && cancel->load()) { break; }
 		const sf_count_t read = sf_readf_float(file, block.data(), kReadBlockFrames);
 		if (read <= 0) { break; }
 		for (sf_count_t i = 0; i < read; ++i)
@@ -120,6 +151,7 @@ qint64 accumulatePeaks(SNDFILE* file, qint64 frames, int channels, QVector<float
 			}
 		}
 		frame += read;
+		if (progress != nullptr) { progress->store(static_cast<double>(frame) / static_cast<double>(frames)); }
 	}
 	return frame;
 }
@@ -129,6 +161,28 @@ qint64 accumulatePeaks(SNDFILE* file, qint64 frames, int channels, QVector<float
 void setError(QString* error, const QString& message)
 {
 	if (error != nullptr) { *error = message; }
+}
+
+//! Up to \a kFingerprintRuns windows of \a kFingerprintRunBytes spread over a
+//! \a size-byte file (the first window starts at 0). Empty when sampling fails.
+QByteArray sampleContent(const QString& path, qint64 size)
+{
+	if (size < 0) { return {}; }
+	QFile file(path);
+	if (!file.open(QIODevice::ReadOnly)) { return {}; }
+	QByteArray sampled;
+	sampled.reserve(static_cast<qsizetype>(std::min<qint64>(size, kFingerprintMaxBytes)));
+	const qint64 runs = size == 0 ? 0 : std::min(kFingerprintRuns, (size + kFingerprintRunBytes - 1) / kFingerprintRunBytes);
+	for (qint64 run = 0; run < runs; ++run)
+	{
+		const qint64 offset = runs <= 1 ? 0 : run * (size - kFingerprintRunBytes) / (runs - 1);
+		const qint64 at = std::clamp(offset, qint64(0), std::max<qint64>(0, size - kFingerprintRunBytes));
+		if (!file.seek(at)) { return {}; }
+		const QByteArray block = file.read(kFingerprintRunBytes);
+		if (block.isEmpty()) { return {}; }
+		sampled += block;
+	}
+	return sampled;
 }
 
 //! The stored peaks. A bucket no frame landed in (a short file, a truncated
@@ -147,13 +201,35 @@ QList<BrowserPeak> peaksFromBounds(const QVector<float>& lowest, const QVector<f
 
 } // namespace
 
+BrowserPeak browserPeakForFrameSpan(const QList<BrowserPeak>& peaks, qint64 frames,
+	qint64 bucketFrames, qint64 firstFrame, qint64 lastFrame)
+{
+	BrowserPeak merged;
+	if (peaks.isEmpty() || frames <= 0 || bucketFrames <= 0) { return merged; }
+	// The frames are clamped into the file, so a column of a renderer that is
+	// wider than the file still reads a bucket that carries a frame of it.
+	const qint64 first = std::clamp<qint64>(firstFrame, 0, frames - 1);
+	const qint64 last = std::clamp<qint64>(lastFrame, first, frames - 1);
+	const int stored = peaks.size();
+	const int begin = static_cast<int>(std::clamp<qint64>(first / bucketFrames, 0, stored - 1));
+	const int end = static_cast<int>(std::clamp<qint64>(last / bucketFrames, begin, stored - 1));
+	merged = peaks.at(begin);
+	for (int i = begin + 1; i <= end; ++i)
+	{
+		merged.min = std::min(merged.min, peaks.at(i).min);
+		merged.max = std::max(merged.max, peaks.at(i).max);
+	}
+	return merged;
+}
+
 BrowserPeakCache& BrowserPeakCache::instance()
 {
 	static BrowserPeakCache cache;
 	return cache;
 }
 
-bool BrowserPeakCache::compute(const QString& path, Entry* entry, QString* error)
+bool BrowserPeakCache::computeFor(const QString& path, const std::atomic<bool>* cancel,
+	std::atomic<double>* progress, Entry* entry, QString* error)
 {
 	SF_INFO info{};
 	const QByteArray encoded = QFile::encodeName(path);
@@ -180,8 +256,13 @@ bool BrowserPeakCache::compute(const QString& path, Entry* entry, QString* error
 
 	QVector<float> lowest(buckets, std::numeric_limits<float>::infinity());
 	QVector<float> highest(buckets, -std::numeric_limits<float>::infinity());
-	const qint64 read = accumulatePeaks(file, frames, channels, &lowest, &highest);
+	const qint64 read = accumulatePeaks(file, frames, channels, &lowest, &highest, cancel, progress);
 	sf_close(file);
+	if (cancel != nullptr && cancel->load())
+	{
+		setError(error, QStringLiteral("the analysis of %1 was cancelled").arg(path));
+		return false;
+	}
 	if (read < frames)
 	{
 		// The header promised more frames than the file could give. The buckets
@@ -202,6 +283,16 @@ bool BrowserPeakCache::compute(const QString& path, Entry* entry, QString* error
 	return true;
 }
 
+QByteArray BrowserPeakCache::fingerprintFor(const QFileInfo& info)
+{
+	const qint64 size = info.size();
+	QByteArray fingerprint;
+	QDataStream stream(&fingerprint, QIODevice::WriteOnly);
+	stream << info.metadataChangeTime().toMSecsSinceEpoch() << size;
+	stream << sampleContent(info.absoluteFilePath(), size);
+	return fingerprint.isEmpty() ? QByteArray{} : fingerprint;
+}
+
 bool BrowserPeakCache::entryFor(const QString& path, Entry* entry, bool* cached, QString* error)
 {
 	const QString key = browserCanonicalKey(path);
@@ -211,8 +302,10 @@ bool BrowserPeakCache::entryFor(const QString& path, Entry* entry, bool* cached,
 
 	const qint64 modified = info.lastModified().toMSecsSinceEpoch();
 	const qint64 size = info.size();
+	const QByteArray fingerprint = fingerprintFor(info);
 	const auto found = m_entries.constFind(key);
-	if (found != m_entries.constEnd() && found->modifiedMs == modified && found->sizeBytes == size)
+	if (!fingerprint.isEmpty() && found != m_entries.constEnd() && found->modifiedMs == modified
+		&& found->sizeBytes == size && found->fingerprint == fingerprint)
 	{
 		*entry = *found;
 		*cached = true;
@@ -224,14 +317,34 @@ bool BrowserPeakCache::entryFor(const QString& path, Entry* entry, bool* cached,
 	Entry fresh;
 	fresh.modifiedMs = modified;
 	fresh.sizeBytes = size;
-	if (!compute(key, &fresh, error)) { return false; }
-	++m_misses;
-	m_entries.insert(key, fresh);
-	touch(key);
-	evictIfFull();
+	fresh.fingerprint = fingerprint;
+	if (!computeFor(key, nullptr, nullptr, &fresh, error)) { return false; }
+	adopt(fresh);
 	*entry = fresh;
 	*cached = false;
 	return true;
+}
+
+void BrowserPeakCache::adopt(Entry entry)
+{
+	const QString key = entry.path;
+	++m_misses;
+	m_entries.insert(key, std::move(entry));
+	touch(key);
+	evictIfFull();
+}
+
+bool BrowserPeakCache::isCurrent(const QString& path) const
+{
+	const QString key = browserCanonicalKey(path);
+	const QFileInfo info(key);
+	const auto found = m_entries.constFind(key);
+	if (found == m_entries.constEnd() || !info.isFile()) { return false; }
+	const QByteArray fingerprint = fingerprintFor(info);
+	// An empty fingerprint means the file could not be sampled: not current, so
+	// the caller recomputes instead of trusting the entry.
+	return !fingerprint.isEmpty() && found->modifiedMs == info.lastModified().toMSecsSinceEpoch()
+		&& found->sizeBytes == info.size() && found->fingerprint == fingerprint;
 }
 
 bool BrowserPeakCache::peaksFor(const QString& path, int buckets, Answer* answer, QString* error)
@@ -242,13 +355,16 @@ bool BrowserPeakCache::peaksFor(const QString& path, int buckets, Answer* answer
 	if (!entryFor(path, &entry, &cached, error)) { return false; }
 
 	const int wanted = std::clamp(buckets, 1, std::max(entry.baseBuckets, 1));
+	// One number for both the report and the aggregation: this is what makes the
+	// answer's bucket spans the spans it was actually aggregated with.
+	const qint64 bucketFrames = std::max<qint64>(1, (entry.frames + wanted - 1) / wanted);
 	answer->cached = cached;
 	answer->buckets = wanted;
-	answer->bucketFrames = std::max<qint64>(1, (entry.frames + wanted - 1) / wanted);
+	answer->bucketFrames = bucketFrames;
 	answer->sampleRate = entry.sampleRate;
 	answer->channels = entry.channels;
 	answer->frames = entry.frames;
-	answer->peaks = aggregatePeaks(entry.peaks, wanted);
+	answer->peaks = aggregatePeaks(entry.peaks, entry.frames, bucketFrames, wanted);
 	return true;
 }
 

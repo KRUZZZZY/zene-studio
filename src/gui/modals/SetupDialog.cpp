@@ -27,12 +27,15 @@
 #include <QComboBox>
 #include <QGroupBox>
 #include <QImageReader>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLayout>
 #include <QLineEdit>
 #include <QScrollArea>
 
 #include "AudioEngine.h"
+#include "AudioOutputStatusBox.h"
+#include "ControlRegistry.h"
 #include "embed.h"
 #include "Engine.h"
 #include "FileDialog.h"
@@ -51,21 +54,15 @@
 #include "AudioAlsaSetupWidget.h"
 #include "AudioDummy.h"
 #include "AudioJack.h"
-#include "AudioOss.h"
 #include "AudioPortAudio.h"
 #include "AudioPulseAudio.h"
 #include "AudioSdl.h"
-#include "AudioSndio.h"
-#include "AudioSoundIo.h"
 
 // Platform-specific midi-interface classes.
-#include "MidiAlsaRaw.h"
 #include "MidiAlsaSeq.h"
 #include "MidiApple.h"
 #include "MidiDummy.h"
 #include "MidiJack.h"
-#include "MidiOss.h"
-#include "MidiSndio.h"
 #include "MidiWinMM.h"
 
 
@@ -89,9 +86,33 @@ inline void labelWidget(QWidget * w, const QString & txt)
 }
 
 
+namespace
+{
+
+//! Cluster gui-1129: a backend this build retired has no setup widget here, so the selector cannot open on it and
+//! nothing may dereference its widget. 'name' is replaced by a choice the selector offers - the first one, since a
+//! saved or running backend that is not in the list cannot be shown - and the replacement is saved, so the config
+//! and the dialog agree on a backend this build has.
+template<typename SetupWidget>
+void openOnOfferedBackend(QComboBox* interfaces, const QMap<QString, QString>& names,
+	const QMap<QString, SetupWidget*>& setupWidgets, const QString& key, QString& name)
+{
+	if (setupWidgets.contains(name)) { return; }
+	const QString offered = interfaces->count() > 0 ? names.value(interfaces->itemText(0)) : QString();
+	if (offered.isEmpty()) { return; }
+	name = offered;
+	interfaces->setCurrentIndex(0);
+	ConfigManager::inst()->setValue(QStringLiteral("audioengine"), key, offered);
+}
+
+} // namespace
+
+
 
 
 SetupDialog::SetupDialog(ConfigTab tab_to_open) :
+	m_autoTrackChannel(ConfigManager::inst()->value(
+			"app", "autotrackchannel", "0").toInt()),
 	m_tooltips(!ConfigManager::inst()->value(
 			"tooltips", "disabled").toInt()),
 	m_displayWaveform(ConfigManager::inst()->value(
@@ -238,6 +259,8 @@ SetupDialog::SetupDialog(ConfigTab tab_to_open) :
 	QGroupBox * guiGroupBox = new QGroupBox(tr("Graphical user interface (GUI)"), generalControls);
 	QVBoxLayout * guiGroupLayout = new QVBoxLayout(guiGroupBox);
 
+	addCheckBox(tr("Give each new instrument or sample track its own named mixer channel"), guiGroupBox, guiGroupLayout,
+		m_autoTrackChannel, SLOT(toggleAutoTrackChannel(bool)), false);
 	addCheckBox(tr("Enable tooltips"), guiGroupBox, guiGroupLayout,
 		m_tooltips, SLOT(toggleTooltips(bool)), true);
 	addCheckBox(tr("Enable master oscilloscope by default"), guiGroupBox, guiGroupLayout,
@@ -299,6 +322,26 @@ SetupDialog::SetupDialog(ConfigTab tab_to_open) :
 	guiGroupLayout->addWidget(m_autoScrollComboBox);
 
 	generalControlsLayout->addWidget(guiGroupBox);
+
+	// Q050-501: absent where the commands are (a build or a copy updated by something else).
+	const QString updateGetId = QStringLiteral("app.update_check_get");
+	if (ControlRegistry::instance()->hasCommand(updateGetId))
+	{
+		const QJsonObject updates = ControlRegistry::instance()->invoke(updateGetId).result;
+		auto* updatesGroupBox = new QGroupBox(tr("Updates"), generalControls);
+		auto* updatesLayout = new QVBoxLayout(updatesGroupBox);
+		m_updateCheck = new QCheckBox(tr("Check once a day for a newer version"), updatesGroupBox);
+		m_updateCheck->setObjectName(QStringLiteral("updateCheckEnabled"));
+		m_updateCheck->setChecked(updates.value(QStringLiteral("enabled")).toBool());
+		m_updateCheck->setToolTip(tr("One request to %1, naming only the version and platform (%2). Nothing is downloaded or installed.")
+			.arg(updates.value(QStringLiteral("feed")).toString(), updates.value(QStringLiteral("user_agent")).toString()));
+		m_updatePrereleases = new QCheckBox(tr("Include pre-releases"), updatesGroupBox);
+		m_updatePrereleases->setObjectName(QStringLiteral("updateCheckPrereleases"));
+		m_updatePrereleases->setChecked(updates.value(QStringLiteral("prereleases")).toBool());
+		updatesLayout->addWidget(m_updateCheck);
+		updatesLayout->addWidget(m_updatePrereleases);
+		generalControlsLayout->addWidget(updatesGroupBox);
+	}
 
 	generalControlsLayout->addSpacing(10);
 
@@ -533,24 +576,9 @@ SetupDialog::SetupDialog(ConfigTab tab_to_open) :
 			new AudioPortAudioSetupWidget(as_w);
 #endif
 
-#ifdef LMMS_HAVE_SOUNDIO
-	m_audioIfaceSetupWidgets[AudioSoundIo::name()] =
-			new AudioSoundIo::setupWidget(as_w);
-#endif
-
 #ifdef LMMS_HAVE_SDL
 	m_audioIfaceSetupWidgets[AudioSdl::name()] =
 			new AudioSdl::setupWidget(as_w);
-#endif
-
-#ifdef LMMS_HAVE_OSS
-	m_audioIfaceSetupWidgets[AudioOss::name()] =
-			new AudioOss::setupWidget(as_w);
-#endif
-
-#ifdef LMMS_HAVE_SNDIO
-	m_audioIfaceSetupWidgets[AudioSndio::name()] =
-			new AudioSndio::setupWidget(as_w);
 #endif
 
 	m_audioIfaceSetupWidgets[AudioDummy::name()] =
@@ -572,6 +600,9 @@ SetupDialog::SetupDialog(ConfigTab tab_to_open) :
 		m_audioInterfaces->addItem(it.key());
 	}
 
+	// Read before the substitution below, so the box can say when the saved device was not available.
+	const QString configuredDev = ConfigManager::inst()->value("audioengine", "audiodev");
+
 	// If no preferred audio device is saved, save the current one.
 	QString audioDevName = ConfigManager::inst()->value("audioengine", "audiodev");
 	if (m_audioInterfaces->findText(audioDevName) < 0)
@@ -581,7 +612,11 @@ SetupDialog::SetupDialog(ConfigTab tab_to_open) :
 	}
 	m_audioInterfaces->
 		setCurrentIndex(m_audioInterfaces->findText(audioDevName));
+	openOnOfferedBackend(m_audioInterfaces, m_audioIfaceNames, m_audioIfaceSetupWidgets,
+		QStringLiteral("audiodev"), audioDevName);
 	m_audioIfaceSetupWidgets[audioDevName]->show();
+	audioInterfaceLayout->addWidget(new AudioOutputStatusBox(audioInterfaceBox,
+		m_audioInterfaces->findText(configuredDev) < 0 ? configuredDev : QString()));
 
 	connect(m_audioInterfaces, &QComboBox::textActivated, this, &SetupDialog::audioInterfaceChanged);
 
@@ -702,23 +737,11 @@ SetupDialog::SetupDialog(ConfigTab tab_to_open) :
 #ifdef LMMS_HAVE_ALSA
 	m_midiIfaceSetupWidgets[MidiAlsaSeq::name()] =
 			MidiSetupWidget::create<MidiAlsaSeq>(ms_w);
-	m_midiIfaceSetupWidgets[MidiAlsaRaw::name()] =
-			MidiSetupWidget::create<MidiAlsaRaw>(ms_w);
 #endif
 
 #ifdef LMMS_HAVE_JACK
 	m_midiIfaceSetupWidgets[MidiJack::name()] =
 			MidiSetupWidget::create<MidiJack>(ms_w);
-#endif
-
-#ifdef LMMS_HAVE_OSS
-	m_midiIfaceSetupWidgets[MidiOss::name()] =
-			MidiSetupWidget::create<MidiOss>(ms_w);
-#endif
-
-#ifdef LMMS_HAVE_SNDIO
-	m_midiIfaceSetupWidgets[MidiSndio::name()] =
-			MidiSetupWidget::create<MidiSndio>(ms_w);
 #endif
 
 #ifdef LMMS_HAVE_WINMM
@@ -756,7 +779,11 @@ SetupDialog::SetupDialog(ConfigTab tab_to_open) :
 		midiDevName = Engine::audioEngine()->midiClientName();
 		ConfigManager::inst()->setValue("audioengine", "mididev", midiDevName);
 	}
+	// The test client (include/MidiTest.h) is running but not offered: show the dummy one rather than a page there is not.
+	if (!m_midiIfaceSetupWidgets.contains(midiDevName)) { midiDevName = MidiDummy::name(); }
 	m_midiInterfaces->setCurrentIndex(m_midiInterfaces->findText(midiDevName));
+	openOnOfferedBackend(m_midiInterfaces, m_midiIfaceNames, m_midiIfaceSetupWidgets,
+		QStringLiteral("mididev"), midiDevName);
 	m_midiIfaceSetupWidgets[midiDevName]->show();
 
 	connect(m_midiInterfaces, &QComboBox::textActivated, this, &SetupDialog::midiInterfaceChanged);
@@ -965,7 +992,10 @@ SetupDialog::SetupDialog(ConfigTab tab_to_open) :
 	// Ensure that we cannot make the dialog smaller than it wants to be
 	setMinimumWidth(width());
 
-	show();
+	// Deliberately no show() here: a caller that wants this dialog non-modal (window.settings)
+	// must be able to set that before the first show. Showing it in the constructor made it
+	// application-modal first, and the later setModal(false) did not remove it from Qt's modal
+	// stack, so the main window ignored menus and keys. Exec()/show() by the caller displays it.
 }
 
 
@@ -979,12 +1009,50 @@ SetupDialog::~SetupDialog()
 
 
 
+void SetupDialog::toggleAutoTrackChannel(bool enabled)
+{
+	m_autoTrackChannel = enabled;
+}
+
+
+
+
 void SetupDialog::accept()
 {
 	/* Hide dialog before setting values. This prevents an obscure bug
 	where non-embedded VST windows would steal focus and prevent LMMS
 	from taking mouse input, rendering the application unusable. */
 	QDialog::accept();
+
+	// Q050-212: the one setting of this dialog an agent's own settings.set is the path for, so the two cannot differ.
+	if (m_autoTrackChannel != (ConfigManager::inst()->value("app", "autotrackchannel", "0").toInt() != 0))
+	{
+		ControlRegistry::instance()->invoke(QStringLiteral("settings.set"),
+			{{QStringLiteral("key"), QStringLiteral("app/autotrackchannel")},
+				{QStringLiteral("value"), QString::number(m_autoTrackChannel)}});
+	}
+
+	// Q050-501: the same command agents run, and only for what changed: an untouched box answers no question.
+	if (m_updateCheck != nullptr)
+	{
+		const QJsonObject before = ControlRegistry::instance()->invoke(QStringLiteral("app.update_check_get")).result;
+		QJsonObject changes;
+		if (m_updateCheck->isChecked() != before.value(QStringLiteral("enabled")).toBool())
+		{
+			changes.insert(QStringLiteral("enabled"), m_updateCheck->isChecked());
+		}
+		if (m_updatePrereleases->isChecked() != before.value(QStringLiteral("prereleases")).toBool())
+		{
+			changes.insert(QStringLiteral("prereleases"), m_updatePrereleases->isChecked());
+		}
+		if (!changes.isEmpty())
+		{
+			// This dialog holds the journal off while it is open, and the choice is one undo step like any other caller's.
+			Engine::projectJournal()->setJournalling(true);
+			ControlRegistry::instance()->invoke(QStringLiteral("app.update_check_set"), changes);
+			Engine::projectJournal()->setJournalling(false);
+		}
+	}
 
 	ConfigManager::inst()->setValue("tooltips", "disabled",
 					QString::number(!m_tooltips));

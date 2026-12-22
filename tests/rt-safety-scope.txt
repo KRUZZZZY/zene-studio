@@ -57,6 +57,8 @@ src/core/EffectChain.cpp	EffectChain::processThroughGraph	the routing-graph rend
 include/AutomatableModel.h	AutomatableModel::incrementPeriodCounter	called at the end of STAGE 3: advances the automation period counter on the audio thread (inline definition in this header)
 src/core/Controller.cpp	Controller::triggerFrameCounter	called at the end of STAGE 3: advances every controller's frame counter on the audio thread
 src/core/EnvelopeAndLfoParameters.cpp	EnvelopeAndLfoParameters::LfoInstances::trigger	called at the end of STAGE 3: the per-period LFO trigger on the audio thread (EnvelopeAndLfoParameters::instances()->trigger())
+src/core/EnvelopeAndLfoParameters.cpp	EnvelopeAndLfoParameters::LfoInstances::reset	called from Song::processNextBuffer at the start of the song, which is STAGE 0 on the audio thread: it marks the reset on the frame counter instead of walking the LFO list
+src/core/EnvelopeAndLfoParameters.cpp	EnvelopeAndLfoParameters::lfoFrame	the audio path's LFO phase, read per period from fillLfoLevel and updateLfoShapeData: two relaxed counter loads and no lock
 src/core/EnvelopeAndLfoParameters.cpp	EnvelopeAndLfoParameters::fillLevel	the envelope/LFO level fill of an instrument's sound shaping, called from InstrumentSoundShaping on the audio thread; it reads the published parameter snapshot and must not lock
 src/core/EnvelopeAndLfoParameters.cpp	EnvelopeAndLfoParameters::fillLfoLevel	the LFO part of the level fill, reached from fillLevel on the audio thread
 src/core/EnvelopeAndLfoParameters.cpp	EnvelopeAndLfoParameters::lfoShapeSample	the LFO shape sample, reached from updateLfoShapeData on the audio thread
@@ -135,6 +137,8 @@ src/tracks/SampleTrack.cpp	activeTakeForPlayback	the clip scheduler's active-tak
 plugins/CarlaBase/Carla.cpp	CarlaInstrument::playImpl	Carla's per-period audio callback stages queued events and calls the native process function
 plugins/CarlaBase/Carla.cpp	CarlaInstrument::handleMidiEvent	MIDI may arrive on the audio thread, GUI or input thread; this producer only publishes a fixed-size event
 plugins/CarlaBase/CarlaMidiHandoff.h	*	all helper methods run on the render path or MIDI producer path and must stay allocation-free and lock-free
+plugins/CarlaBase/CarlaRenderBuffers.h	CarlaRenderBuffers::prepare	cluster new-p10-545: the render path clears the instrument's preallocated planes once per period; it must not allocate, free, lock or grow anything (the constructor, which does allocate, runs on the control thread and is deliberately outside this declared path)
+plugins/CarlaBase/CarlaRenderBuffers.h	CarlaRenderBuffers::render	cluster new-p10-545: the whole render step of CarlaInstrument::playImpl() runs on the render path with a fixed few pointers of stack whatever the period is; it must not allocate, free, lock or grow anything
 include/MidiHandoffQueue.h	MidiHandoffQueue::push	Carla's any-thread MIDI producers publish fixed-size events through this bounded queue
 include/MidiHandoffQueue.h	MidiHandoffQueue::pop	Carla's audio callback takes the oldest queued event through this bounded queue
 include/MidiHandoffQueue.h	MidiHandoffQueue::consumed	Carla's audio callback checks the queue position when placing overflow cuts
@@ -152,6 +156,7 @@ src/core/midi/MpeStreamSnapshot.cpp	MpeStreamSnapshot::release	Q050-016: a NoteP
 src/core/midi/MpeStreamSnapshot.cpp	MpeStreamSnapshot::retire	Q050-016: release() pushes a snapshot whose last reference the audio thread dropped onto the lock-free retire list
 src/core/MpeExpressionStreamPlayback.cpp	NotePlayHandle::scheduleMpeExpressionStream	Q050-016: NotePlayHandle::play calls it every period on the audio thread to send the stream points that fall in the period
 src/core/MpeExpressionStreamPlayback.cpp	NotePlayHandle::scheduleMpeStreamAxis	Q050-016: scheduleMpeExpressionStream's per-axis walk, on the audio thread
+src/core/MpeExpressionStreamPlayback.cpp	mpeStreamPointFrame	new-p20-83: the tick-to-frame mapping scheduleMpeStreamAxis() runs on every point it examines, on the audio thread
 plugins/Watsyn/Watsyn.cpp	WatsynInstrument::playNoteImpl	Watsyn's per-note render path on the audio thread: the note state lives in the note handle's own storage, so a note start must not allocate
 plugins/Watsyn/Watsyn.cpp	WatsynInstrument::claimWave	called from WatsynInstrument::playNoteImpl on the audio thread: pins the wavetable snapshot the note renders with
 plugins/Watsyn/Watsyn.cpp	WatsynVoice::renderOutput	called from WatsynInstrument::playNoteImpl on the audio thread: renders the note's oscillators into the note's own buffer
@@ -164,6 +169,10 @@ plugins/Watsyn/Watsyn.cpp	WatsynInstrument::deleteNotePluginData	called when a W
 # (the note path took that mutex with a blocking lock() until the queue existed).
 plugins/Vestige/Vestige.cpp	VestigeInstrument::handleMidiEvent	MIDI may arrive on the audio thread (the note path), the GUI thread or the input thread; this producer only publishes a fixed-size event into the bounded hand-off queue
 plugins/Vestige/Vestige.cpp	VestigeInstrument::processImpl	VeSTige's per-period render path: it drains the queued events into the plug-in and calls the plug-in's process
+plugins/Vestige/Vestige.cpp	VestigeInstrument::discardPendingMidi	processImpl() calls it on the render thread when no VST is loaded, so MIDI queued for no plug-in is dropped instead of reaching the next one (cluster new-p15-232)
+plugins/Vestige/Vestige.cpp	VestigeInstrument::produceMidi	handleMidiEvent()'s producer on the audio thread: it counts itself in flight, reads the gate and does a bounded push, two atomics and a fixed-size publish with no lock, allocation or logging (cluster new-p15-232)
+plugins/Vestige/Vestige.cpp	VestigeInstrument::closeMidiGate	shares the producer gate with produceMidi(); GUI-thread caller under m_pluginMutex that closes the gate and waits for the producers in flight (cluster new-p15-232)
+plugins/Vestige/Vestige.cpp	VestigeInstrument::publishLoadedPlugin	shares the producer gate with produceMidi(); GUI-thread caller under m_pluginMutex that opens the gate once a loaded plug-in is published (cluster new-p15-232)
 # --- Q050-037: the automation read paths the pre-first contract changed ---------
 # Both are reached from Song::processNextBuffer on the audio thread. They add no
 # allocation, container growth or lock of their own: the clip read and its one
@@ -193,3 +202,10 @@ plugins/GigPlayer/GigPlayer.cpp	GigInstrument::clearNotes	drops every playing no
 plugins/GigPlayer/GigPlayer.cpp	GigInstrument::addSamples	attaches one voice per matching region of the file to a note: the voices and their resamplers are built by the control thread, so this only links prepared objects
 plugins/GigPlayer/GigPlayer.cpp	GigInstrument::deleteNotePluginData	requests the release of a note from another thread: one atomic store into a published slot, then the audio thread picks it up
 plugins/Watsyn/WatsynParamHandoff.h	WatsynParamHandoff::read	called from WatsynVoice::renderOutput on the audio thread: takes the published oscillator parameters once per rendered period, so it must not allocate or lock
+plugins/CarlaVst2/CarlaVst2.cpp	CarlaVst2Instrument::playImpl	Q050-481.1: a VST2-through-Carla instrument's period, called from STAGE 1 via InstrumentPlayHandle; it only reads the render worker's ring (Carla is never called here)
+plugins/CarlaVst2/CarlaVst2Renderer.cpp	Renderer::read	Q050-481.1: the audio thread's half of the VST2 render ring: two atomics and a frame copy, or silence; it never waits (Q050-481.2 review r1: an export waits for the worker between periods, offlinerender::waitForAll)
+plugins/CarlaVst2/CarlaVst2Renderer.cpp	Renderer::take	Q050-481.2: what Renderer::read and Renderer::process copy out of the ring on the audio thread: two atomics and a frame copy, or silence; it never waits, not even in an export
+plugins/CarlaVst2/CarlaVst2Renderer.cpp	Renderer::process	Q050-481.2: the audio thread's half of a VST2 effect's two rings: queues the period's input and takes the processed frames (atomics and copies only; Carla is never called here)
+plugins/CarlaVst2Effect/CarlaVst2Effect.cpp	CarlaVst2Effect::processImpl	Q050-481.2: a VST2-through-Carla effect's period, called by its effect chain on the audio thread; it only exchanges frames with the render worker (Renderer::process)
+src/core/InstrumentFunctions.cpp	InstrumentFunctionArpeggio::processNote	the arpeggio's per-note stage on the audio thread, called from InstrumentTrack::playNote for every note and period: it reads the track's sounding notes and creates the arpeggio's notes, so it may not allocate, free, lock or grow a container (cluster new-p12-94)
+src/core/InstrumentPlayHandle.cpp	InstrumentPlayHandle::play	the instrument's per-period stream on the audio thread, called from STAGE 1 through its play-handle job: it processes the track's queued notes before playing the instrument, so it may not allocate, free, lock or grow a container (cluster new-p12-95)

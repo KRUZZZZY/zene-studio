@@ -59,8 +59,11 @@
  *      mixer fader, the fx chains and the instrument tracks are the consumers
  *      that use it;
  *   2. a clip in a PATTERN has no single block timeline (its automation is
- *      re-read against the pattern's own tick grid), so `automation.ramp_set`
- *      refuses it typed rather than pretending;
+ *      re-read against the pattern's own tick grid) and is always rendered at
+ *      block precision, so `automation.ramp_set` refuses it the SAMPLE mode it
+ *      cannot render rather than pretending. It reports the clip as `block` and
+ *      answers a `block` request with changed:false - nothing to write, so
+ *      nothing to checkpoint and no undo step;
  *   3. a CubicHermite (tangent) clip is interpolated as one straight segment
  *      per tick inside the block: the curve's stored shape inside a tick is
  *      cubic and a ramp is piecewise linear, so a tangent-edited curve is
@@ -70,9 +73,17 @@
  *      it: the block then interpolates over the knot it did keep. The count is
  *      reported per parameter (`refused_knots` in automation.ramp_get) so the
  *      fallback is observable, never silent;
- *   5. a transport jump - loop wrap or seek - that lands inside a block is read
- *      with the ramp built for the block's start, so that block's remaining
- *      frames follow the old position's curve. The next block is exact again.
+ *   5. a loop wrap or a seek that lands inside a block is NOT a limit any more
+ *      (new-p11-66): a seek takes effect at the next stretch of the block (a tick
+ *      start) at its destination, and one made during the last stretch at the
+ *      next block. Song::rebaseAutomationRampsAfterJump() holds the models given
+ *      a ramp this block from the landing frame, by walking a list those
+ *      deliveries kept, without touching a clip; the destination curve is
+ *      spliced inside the per-tick read's existing clip lock
+ *      (Song::spliceAutomationRampLocked). A target with no ramp at the block
+ *      start gets the destination curve from the jump frame and keeps its
+ *      ordinary per-sample output before it. AutomationRampJumpTest covers wraps
+ *      and AutomationRampSeekTest covers seeks.
  */
 namespace lmms
 {

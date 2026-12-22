@@ -12,7 +12,9 @@
  * instances on one box are the release's stated use case, so they BOTH bind the
  * group port with SO_REUSEADDR and the kernel loops each send back to all of
  * them (IP_MULTICAST_LOOP). The same code reaches a LAN with no change: the
- * membership is joined on every interface (INADDR_ANY) and the group send
+ * membership is joined on every up IPv4 interface (one IP_ADD_MEMBERSHIP per
+ * interface address: INADDR_ANY alone joins only the kernel-chosen interface)
+ * and the group send
  * leaves by the system's default multicast interface.
  *
  * A platform without the POSIX datagram API gets the stub below, which reports
@@ -65,6 +67,8 @@
 #include <cerrno>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -78,10 +82,13 @@ namespace lmms
 namespace
 {
 
-//! The largest announcement this transport reads. A packet is ~250 bytes of
-//! JSON; anything larger is not one of ours and is read into the same bounded
-//! buffer and rejected by the model's decoder.
-constexpr int DatagramBufferBytes = 2048;
+//! The largest announcement this transport reads. It IS the model's publish
+//! budget (include/LinkSync.h, MaxDatagramBytes): the packet the model produces
+//! and the datagram this socket keeps are one number, so a packet the model
+//! considers publishable is one this transport can read back whole. A packet is
+//! ~250 bytes of JSON; anything larger than the budget is not one of ours and is
+//! read into the same bounded buffer and rejected by the model's decoder.
+constexpr int DatagramBufferBytes = link::MaxDatagramBytes;
 
 /*! How long the loopback probe may take to come back before this host is
  *  declared unable to RECEIVE an announcement. A host that can deliver one
@@ -117,7 +124,8 @@ QString socketFailure(const QString& what)
 class LinkUdpTransport : public QObject, public LinkPeerTransport
 {
 public:
-	explicit LinkUdpTransport(QObject* parent = nullptr) : QObject(parent) {}
+	LinkUdpTransport(QObject* parent, const LinkUdpTransportTestSeam* seam)
+		: QObject(parent), m_seam(seam) {}
 	~LinkUdpTransport() override { stop(); }
 
 	LinkUdpTransport(const LinkUdpTransport&) = delete;
@@ -129,6 +137,13 @@ public:
 		{
 			return true;
 		}
+		/* A probe belongs to ONE attempt, so clear the previous one BEFORE the
+		 * first step that can fail. Without this, a start that returns false in
+		 * socket() or in configure() - at bind() or the group join, both before
+		 * measureLoopback() records anything - leaves the last attempt's
+		 * measurement in place, and link.get_state reports that start's
+		 * transportProbeDelivered as this one's (cluster new-p17-86). */
+		m_probe = LoopbackProbe();
 		const int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
 		if (fd < 0)
 		{
@@ -158,6 +173,10 @@ public:
 			::close(m_fd);
 			m_fd = -1;
 		}
+		/* The measurement ended with the socket: a stopped transport has no
+		 * delivery receipt to report, so the report says nobody measured rather
+		 * than repeating the last start that worked. */
+		m_probe = LoopbackProbe();
 		m_reason = QStringLiteral("not started (link.set_enabled starts it)");
 	}
 
@@ -181,12 +200,102 @@ public:
 	void setReceiver(Receiver receiver) override { m_receiver = std::move(receiver); }
 
 private:
+	/*! Join the group on the interface address \a ifaceAddress. */
+	static bool joinOnInterface(int fd, in_addr ifaceAddress)
+	{
+		ip_mreq membership{};
+		membership.imr_multiaddr.s_addr = ::inet_addr(link::DefaultGroup);
+		membership.imr_interface = ifaceAddress;
+		return ::setsockopt(fd, IPPROTO_IP, IP_ADD_MEMBERSHIP, &membership,
+			sizeof(membership)) == 0;
+	}
+
+	/*! Join the group on every up IPv4 interface address, except loopback
+	 *  (the kernel refuses loopback and loopback delivery does not need a
+	 *  membership) and the multicast address itself. A duplicate address on
+	 *  another interface is joined once. Returns the number of interfaces
+	 *  joined, or -1 when the interface list could not be read at all.
+	 *  INADDR_ANY would join only the one interface the kernel picks for the
+	 *  route to the group, so a peer reachable only through a secondary
+	 *  interface would never be heard (new-p10-213). */
+	static int joinEveryInterface(int fd)
+	{
+		ifaddrs* addresses = nullptr;
+		if (::getifaddrs(&addresses) != 0)
+		{
+			return -1;
+		}
+		int joined = 0;
+		for (const ifaddrs* entry = addresses; entry != nullptr; entry = entry->ifa_next)
+		{
+			if (joinableAddress(entry, addresses) && joinOnInterface(fd, ipv4Of(entry)))
+			{
+				++joined;
+			}
+		}
+		::freeifaddrs(addresses);
+		return joined;
+	}
+
+	//! The IPv4 address of \a entry (its caller has checked the family).
+	static in_addr ipv4Of(const ifaddrs* entry)
+	{
+		return reinterpret_cast<const sockaddr_in*>(entry->ifa_addr)->sin_addr;
+	}
+
+	/*! True when \a entry is an up IPv4 interface the group should be joined
+	 *  on: not loopback, not the group address itself, and not an address an
+	 *  earlier entry already joined. */
+	static bool joinableAddress(const ifaddrs* entry, const ifaddrs* all)
+	{
+		if (entry->ifa_addr == nullptr || (entry->ifa_flags & IFF_UP) == 0
+			|| entry->ifa_addr->sa_family != AF_INET)
+		{
+			return false;
+		}
+		const in_addr address = ipv4Of(entry);
+		if (address.s_addr == htonl(INADDR_LOOPBACK)
+			|| address.s_addr == ::inet_addr(link::DefaultGroup))
+		{
+			return false;
+		}
+		return !seenBefore(entry, all, address);
+	}
+
+	//! True when an entry before \a entry already carries \a address. */
+	static bool seenBefore(const ifaddrs* entry, const ifaddrs* all, in_addr address)
+	{
+		for (const ifaddrs* seen = all; seen != entry; seen = seen->ifa_next)
+		{
+			if (seen->ifa_addr != nullptr && seen->ifa_addr->sa_family == AF_INET
+				&& ipv4Of(seen).s_addr == address.s_addr)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
 	/*! Bind the group port and join the group on \a fd. \a why receives the
 	 *  failing step's reason when it is not null. ONE definition: the real
 	 *  socket and the probe socket below must be configured identically, or the
-	 *  measurement would be of a different socket than the one that travels. */
-	static bool joinGroup(int fd, QString* why)
+	 *  measurement would be of a different socket than the one that travels.
+	 *
+	 *  With a test seam (LinkUdpTransportTestSeam) the outcome is the seam's and
+	 *  no socket is touched, which is how the receipt lifecycle is driven without
+	 *  owning the session port. */
+	bool joinGroup(int fd, QString* why)
 	{
+		if (m_seam != nullptr)
+		{
+			if (m_seam->socketSetupSucceeds) { return true; }
+			if (why != nullptr)
+			{
+				*why = QStringLiteral("bind(%1): refused by the test seam, so no socket was touched")
+					.arg(endpointString());
+			}
+			return false;
+		}
 		int on = 1;
 		/* Two instances on ONE host both bind this port, so SO_REUSEADDR is
 		 * required rather than tidy. macOS and the BSDs want SO_REUSEPORT for
@@ -208,20 +317,24 @@ private:
 			}
 			return false;
 		}
-		ip_mreq membership{};
-		membership.imr_multiaddr.s_addr = ::inet_addr(link::DefaultGroup);
-		// INADDR_ANY: join on every interface, so the same build works for two
-		// instances on one box and for peers on a LAN.
-		membership.imr_interface.s_addr = htonl(INADDR_ANY);
-		if (::setsockopt(fd, IPPROTO_IP, IP_ADD_MEMBERSHIP, &membership,
-				sizeof(membership)) != 0)
+		// Join the group on EVERY up interface, so the same build works for
+		// two instances on one box and for peers on a LAN. INADDR_ANY would
+		// join only the kernel-chosen interface; a peer reachable only through
+		// a secondary interface would then never be heard. When no per-
+		// interface join succeeds, fall back to the one INADDR_ANY join so a
+		// host with a single usable interface behaves exactly as before.
+		if (joinEveryInterface(fd) <= 0)
 		{
-			if (why != nullptr)
+			const in_addr any{htonl(INADDR_ANY)};
+			if (!joinOnInterface(fd, any))
 			{
-				*why = socketFailure(QStringLiteral("IP_ADD_MEMBERSHIP(%1)")
-					.arg(QString::fromLatin1(link::DefaultGroup)));
+				if (why != nullptr)
+				{
+					*why = socketFailure(QStringLiteral("IP_ADD_MEMBERSHIP(%1)")
+						.arg(QString::fromLatin1(link::DefaultGroup)));
+				}
+				return false;
 			}
-			return false;
 		}
 		return true;
 	}
@@ -239,16 +352,34 @@ private:
 	 *
 	 *  bind() and IP_ADD_MEMBERSHIP() succeeding says nothing about this: a
 	 *  host can accept both and still deliver nothing, which is why the probe
-	 *  exists and why `available()` is derived from its verdict. */
+	 *  exists and why `available()` is derived from its verdict.
+	 *
+	 *  The RESULT is recorded here, once, for the real socket pair and for a test
+	 *  seam alike: only where the verdict comes from differs, so a seam-driven
+	 *  attempt lands in the same four fields a real one does. */
 	bool measureLoopback(int fd)
 	{
 		m_probe = LoopbackProbe();
 		m_probe.attempted = true;
 		m_probe.boundMs = LoopbackProbeBoundMs;
 
+		int elapsedMs = 0;
+		const bool delivered = m_seam != nullptr ? m_seam->probeDelivered
+			: measureOnSockets(fd, &elapsedMs);
+		m_probe.delivered = delivered;
+		m_probe.elapsedMs = delivered ? elapsedMs : -1;
+		return delivered;
+	}
+
+	/*! The real measurement: open the SECOND socket, send one probe datagram from
+	 *  \a fd to the group and require it to arrive here inside the bound.
+	 *  \a elapsedMs receives the arrival time when one arrived. */
+	bool measureOnSockets(int fd, int* elapsedMs)
+	{
 		const int probeFd = ::socket(AF_INET, SOCK_DGRAM, 0);
 		if (probeFd < 0)
 		{
+			// No bound was ever waited: say so rather than claiming the whole one.
 			m_probe.boundMs = 0;
 			return false;
 		}
@@ -275,8 +406,7 @@ private:
 			// announcement, which is a peer: keep waiting for ours.
 			delivered = QByteArray(buffer, static_cast<int>(read)) == LoopbackProbePayload;
 		}
-		m_probe.delivered = delivered;
-		m_probe.elapsedMs = delivered ? static_cast<int>(clock.elapsed()) : -1;
+		if (delivered) { *elapsedMs = static_cast<int>(clock.elapsed()); }
 		::close(probeFd);
 		return delivered;
 	}
@@ -351,6 +481,9 @@ private:
 	sockaddr_in m_group{};
 	//! The receive measurement `available()` is derived from (start()).
 	LoopbackProbe m_probe;
+	//! Test-only: the socket outcomes a seam drives (LinkUdpTransportTestSeam).
+	//! Null in the product, which is what runs the real socket code above.
+	const LinkUdpTransportTestSeam* m_seam = nullptr;
 };
 
 #else // Q_OS_WIN and anything else without the POSIX datagram API
@@ -361,7 +494,9 @@ private:
 class LinkUdpTransport : public QObject, public LinkPeerTransport
 {
 public:
-	explicit LinkUdpTransport(QObject* parent = nullptr) : QObject(parent) {}
+	//! The seam is accepted and ignored: this platform has no probe to drive, and
+	//! the report must never claim a measurement it did not make.
+	LinkUdpTransport(QObject* parent, const LinkUdpTransportTestSeam*) : QObject(parent) {}
 
 	bool start() override { return false; }
 	void stop() override {}
@@ -381,9 +516,9 @@ public:
 
 } // namespace
 
-LinkPeerTransport* createLinkUdpTransport(QObject* parent)
+LinkPeerTransport* createLinkUdpTransport(QObject* parent, const LinkUdpTransportTestSeam* seam)
 {
-	return new LinkUdpTransport(parent);
+	return new LinkUdpTransport(parent, seam);
 }
 
 } // namespace lmms

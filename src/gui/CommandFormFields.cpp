@@ -46,6 +46,7 @@
 #include "Clip.h"
 #include "CommandForm.h"
 #include "CommandMetadata.h"
+#include "ControlDeviceSupport.h"
 #include "ControlVocabulary.h"
 #include "Engine.h"
 #include "Mixer.h"
@@ -139,6 +140,17 @@ QList<Reference> mixerChannels()
 	for (int i = 0; i < mixer->numChannels(); ++i)
 	{
 		out.append({control::channelIdOf(mixer->mixerChannel(i)), mixer->mixerChannel(i)->m_name});
+	}
+	return out;
+}
+
+//! Q050-055.2: `format: device` - the catalogue's loadable devices, by name, so nobody has to know a dev-<n>.
+QList<Reference> loadableDevices()
+{
+	QList<Reference> out;
+	for (const ControlDeviceEntry& entry : controlDeviceCatalogue())
+	{
+		if (entry.loadable) { out.append({control::deviceId(entry.number), entry.displayName}); }
 	}
 	return out;
 }
@@ -470,11 +482,7 @@ bool writeChoice(QComboBox* box, const QJsonValue& value)
 	{
 		const QVariant data = box->itemData(i);
 		const bool blank = !data.isValid();
-		if (blank ? value.isUndefined() || value.isNull() : data.toJsonValue() == value)
-		{
-			box->setCurrentIndex(i);
-			return true;
-		}
+		if (blank ? value.isUndefined() || value.isNull() : data.toJsonValue() == value) { box->setCurrentIndex(i); return true; }
 	}
 	return false;
 }
@@ -510,6 +518,7 @@ Editor makeEditor(QWidget* parent, const QString& id, const QString& key, const 
 	{
 		return single(withKind(new QKeySequenceEdit(parent), Kind::Keys));
 	}
+	if (spec.value(QStringLiteral("format")).toString() == QStringLiteral("device")) { return single(pickEditor(parent, loadableDevices())); }
 	if (const QList<Reference> references = referencesFor(key, spec); !references.isEmpty())
 	{
 		return single(pickEditor(parent, references));
@@ -539,9 +548,13 @@ bool readValue(const QWidget* editor, const QJsonObject& spec, QJsonValue* value
 }
 
 //! The JSON types a schema type can have, so a value is checked without guessing its type again.
+//! An integer is a JSON number with no fraction: an integer field reads its text back with
+//! toLongLong(), so a fractional number written into it could never be read back - it is not of
+//! that type. A whole number is an integer however JSON spells it (3 and 3.0 alike).
 bool isOfType(const QJsonValue& value, const QString& type)
 {
-	if (type == QStringLiteral("integer") || type == QStringLiteral("number")) { return value.isDouble(); }
+	if (type == QStringLiteral("integer")) { return itemMatchesType(value, type); }
+	if (type == QStringLiteral("number")) { return value.isDouble(); }
 	if (type == QStringLiteral("boolean")) { return value.isBool(); }
 	if (type == QStringLiteral("array")) { return value.isArray(); }
 	if (type == QStringLiteral("object")) { return value.isObject(); }
@@ -549,14 +562,25 @@ bool isOfType(const QJsonValue& value, const QString& type)
 	return true;  // a type the form does not constrain (a raw blob, a path)
 }
 
+//! Whether @a text names the key sequence it is meant to be: a blank is the field's blank, and every
+//! key Qt parsed must be named in the sequence's own portable text. Qt keeps a null key for a token
+//! it cannot read, so "not a key" parses to one empty key and "Ctrl+K, Bogus" to two, the second empty.
+bool namesKeySequence(const QString& text)
+{
+	const QKeySequence keys = QKeySequence::fromString(text.trimmed(), QKeySequence::PortableText);
+	return keys.toString(QKeySequence::PortableText).split(QStringLiteral(", "), Qt::SkipEmptyParts).size() == keys.count();
+}
+
 //! Whether @a value is what @a editor (spec @a spec) can be read back as: a choice needs its value
-//! offered, any other editor holds its field's own type - a plain list and raw JSON are typed
-//! "array"/"object" by the schema, so the same check covers them. Bounds are collect()'s business
-//! (a field may hold an out-of-range number, so the user can correct it).
+//! offered, a shortcut a key sequence Qt can read back (a value that names none reads back blank),
+//! any other editor holds its field's own type - a plain list and raw JSON are typed "array"/"object"
+//! by the schema, so the same check covers them. Bounds are collect()'s business (a field may hold an
+//! out-of-range number, so the user can correct it).
 bool fitsEditor(QWidget* editor, const QJsonObject& spec, const QJsonValue& value)
 {
 	if (value.isUndefined()) { return true; }  // a blank field holds Undefined, which readValue answers
 	if (kindOf(editor) == Kind::Choice) { return true; }  // writeChoice answers whether the value is offered
+	if (kindOf(editor) == Kind::Keys && value.isString() && !namesKeySequence(value.toString())) { return false; }
 	return isOfType(value, schemaType(spec));
 }
 

@@ -27,8 +27,11 @@
 
 #include <QString>
 
+#include <functional>
+
 #include "lmms_export.h"
 
+class QDialog;
 class QJsonObject;
 class QMenu;
 
@@ -41,9 +44,15 @@ namespace lmms::gui
 {
 
 /*! For an instrument or sample track's operations menu, Freeze track and Bounce in place queue a
- *  cancellable child render shown in the task indicator; Unfreeze applies immediately. Other track
+ *  cancellable child render shown in the task indicator; Unfreeze applies immediately; an unfrozen track
+ *  also gets Freeze several tracks... (openBatchFreezeDialog, freeze.tracks). Other track
  *  types get nothing. */
 LMMS_EXPORT void addTrackRenderActions(QMenu* menu, Track* track);
+
+/*! Q050-327: the dialog behind the track menu's "Freeze several tracks...": every unfrozen instrument or
+ *  sample track as a checkable row (@a preselected ticked), and Freeze - enabled from two ticks on - sends
+ *  freeze.tracks, the command an agent sends. Opened non-modally (QDialog::open) and deleted on close. */
+LMMS_EXPORT QDialog* openBatchFreezeDialog(Track* preselected);
 
 /*! KNOWN-LIMITATIONS "DAWproject import / export has no interface": File menu items Import
  *  DAWproject... and Export DAWproject... (dawproject.import / dawproject.export), each through a
@@ -54,6 +63,24 @@ LMMS_EXPORT void addDawProjectActions(QMenu* fileMenu);
  *  everything in the container as written: one line per entry of the reply's `deviations`. Empty
  *  when the container was clean. */
 LMMS_EXPORT QString dawProjectImportNotice(const QJsonObject& result);
+
+/*! The text the Export DAWproject action shows after an export that wrote its file but could not carry
+ *  every clip of the session: how many audio clips (and automation clips) the file omits, from the
+ *  reply's `loss` object. Empty when nothing was left out. */
+LMMS_EXPORT QString dawProjectExportNotice(const QJsonObject& result);
+
+/*! A seam for driving the DAWproject File actions without a human: a test or driver can answer the file
+ *  dialog and have the notice shown as a real dialog even in an unattended (offscreen) run, where the
+ *  notice is otherwise only logged. A default-constructed value is the shipped behaviour. */
+struct DawProjectMenuHooks
+{
+	//! Answers the Import / Export file dialog with a path (empty = cancelled); unset = the real QFileDialog.
+	std::function<QString(const QString& title)> chooseFile;
+	//! Show the notice as a QMessageBox even when isUnattendedRun().
+	bool forceDialogs = false;
+};
+
+LMMS_EXPORT void setDawProjectMenuHooks(const DawProjectMenuHooks& hooks);
 
 } // namespace lmms::gui
 

@@ -104,8 +104,21 @@ struct ProjectAssetScan
 	//! "mmp" (plain XML) or "mmpz" (the same XML, qCompress'd).
 	QString format;
 	QVector<ProjectAssetReference> references;
+	//! sha256 over the project's INLINE media, in document order, one line per
+	//! element ("<tag>\t<src>\t<sha256 of the inline text>\n"). Empty when the
+	//! project carries none, so a project without inline media digests exactly as
+	//! it did before that content entered the digest.
+	//!
+	//! It exists because inline media is in NO file: `<sampleclip src="">` names
+	//! no path (SampleClip::saveSettings writes `data` only then), so it is not a
+	//! reference and its bytes reached neither `references` nor digestOf(). Two
+	//! projects whose embedded samples differ - and whose embeddedCount is the
+	//! same 1 - therefore digested identically.
+	QString embeddedMediaSha256;
 	//! sha256 over the reference set in document order, one line per reference
-	//! ("<tag>\t<raw>\t<sha256|embedded|unhashed|missing>\n"). Two projects whose
+	//! ("<tag>\t<raw>\t<sha256|embedded|unhashed|missing>\n"), followed - only when
+	//! the project carries inline media - by one `embedded` line holding
+	//! `embeddedMediaSha256`. Two projects whose
 	//! media is byte-identical have the same digest whatever the projects are named.
 	//! "unhashed" is a reference that is on disk but not hashed (this verb hashes
 	//! nothing, and project.hash_assets leaves an over-cap file unhashed); it is
@@ -149,6 +162,17 @@ struct ProjectAssetRelink
  *  quietly hashed for a while and then not. */
 constexpr int MaxProjectAssetReferences = 10000;
 constexpr qint64 MaxProjectAssetHashBytes = 1024LL * 1024LL * 1024LL;
+
+/*! The most ONE hash command may read in total, across every DISTINCT file it hashes.
+ *  The per-file cap above bounds one read; on its own it still permits 10,000 references
+ *  x 1 GiB of work in one call, and the command runs on the caller's (UI) thread. A
+ *  repeated reference is hashed once (the command caches by resolved file identity), and
+ *  this second bound stops a project with thousands of distinct large files from blocking
+ *  the caller for an unbounded time. References past it are reported unhashed with the
+ *  reason - the same reported state an over-cap file has - so the command still answers
+ *  instead of failing. Four full-cap stems fit; media beyond that is not hashed in this
+ *  call. */
+constexpr qint64 MaxProjectAssetTotalHashBytes = 4LL * 1024LL * 1024LL * 1024LL;
 
 /*! The largest project file these verbs read, and the largest expanded document
  *  they will inflate from a .mmpz. Same bound, same reason, and the same
@@ -217,12 +241,22 @@ LMMS_EXPORT bool controlHashProjectAssets(const QString& projectPath, ProjectAss
  *  \a dryRun reports what would change and writes nothing.
  *
  *  The document is re-serialised with the product's own serialiser
- *  (QDomDocument::save(stream, 2)) and the `<!DOCTYPE ...>` line is dropped at
- *  the output boundary, exactly as DataFile::write drops it
- *  (src/core/DataFile.cpp:330-350). Unlike a project.save this does NOT rename
+ *  (QDomDocument::save(stream, 2)) after the document type declaration, if the
+ *  file has one, is left out by NODE (the other top-level nodes are copied into
+ *  a fresh document), so text that merely looks like `<!DOCTYPE` - inside a CDATA
+ *  section or comment - is never touched. (DataFile::write still drops it by
+ *  line, src/core/DataFile.cpp:842-860.) Unlike a project.save this does NOT rename
  *  the root element to `zene-project` and does NOT touch the creator
  *  attributes: a relink is not a save, and a legacy root that is renamed here
  *  would be a change the caller did not ask for.
+ *
+ *  Refuses - writing nothing, in a dry run too - when the re-serialised
+ *  document, expanded or as stored, would exceed the document size cap
+ *  (documentSizeCap(), defaulting to MaxProjectAssetDocumentBytes and lowered
+ *  only under LMMS_TESTING by ZENE_TEST_PROJECT_ASSET_DOCUMENT_BYTES): the same
+ *  bound the read half refuses at, so a relink never writes a project its own
+ *  reader would refuse to open again. On such a refusal the produced bytes and
+ *  hash in the result are cleared.
  */
 LMMS_EXPORT bool controlRelinkProjectAsset(const QString& projectPath, const QString& from,
 	const QString& to, const QString& expectSha256, bool dryRun, ProjectAssetRelink* out,

@@ -87,6 +87,12 @@ public:
 	//! (SPEC-slide-notes D-3 per-instrument opt-out).
 	virtual bool supportsSlideNotes() const { return true; }
 
+	//! Q050-311: whether this per-note instrument turns MPE channel pressure and
+	//! CC74 into sound ITSELF (through handleMidiEvent). The built-ins do not, so
+	//! the track applies MpeSynthExpression to their notes; an instrument that
+	//! returns true is left to its own mapping, so the axes are not applied twice.
+	virtual bool appliesMpeExpressionItself() const { return false; }
+
 	// if the plugin doesn't play each note, it can create an instrument-
 	// play-handle and re-implement this method, so that it mixes its
 	// output buffer only once per audio engine period
@@ -111,6 +117,15 @@ public:
 	{
 		playNoteImpl(noteToPlay, out);
 	}
+
+	//! Test-only observation point on an instrument's per-voice render workspace (cluster
+	//! new-p20-86). An instrument that leases such a workspace from a fixed pool reports, once
+	//! per voice callback and after the lease attempt, whether it obtained one - so a test can
+	//! hold every lease and drive the exhaustion path deterministically instead of racing for it.
+	//! Production installs no probe. The render path costs one atomic load and a branch.
+	using VoiceScratchProbe = void (*)(bool leased);
+	static void setVoiceScratchProbeForTesting(VoiceScratchProbe probe);
+	static VoiceScratchProbe voiceScratchProbe() noexcept;
 
 	// needed for deleting plugin-specific-data of a note - plugin has to
 	// cast void-ptr so that the plugin-data is deleted properly
@@ -245,6 +260,15 @@ public:
 	//! placeholder (its module, or the plug-in binary a VST/VST3/CLAP wrapper hosts, is not available).
 	//! The track then keeps the file's original instrument XML and writes it back on save.
 	virtual QString unavailableReason() const { return {}; }
+
+	/*! Q050-018 (cluster new-p17-199): whether the XML the track kept from the project file may still stand
+	 *  in for the live instrument when the project is saved. True only while this session has never been
+	 *  able to use the instrument: once it worked, what the user changed afterwards is the better record,
+	 *  so a later failure must not bring the load-time snapshot back over those edits. `unavailableReason()`
+	 *  keeps answering for the CURRENT state either way (it is what the missing-device notice shows).
+	 *  The default - a reason that never clears means a placeholder that stays - is exactly the behaviour
+	 *  every instrument had before this question existed. */
+	virtual bool keepPlaceholderOnSave() const { return !unavailableReason().isEmpty(); }
 
 	inline InstrumentTrack * instrumentTrack() const
 	{

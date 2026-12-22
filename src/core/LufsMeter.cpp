@@ -25,6 +25,7 @@
 #include "LufsMeter.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 
@@ -36,6 +37,14 @@ namespace
 
 //! pi, so this file does not depend on a platform's M_PI macro.
 constexpr double Pi = 3.14159265358979323846;
+
+#ifdef LMMS_TESTING
+//! Histogram scans performed since the process started (test seam only).
+std::atomic<std::uint64_t> histogramScansForTesting{0};
+#define LMMS_COUNT_HISTOGRAM_SCAN() histogramScansForTesting.fetch_add(1, std::memory_order_relaxed)
+#else
+#define LMMS_COUNT_HISTOGRAM_SCAN() ((void)0)
+#endif
 
 //! Recommendation ITU-R BS.1770-4, Annex 2 ("Guidelines for accurate
 //! measurement of true-peak level"): the published order-48, 4-phase FIR
@@ -318,6 +327,7 @@ float LufsMeter::gatedLoudness() const
 {
 	// Absolute gate: every bin above bin 0 (binIndex() already applied the
 	// gate exactly when the block was added).
+	LMMS_COUNT_HISTOGRAM_SCAN();
 	double energy = 0.0;
 	std::uint64_t count = 0;
 	for (int index = 1; index <= LastBinIndex; ++index)
@@ -362,7 +372,7 @@ float LufsMeter::truePeakDbtp() const
 	double peak = 0.0;
 	for (ch_cnt_t channel = 0; channel < m_channelCount; ++channel)
 	{
-		peak = std::max(peak, m_truePeak[channel].peak);
+		peak = std::max(peak, std::max(m_truePeak[channel].peak, m_truePeak[channel].flushedPeak));
 	}
 	return peak > 0.0 ? static_cast<float>(20.0 * std::log10(peak)) : MinusInfinity;
 }
@@ -382,6 +392,7 @@ bool LufsMeter::shortTermRelativeGate(float* threshold) const
 	// so every binned short-term window is a survivor of it.
 	constexpr float ShortTermRelativeGateLu = -20.0f;
 
+	LMMS_COUNT_HISTOGRAM_SCAN();
 	double energy = 0.0;
 	std::uint64_t count = 0;
 	for (int index = 1; index <= LastBinIndex; ++index)
@@ -409,32 +420,36 @@ float LufsMeter::shortTermSpreadAbove(float threshold) const
 
 	// Percentiles by COUNT, not by energy: LRA is a spread of LEVELS, so every
 	// surviving window weighs the same regardless of how loud it is.
-	const std::uint64_t lowTarget =
-		static_cast<std::uint64_t>(0.10 * static_cast<double>(surviving));
-	const std::uint64_t highTarget =
-		static_cast<std::uint64_t>(0.95 * static_cast<double>(surviving));
+	// Nearest-rank targets, ceil(p * surviving), in integer arithmetic so a
+	// mathematically exact multiple (95 of 100) cannot drift up to the next
+	// window through floating-point rounding: ceil(10%) is (n + 9) / 10 and
+	// ceil(95%) is (19n + 19) / 20. Both ranks are at least 1, so with a
+	// single surviving window both percentiles are that window. Flooring
+	// instead picks the 9th of 10 windows for the 95th percentile - and,
+	// with the old strictly-greater low scan, the 2nd for the 10th.
+	const std::uint64_t lowTarget = (surviving + 9) / 10;
+	const std::uint64_t highTarget = (19 * surviving + 19) / 20;
 
 	// The high percentile first: the low one must be found at or before it (one
 	// scan used to stop at the high bin, so a low bin past it never counted).
-	const int high = shortTermBinAtCount(threshold, highTarget, false, LastBinIndex);
+	const int high = shortTermBinAtCount(threshold, highTarget, LastBinIndex);
 	if (high < 0) { return MinusInfinity; }
-	const int low = shortTermBinAtCount(threshold, lowTarget, true, high);
+	const int low = shortTermBinAtCount(threshold, lowTarget, high);
 	if (low < 0) { return MinusInfinity; }
 	return binLoudness(high) - binLoudness(low);
 }
 
-int LufsMeter::shortTermBinAtCount(float threshold, std::uint64_t target, bool strictly,
-	int lastIndex) const
+int LufsMeter::shortTermBinAtCount(float threshold, std::uint64_t target, int lastIndex) const
 {
 	std::uint64_t seen = 0;
 	for (int index = 1; index <= lastIndex; ++index)
 	{
-		// An empty bin is never a percentile: with one surviving window the high
-		// target is 0, and the first bin past the gate would otherwise answer.
+		// An empty bin is never a percentile: it holds no window, so the
+		// running count cannot reach the (at least 1) target inside it.
 		const GatingBin& bin = m_shortTerm[index];
 		if (bin.count == 0 || binLoudness(index) <= threshold) { continue; }
 		seen += bin.count;
-		if (strictly ? seen > target : seen >= target) { return index; }
+		if (seen >= target) { return index; }
 	}
 	return -1;
 }
@@ -462,8 +477,18 @@ void LufsMeter::updateTruePeak(ch_cnt_t channel, sample_t value)
 	static_assert(std::size(TruePeakCoefficients) == TruePeakTaps, "true-peak table is not 12 taps per phase");
 
 	TruePeakState& state = m_truePeak[channel];
+	// A real sample after a flush means the stream did not end there: the
+	// flushed contribution was computed against assumed silence and no longer
+	// applies. The delay line was never polluted by the virtual padding, so
+	// discarding it leaves the causal history exactly as fed.
+	state.flushedPeak = 0.0;
 	state.line[state.writeIndex] = value;
+	state.peak = std::max(state.peak, interpolatedPeak(state.line, state.writeIndex, value));
+	state.writeIndex = (state.writeIndex + 1) % TruePeakTaps;
+}
 
+double LufsMeter::interpolatedPeak(const std::array<float, TruePeakTaps>& line, int writeIndex, sample_t value)
+{
 	// The un-interpolated sample is part of the maximum, so the meter can never
 	// under-read a peak-sample meter.
 	double peak = std::fabs(static_cast<double>(value));
@@ -472,14 +497,45 @@ void LufsMeter::updateTruePeak(ch_cnt_t channel, sample_t value)
 		double interpolated = 0.0;
 		for (int tap = 0; tap < TruePeakTaps; ++tap)
 		{
-			// state.writeIndex holds x[n]; tap k wants x[n-k].
+			// writeIndex holds x[n]; tap k wants x[n-k].
 			interpolated += TruePeakCoefficients[tap][phase]
-				* state.line[(state.writeIndex + TruePeakTaps - tap) % TruePeakTaps];
+				* line[(writeIndex + TruePeakTaps - tap) % TruePeakTaps];
 		}
 		peak = std::max(peak, std::fabs(interpolated));
 	}
-	state.peak = std::max(state.peak, peak);
-	state.writeIndex = (state.writeIndex + 1) % TruePeakTaps;
+	return peak;
 }
+
+void LufsMeter::flushTruePeak()
+{
+	// The interpolation phases centred on the last real samples are only
+	// reported once samples several taps later have passed through the delay
+	// line, so a stream that ends there never reports them. Run the same FIR
+	// over TruePeakTaps of zero padding - enough for every real sample to
+	// leave the line, after which every phase is exactly zero - on a scratch
+	// copy of each channel's line, and keep the largest magnitude seen. The
+	// real line and write index are untouched (see updateTruePeak()).
+	for (ch_cnt_t channel = 0; channel < m_channelCount; ++channel)
+	{
+		TruePeakState& state = m_truePeak[channel];
+		auto line = state.line;
+		int writeIndex = state.writeIndex;
+		double flushed = state.flushedPeak;
+		for (int step = 0; step < TruePeakTaps; ++step)
+		{
+			line[writeIndex] = 0.0f;
+			flushed = std::max(flushed, interpolatedPeak(line, writeIndex, 0.0f));
+			writeIndex = (writeIndex + 1) % TruePeakTaps;
+		}
+		state.flushedPeak = flushed;
+	}
+}
+
+#ifdef LMMS_TESTING
+std::uint64_t lufsMeterHistogramScansForTesting() noexcept
+{
+	return histogramScansForTesting.load(std::memory_order_relaxed);
+}
+#endif
 
 } // namespace lmms

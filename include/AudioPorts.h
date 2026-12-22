@@ -183,7 +183,10 @@ public:
 		ProcessStatus status;
 		if constexpr (settings.sampleFrameCompatible())
 		{
-			if (const auto dr = m_ap->directRouting())
+			// Q050-155.2: a direct pair the bus does not have (a narrower bus than the device's
+			// track channels) takes the normal path, which skips the pairs that are not there.
+			const auto dr = m_ap->directRouting();
+			if (dr && *dr < coreInOut.channelPairs())
 			{
 				// The "direct routing" optimization can be applied
 				status = processWithDirectRouting(coreInOut.trackChannelPair(*dr),
@@ -293,8 +296,12 @@ class AudioPorts
 	static_assert(Validate<settings>{}());
 
 public:
+	//! BUG-PORTFIXED: `settings.staticChannelCount()` tells the model that these counts are
+	//! the processor's own compile-time counts, so a project file cannot load others: the
+	//! buffer views, the process signature and the two-channel-only interleaved router are
+	//! all built around them. A processor with dynamic counts declares nothing here.
 	explicit AudioPorts(bool isInstrument, Model* parent = nullptr)
-		: AudioPortsModel{settings.inputs, settings.outputs, isInstrument, parent}
+		: AudioPortsModel{settings.inputs, settings.outputs, isInstrument, parent, settings.staticChannelCount()}
 	{
 	}
 
@@ -425,18 +432,28 @@ inline void AudioPortsRouter<settings>::send(
 	requires (!settings.interleaved)
 {
 	assert(m_ap->in().channelCount() != DynamicChannelCount);
+
+	// new-p14-405: clear the whole buffer before the zero-input guard below. An in-place processor
+	// reads its input from this same buffer, and a dynamic port layout can drop the runtime input
+	// count to zero while the outputs stay - the guard would then hand the processor the block routed
+	// last period instead of silence. The clear is bounded by the buffer's channel count, not by the
+	// runtime input count, because an in-place buffer is max(inputs, outputs) channels wide.
+	for (ch_cnt_t outChannel = 0; outChannel < out.channels(); ++outChannel)
+	{
+		std::fill_n(out.bufferPtr(outChannel), out.frames(), SampleT{});
+	}
+
 	if (m_ap->in().channelCount() == 0) { return; }
 
 	// Ignore all unused track channels for better performance
-	const auto inSizeConstrained = m_ap->trackChannelsUpperBound() / 2;
-	assert(inSizeConstrained <= in.channelPairs());
+	// Q050-155.2: and never past the bus the router was handed. A device's track channels (a hosted
+	// plug-in has as many as its widest side) can outnumber the bus's pairs - a 64-channel plug-in on a
+	// stereo mixer channel - and a pin on such a channel used to read past the bus's pair pointers.
+	const auto inSizeConstrained = std::min<ch_cnt_t>(m_ap->trackChannelsUpperBound() / 2, in.channelPairs());
 
 	for (ch_cnt_t outChannel = 0; outChannel < out.channels(); ++outChannel)
 	{
 		SampleT* outPtr = out.bufferPtr(outChannel);
-
-		// Zero the output buffer
-		std::fill_n(outPtr, out.frames(), SampleT{});
 
 		for (std::uint8_t inChannelPairIdx = 0; inChannelPairIdx < inSizeConstrained; ++inChannelPairIdx)
 		{
@@ -491,8 +508,8 @@ inline void AudioPortsRouter<settings>::receive(
 	if (m_ap->out().channelCount() == 0) { return; }
 
 	// Ignore all unused track channels for better performance
-	const auto inOutSizeConstrained = m_ap->trackChannelsUpperBound() / 2;
-	assert(inOutSizeConstrained <= inOut.channelPairs());
+	// Q050-155.2: never past the bus the router was handed (see send()).
+	const auto inOutSizeConstrained = std::min<ch_cnt_t>(m_ap->trackChannelsUpperBound() / 2, inOut.channelPairs());
 
 	/*
 	 * Routes processor audio to track channel pair and normalizes the result. For track channels
@@ -631,8 +648,10 @@ inline void AudioPortsRouter<settings>::send(
 	assert(m_ap->in().channelCount() == 2); // Interleaved routing only allows exactly 0 or 2 channels
 
 	// Ignore all unused track channels for better performance
-	const auto inSizeConstrained = m_ap->trackChannelsUpperBound() / 2;
-	assert(inSizeConstrained <= in.channelPairs());
+	// Q050-155.2: and never past the bus the router was handed. A device's track channels (a hosted
+	// plug-in has as many as its widest side) can outnumber the bus's pairs - a 64-channel plug-in on a
+	// stereo mixer channel - and a pin on such a channel used to read past the bus's pair pointers.
+	const auto inSizeConstrained = std::min<ch_cnt_t>(m_ap->trackChannelsUpperBound() / 2, in.channelPairs());
 	assert(out.data() != nullptr);
 
 	// Zero the output buffer
@@ -721,8 +740,8 @@ inline void AudioPortsRouter<settings>::receive(
 	assert(m_ap->out().channelCount() == 2); // Interleaved routing only allows exactly 0 or 2 channels
 
 	// Ignore all unused track channels for better performance
-	const auto inOutSizeConstrained = m_ap->trackChannelsUpperBound() / 2;
-	assert(inOutSizeConstrained <= inOut.channelPairs());
+	// Q050-155.2: never past the bus the router was handed (see send()).
+	const auto inOutSizeConstrained = std::min<ch_cnt_t>(m_ap->trackChannelsUpperBound() / 2, inOut.channelPairs());
 	assert(in.data() != nullptr);
 
 	/*

@@ -49,6 +49,8 @@
 
 #include <QtTest>
 
+#include <QDir>
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -60,8 +62,11 @@
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
 #include "ClipEdits.h"
+#include "ClipLinks.h"
 #include "Engine.h"
+#include "LinkedClipEdits.h"
 #include "MidiClip.h"
+#include "ProjectIds.h"
 #include "ProjectJournal.h"
 #include "Song.h"
 #include "Track.h"
@@ -122,6 +127,44 @@ MidiClip* midiClipOf(const QString& clipId)
 	return control::resolveMidiClip(clipId, &ref, &error);
 }
 
+//! The @a kind/@a controller lane of @a clip, or null when it has none.
+const ControllerLane* laneOf(const MidiClip* clip, ControllerKind kind, int controller)
+{
+	return clip == nullptr ? nullptr : clip->controllers().lane(kind, controller);
+}
+
+//! Whether @a clip's @a kind/@a controller lane is exactly @a points.
+bool laneEquals(const MidiClip* clip, ControllerKind kind, int controller,
+	const std::vector<ControllerPoint>& points)
+{
+	const ControllerLane* lane = laneOf(clip, kind, controller);
+	return lane != nullptr && lane->points == points;
+}
+
+//! Whether @a clip's lane still carries the audio thread's send cache: the last
+//! value sent and the tick it was sent at (playClipControllers resends only on a
+//! changed value or a jump, InstrumentTrackNotes.cpp).
+bool laneSendStateEquals(const MidiClip* clip, ControllerKind kind, int controller,
+	int lastSent, tick_t lastTick)
+{
+	const ControllerLane* lane = laneOf(clip, kind, controller);
+	return lane != nullptr && lane->lastSent == lastSent && lane->lastTick == lastTick;
+}
+
+//! The "@a clipId" entry of a transaction before-state's recorded group lanes.
+QJsonArray groupLaneBefore(const QJsonObject& before, const QString& clipId)
+{
+	for (const QJsonValue& entry : before.value(QStringLiteral("group")).toArray())
+	{
+		const QJsonObject member = entry.toObject();
+		if (member.value(QStringLiteral("clip")).toString() == clipId)
+		{
+			return member.value(QStringLiteral("points")).toArray();
+		}
+	}
+	return QJsonArray();
+}
+
 //! The @a index-th expression-carrying note's axes, as the surface reports them.
 QJsonObject expressionOfNote(ControlRegistry* registry, const QString& clipId, int index)
 {
@@ -131,6 +174,39 @@ QJsonObject expressionOfNote(ControlRegistry* registry, const QString& clipId, i
 	const QJsonArray notes = state.result.value(QStringLiteral("notes")).toArray();
 	if (index < 0 || index >= notes.size()) { return {}; }
 	return notes.at(index).toObject();
+}
+
+//! @a count unique clip-<n> ids, in order: a 'clips' argument of a given length.
+QJsonArray uniqueClipIds(int count)
+{
+	QJsonArray ids;
+	for (int i = 0; i < count; ++i) { ids.append(QStringLiteral("clip-%1").arg(i)); }
+	return ids;
+}
+
+//! The clip-link support header as the built tree sees it. A quadratic scan cannot
+//! be told from a linear one by its result, and timing it is flaky, so the reader's
+//! algorithmic contract is pinned as text - the shape RevisionTimelineTest uses for
+//! its own comparison-tag union.
+QString clipLinkSupportSource()
+{
+	const QString path = QDir(QCoreApplication::applicationDirPath())
+		.filePath(QStringLiteral("../../include/ControlClipLinkSupport.h"));
+	QFile file(path);
+	if (!file.open(QIODevice::ReadOnly)) { return QString(); }
+	return QString::fromUtf8(file.readAll());
+}
+
+//! The body of readClipList() in @a source, or an empty string when it is not there.
+QString readClipListBody(const QString& source)
+{
+	const int start = source.indexOf(QStringLiteral("inline bool readClipList("));
+	if (start < 0) { return QString(); }
+	const int bodyStart = source.indexOf(QLatin1Char('{'), start);
+	if (bodyStart < 0) { return QString(); }
+	const int bodyEnd = source.indexOf(QStringLiteral("\n}"), bodyStart);
+	if (bodyEnd <= bodyStart) { return QString(); }
+	return source.mid(bodyStart, bodyEnd - bodyStart);
 }
 
 } // namespace
@@ -253,6 +329,55 @@ private slots:
 			QJsonObject{{QStringLiteral("clips"), QJsonArray{QStringLiteral("clip-3"), QStringLiteral("clip-4")}}},
 			&out, &error));
 		QCOMPARE(out, QVector<QString>({QStringLiteral("clip-3"), QStringLiteral("clip-4")}));
+	}
+
+	// -----------------------------------------------------------------------
+	// 1c. the reader's bound, and the cost of reading one list
+	// -----------------------------------------------------------------------
+
+	/*! A 'clips' list past the reader's bound is refused, and refused BEFORE any
+	 *  id is read. The reader is the only per-entry work a client can amplify:
+	 *  the wire's request-line cap (ControlServer::MaxRequestLineBytes, 1 MiB)
+	 *  still fits tens of thousands of short ids in ONE request, and every id
+	 *  used to be compared against every earlier one. 8192 unique ids is the
+	 *  shape that does it; 64 is the shape a real group has, and it must still
+	 *  be read, so the bound cannot be met by refusing ordinary lists. */
+	void aClipListPastTheBoundIsRefusedBeforeAnyIdIsRead()
+	{
+		ControlResult error;
+		QVector<QString> out{QStringLiteral("clip-7")};
+		QVERIFY2(!control::cliplink::readClipList(
+			QJsonObject{{QStringLiteral("clips"), uniqueClipIds(8192)}}, &out, &error),
+			"a 'clips' list of 8192 unique ids was accepted: the reader has no size bound");
+		QCOMPARE(error.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY2(out == QVector<QString>{QStringLiteral("clip-7")},
+			"a refused over-long list wrote into the caller's vector");
+
+		// The other side of the same bound: a list a real group can hold is read.
+		ControlResult accepted;
+		QVector<QString> read;
+		QVERIFY2(control::cliplink::readClipList(
+			QJsonObject{{QStringLiteral("clips"), uniqueClipIds(64)}}, &read, &accepted),
+			qPrintable(accepted.errorMessage));
+		QCOMPARE(read.size(), 64);
+	}
+
+	/*! The duplicate check must cost the same for the first id as for the last:
+	 *  a scan of the ids already seen is quadratic in the list length, which is
+	 *  the amplification the finding reports. No wall clock here - the contract
+	 *  pinned is the reader's, not the machine's. */
+	void theClipListDedupeUsesSetMembership()
+	{
+		const QString source = clipLinkSupportSource();
+		QVERIFY2(!source.isEmpty(), "include/ControlClipLinkSupport.h was not readable from the test binary");
+		const QString body = readClipListBody(source);
+		QVERIFY2(!body.isEmpty(), "readClipList() was not found in include/ControlClipLinkSupport.h");
+		QVERIFY2(body.contains(QStringLiteral("QSet<QString>")),
+			"the duplicate check holds the ids in a sequence, not a set");
+		QVERIFY2(!body.contains(QStringLiteral("QStringList seen")),
+			"the duplicate check still scans a QStringList, which is quadratic");
+		QVERIFY2(body.contains(QStringLiteral("seen.insert(")),
+			"the set the duplicate check tests is never populated");
 	}
 
 	// -----------------------------------------------------------------------
@@ -622,6 +747,258 @@ private slots:
 		QCOMPARE(divergentCount(a), 0);
 	}
 
+	//! Cluster 5138: MidiClip::setControllerPoints() wrote the source clip and emitted
+	//! dataChanged() but, unlike the note entry points (notesChanged), never called
+	//! ClipLinks::mirrorContent(), and the mirror itself copied only notes - so an
+	//! edit to one linked clip's controller lane left the other members on their
+	//! old lanes and the group divergent.
+	void controllerLaneEditsAreSeenByTheOtherMember()
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+		const QString a = addMidiClip(QStringLiteral("lane A"));
+		const QString b = addMidiClip(QStringLiteral("lane B"));
+		QVERIFY(!a.isEmpty());
+		QVERIFY(!b.isEmpty());
+		QVERIFY2(registry->invoke(QStringLiteral("clip.link_create"),
+			QJsonObject{{QStringLiteral("clip"), a}, {QStringLiteral("clips"), QJsonArray{b}}}).ok,
+			"clip.link_create refused");
+		MidiClip* source = midiClipOf(a);
+		MidiClip* peer = midiClipOf(b);
+		QVERIFY(source != nullptr && peer != nullptr);
+
+		// (a) a lane written on A is seen by B, point for point.
+		source->setControllerPoints(ControllerKind::ControlChange, 74, {{0, 0}, {96, 127}});
+		QVERIFY2(laneEquals(peer, ControllerKind::ControlChange, 74, {{0, 0}, {96, 127}}),
+			"setControllerPoints wrote the source clip only: the other linked member "
+			"kept its old CC74 lane");
+		QCOMPARE(divergentCount(a), 0);
+
+		// (b) and in the other direction: a lane written on B reaches A, and the
+		//     earlier lane survives - the mirror copies the whole lane set.
+		peer->setControllerPoints(ControllerKind::PitchBend, 0, {{0, 8192}, {48, 10000}});
+		QVERIFY2(laneEquals(source, ControllerKind::PitchBend, 0, {{0, 8192}, {48, 10000}}),
+			"a lane written on the peer was never mirrored back to the source");
+		QVERIFY2(laneEquals(source, ControllerKind::ControlChange, 74, {{0, 0}, {96, 127}}),
+			"mirroring a second lane dropped the first lane from the source");
+		QCOMPARE(divergentCount(a), 0);
+
+		// (c) removing a lane (no points) removes it on the other member too,
+		//     without touching the lanes that remain.
+		source->setControllerPoints(ControllerKind::ControlChange, 74, {});
+		QVERIFY2(laneOf(peer, ControllerKind::ControlChange, 74) == nullptr,
+			"removing a lane on the source left it on the other linked member");
+		QVERIFY2(laneEquals(peer, ControllerKind::PitchBend, 0, {{0, 8192}, {48, 10000}}),
+			"removing one lane dropped the remaining lane from the other member");
+		QCOMPARE(divergentCount(a), 0);
+	}
+
+	//! Cluster 5138, command path: clip.controllers_set (the door the GUI lane
+	//! editor drives) is one undo step over the whole group, as note edits are.
+	void aControllerLaneCommandUndoesTheWholeGroupInOneStep()
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+		const QString a = addMidiClip(QStringLiteral("lane undo A"));
+		const QString b = addMidiClip(QStringLiteral("lane undo B"));
+		QVERIFY(registry->invoke(QStringLiteral("clip.link_create"),
+			QJsonObject{{QStringLiteral("clip"), a}, {QStringLiteral("clips"), QJsonArray{b}}}).ok);
+		MidiClip* source = midiClipOf(a);
+		MidiClip* peer = midiClipOf(b);
+		QVERIFY(source != nullptr && peer != nullptr);
+		const auto setLane = [registry, &a](int value) {
+			QJsonArray points{QJsonObject{{QStringLiteral("tick"), 0}, {QStringLiteral("value"), value}}};
+			return registry->invoke(QStringLiteral("clip.controllers_set"),
+				QJsonObject{{QStringLiteral("clip"), a}, {QStringLiteral("lane"), QStringLiteral("cc:74")},
+					{QStringLiteral("points"), points}}).ok;
+		};
+
+		QVERIFY(setLane(10));
+		QVERIFY2(laneEquals(peer, ControllerKind::ControlChange, 74, {{0, 10}}),
+			"clip.controllers_set on a linked clip never reached the other member");
+		QVERIFY(setLane(30));
+		QVERIFY(laneEquals(peer, ControllerKind::ControlChange, 74, {{0, 30}}));
+
+		QVERIFY(registry->invoke(QStringLiteral("control.undo"),
+			QJsonObject()).ok);
+		QVERIFY2(laneEquals(source, ControllerKind::ControlChange, 74, {{0, 10}})
+			&& laneEquals(peer, ControllerKind::ControlChange, 74, {{0, 10}}),
+			"one control.undo did not take the whole group back to the previous lane");
+
+		QVERIFY(registry->invoke(QStringLiteral("control.undo"),
+			QJsonObject()).ok);
+		QVERIFY2(laneOf(source, ControllerKind::ControlChange, 74) == nullptr
+			&& laneOf(peer, ControllerKind::ControlChange, 74) == nullptr,
+			"undoing the first lane write left the lane on one member only");
+		QCOMPARE(divergentCount(a), 0);
+	}
+
+	//! Cluster 5138, sibling: adoptTrimmedContent() is the trim path's own
+	//! note-copy onto the peers (mirroring suspended by the caller); it must
+	//! carry the trimmed clip's controller lanes wholesale too, or a trim of a
+	//! linked clip rebases the notes on the peers and leaves their lanes stale.
+	void trimmedControllerLanesAreSeenByTheOtherMember()
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+		const QString a = addMidiClip(QStringLiteral("trim lane A"));
+		const QString b = addMidiClip(QStringLiteral("trim lane B"));
+		QVERIFY(registry->invoke(QStringLiteral("clip.link_create"),
+			QJsonObject{{QStringLiteral("clip"), a}, {QStringLiteral("clips"), QJsonArray{b}}}).ok);
+		MidiClip* trimmed = midiClipOf(a);
+		MidiClip* peer = midiClipOf(b);
+		QVERIFY(trimmed != nullptr && peer != nullptr);
+
+		int written = 0;
+		{
+			ClipLinks::MirroringSuspension noMirroring;
+			trimmed->setControllerPoints(ControllerKind::ControlChange, 74, {{0, 5}, {96, 90}});
+			peer->setControllerPoints(ControllerKind::ControlChange, 1, {{0, 44}});
+			written = ClipLinks::adoptTrimmedContent(trimmed);
+		}
+		QCOMPARE(written, 1);
+		QVERIFY2(laneEquals(peer, ControllerKind::ControlChange, 74, {{0, 5}, {96, 90}}),
+			"adoptTrimmedContent never wrote the trimmed lanes onto the peer");
+		QVERIFY2(laneOf(peer, ControllerKind::ControlChange, 1) == nullptr,
+			"adoptTrimmedContent left a peer-only lane the trimmed clip does not carry");
+		QCOMPARE(divergentCount(a), 0);
+	}
+
+	//! Cluster 5138 round 2 (notes): the mirror must be surgical per channel. A
+	//! controller-only edit must not recreate the peer's notes (a copied note
+	//! is a NEW object with a fresh stable id, Note.cpp's copy constructor),
+	//! invalidating peer note references that did not change.
+	void controllerOnlyEditPreservesPeerNotes()
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+		const QString a = addMidiClip(QStringLiteral("notes A"));
+		const QString b = addMidiClip(QStringLiteral("notes B"));
+		QVERIFY(registry->invoke(QStringLiteral("clip.link_create"),
+			QJsonObject{{QStringLiteral("clip"), a}, {QStringLiteral("clips"), QJsonArray{b}}}).ok);
+		MidiClip* source = midiClipOf(a);
+		MidiClip* peer = midiClipOf(b);
+		QVERIFY(source != nullptr && peer != nullptr);
+
+		source->addNote(Note(TimePos(24), TimePos(0), 60), false);
+		QCOMPARE(noteCount(b), 1);
+		const Note* peerNote = peer->notes().front();
+		const QString peerNoteId = noteIdAt(b, 0);
+		QVERIFY(!peerNoteId.isEmpty());
+
+		source->setControllerPoints(ControllerKind::ControlChange, 74, {{0, 0}, {96, 127}});
+		QVERIFY(laneEquals(peer, ControllerKind::ControlChange, 74, {{0, 0}, {96, 127}}));
+		QVERIFY2(peer->notes().size() == std::size_t{1} && peer->notes().front() == peerNote
+			&& noteIdAt(b, 0) == peerNoteId,
+			"a controller-only edit recreated the peer's notes, changing their stable ids");
+
+		source->setControllerPoints(ControllerKind::ControlChange, 74, {});
+		QVERIFY2(peer->notes().front() == peerNote && noteIdAt(b, 0) == peerNoteId,
+			"removing a lane recreated the peer's notes");
+		QCOMPARE(divergentCount(a), 0);
+	}
+
+	//! Cluster 5138 round 2 (send caches): neither a one-lane edit nor a note
+	//! edit may reset the send cache of a peer lane whose points did not
+	//! change - playClipControllers resends on a reset cache during playback
+	//! (a duplicate program change included). The lane that DID change must
+	//! resend (its cache resets).
+	void unchangedLaneSendStateSurvivesLaneAndNoteEdits()
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+		const QString a = addMidiClip(QStringLiteral("cache A"));
+		const QString b = addMidiClip(QStringLiteral("cache B"));
+		QVERIFY(registry->invoke(QStringLiteral("clip.link_create"),
+			QJsonObject{{QStringLiteral("clip"), a}, {QStringLiteral("clips"), QJsonArray{b}}}).ok);
+		MidiClip* source = midiClipOf(a);
+		MidiClip* peer = midiClipOf(b);
+		QVERIFY(source != nullptr && peer != nullptr);
+
+		source->setControllerPoints(ControllerKind::ControlChange, 74, {{0, 0}, {96, 127}});
+		source->setControllerPoints(ControllerKind::PitchBend, 0, {{0, 8192}, {48, 10000}});
+		QVERIFY(laneEquals(peer, ControllerKind::PitchBend, 0, {{0, 8192}, {48, 10000}}));
+		// The peer's audio thread has sent both lanes' held values.
+		laneOf(peer, ControllerKind::ControlChange, 74)->lastSent = 127;
+		laneOf(peer, ControllerKind::ControlChange, 74)->lastTick = 96;
+		laneOf(peer, ControllerKind::PitchBend, 0)->lastSent = 10000;
+		laneOf(peer, ControllerKind::PitchBend, 0)->lastTick = 48;
+
+		// (a) a cc74-only edit: cc74 follows and must resend; pitch bend untouched.
+		source->setControllerPoints(ControllerKind::ControlChange, 74, {{0, 0}, {96, 40}});
+		QVERIFY(laneEquals(peer, ControllerKind::ControlChange, 74, {{0, 0}, {96, 40}}));
+		QVERIFY2(laneSendStateEquals(peer, ControllerKind::ControlChange, 74, -1, -2),
+			"the changed lane kept its send cache, so playback would not send the new value");
+		QVERIFY2(laneSendStateEquals(peer, ControllerKind::PitchBend, 0, 10000, 48),
+			"a cc74-only edit reset the peer's unchanged pitch-bend send cache: "
+			"playback would resend a value it already sent");
+
+		// (b) a note edit reaches B's notes and resets neither lane's cache.
+		source->addNote(Note(TimePos(24), TimePos(0), 60), false);
+		QCOMPARE(noteCount(b), 1);
+		QVERIFY2(laneEquals(peer, ControllerKind::PitchBend, 0, {{0, 8192}, {48, 10000}})
+			&& laneSendStateEquals(peer, ControllerKind::PitchBend, 0, 10000, 48),
+			"a note edit reset the peer's unchanged pitch-bend send cache");
+		QVERIFY2(laneEquals(peer, ControllerKind::ControlChange, 74, {{0, 0}, {96, 40}})
+			&& laneSendStateEquals(peer, ControllerKind::ControlChange, 74, -1, -2),
+			"a note edit disturbed the peer's cc74 lane or its (reset) send state");
+		QCOMPARE(divergentCount(a), 0);
+	}
+
+	//! Cluster 5138 round 2: clip.controllers_set's recorded inverse must
+	//! restore the WHOLE group's pre-edit lanes, not replay the source's old
+	//! lane onto every peer. A group loaded divergent (the state the original
+	//! bug produced: A at 10, B at 20 with its own pitch bend) must come back
+	//! exactly divergent after the inverse runs.
+	void aDivergentGroupsRecordedInverseRestoresEachMembersLane()
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+		const QString a = addMidiClip(QStringLiteral("inverse A"));
+		const QString b = addMidiClip(QStringLiteral("inverse B"));
+		QVERIFY(registry->invoke(QStringLiteral("clip.link_create"),
+			QJsonObject{{QStringLiteral("clip"), a}, {QStringLiteral("clips"), QJsonArray{b}}}).ok);
+		MidiClip* source = midiClipOf(a);
+		MidiClip* peer = midiClipOf(b);
+		QVERIFY(source != nullptr && peer != nullptr);
+		{
+			ClipLinks::MirroringSuspension noMirroring;
+			source->setControllerPoints(ControllerKind::ControlChange, 74, {{0, 10}});
+			peer->setControllerPoints(ControllerKind::ControlChange, 74, {{0, 20}});
+			peer->setControllerPoints(ControllerKind::PitchBend, 0, {{0, 10000}});
+		}
+		QVERIFY(laneEquals(source, ControllerKind::ControlChange, 74, {{0, 10}}));
+		QVERIFY(laneEquals(peer, ControllerKind::ControlChange, 74, {{0, 20}}));
+
+		const QJsonArray points{QJsonObject{{QStringLiteral("tick"), 0}, {QStringLiteral("value"), 30}}};
+		QVERIFY(registry->invoke(QStringLiteral("clip.controllers_set"),
+			QJsonObject{{QStringLiteral("clip"), a}, {QStringLiteral("lane"), QStringLiteral("cc:74")},
+				{QStringLiteral("points"), points}}).ok);
+		QVERIFY(laneEquals(source, ControllerKind::ControlChange, 74, {{0, 30}}));
+		QVERIFY(laneEquals(peer, ControllerKind::ControlChange, 74, {{0, 30}}));
+		QVERIFY(laneOf(peer, ControllerKind::PitchBend, 0) == nullptr);
+
+		const QJsonObject record = registry->transactions().last().toObject();
+		QCOMPARE(record.value(QStringLiteral("command")).toString(),
+			QStringLiteral("clip.controllers_set"));
+		const QJsonObject before = record.value(QStringLiteral("before")).toObject();
+
+		const QJsonObject inverse = record.value(QStringLiteral("inverse")).toObject();
+		const QString op = inverse.value(QStringLiteral("op")).toString();
+		QVERIFY2(!op.isEmpty(), "the recorded transaction carries no inverse op");
+		const ControlResult undone = registry->invoke(op, inverse.value(QStringLiteral("args")).toObject());
+		QVERIFY2(undone.ok, qPrintable(undone.errorMessage));
+		QVERIFY2(laneEquals(source, ControllerKind::ControlChange, 74, {{0, 10}}),
+			"the recorded inverse did not restore the source's own previous lane");
+		QVERIFY2(laneEquals(peer, ControllerKind::ControlChange, 74, {{0, 20}}),
+			"the recorded inverse overwrote the peer's distinct previous lane with the "
+			"source's, losing the divergent pre-edit state");
+		QVERIFY2(laneEquals(peer, ControllerKind::PitchBend, 0, {{0, 10000}}),
+			"the recorded inverse dropped the peer's own pre-edit pitch-bend lane");
+		QCOMPARE(divergentCount(a), 1);
+
+		// And the recorded before-state itself carries each member's actual
+		// pre-edit lane, not only the addressed clip's.
+		QCOMPARE(groupLaneBefore(before, a).size(), 1);
+		QCOMPARE(groupLaneBefore(before, a).first().toObject().value(QStringLiteral("value")).toInt(), 10);
+		QCOMPARE(groupLaneBefore(before, b).size(), 1);
+		QCOMPARE(groupLaneBefore(before, b).first().toObject().value(QStringLiteral("value")).toInt(), 20);
+	}
+
 	void unlinkDetachesAndKeepsItsContent()
 	{
 		ControlRegistry* registry = ControlRegistry::instance();
@@ -908,6 +1285,25 @@ private slots:
 			QVERIFY(doc.contains(QStringLiteral("chain marker")) || doc.contains(QStringLiteral("chain-marker")));
 			QVERIFY(doc.contains(QStringLiteral("independent")));
 		}
+	}
+
+	//! new-p17-101: 0 is the unlinked sentinel (Clip.h linkId contract), so
+	//! allocateGroupId() must skip it by CONSUMING the remapped value. The old
+	//! `id > 0 ? id : 1` returned 1 for a counter at 0 without consuming 1, so
+	//! the next group allocation handed out 1 again and two distinct groups
+	//! merged under one id - every `linkId() > 0` consumer then treated both
+	//! groups as one group instead of independent clips.
+	void allocateGroupIdSkipsZeroWithoutRepeatingIt()
+	{
+		const int restoredNext = ProjectIds::next();
+		ProjectIds::reset();
+		const int first = ClipLinks::allocateGroupId();
+		const int second = ClipLinks::allocateGroupId();
+		const int nextOrdinary = ProjectIds::allocate();
+		ProjectIds::observeNext(restoredNext);
+		QVERIFY(first > 0 && second > 0);
+		QVERIFY(first != second);
+		QVERIFY(nextOrdinary != first && nextOrdinary != second);
 	}
 
 };

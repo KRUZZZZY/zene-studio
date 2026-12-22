@@ -10,6 +10,7 @@
 #include "lmmsconfig.h"
 
 #include <QtTest>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -156,6 +157,78 @@ int waitForNoteOn(snd_seq_t* receiver, std::chrono::steady_clock::time_point dea
 	return -1;
 }
 
+//! Q050-277: one audio-path producer (channel 0) and two off-audio senders (channels 1, 2) against one MidiAlsaSeq,
+//! drained by the test thread. Each event carries its producer's sequence number in key (low 7 bits) and velocity.
+struct TwoQueueStress
+{
+	static constexpr int PerProducer = 60000;
+
+	explicit TwoQueueStress(lmms::MidiAlsaSeq& sequencer) : seq(sequencer) {}
+
+	static MidiEvent tagged(int channel, int number)
+	{
+		return MidiEvent(lmms::MidiNoteOn, static_cast<int8_t>(channel), static_cast<int16_t>(number & 0x7f),
+			static_cast<int16_t>((number >> 7) & 0x7f));
+	}
+
+	//! The audio thread's own path; a refused push (counted as overflow) is retried.
+	void produceOnAudioPath()
+	{
+		for (int i = 0; i < PerProducer && !giveUp.load();)
+		{
+			const auto before = seq.outputQueueOverflowCount();
+			seq.processOutEvent(tagged(0, i), TimePos(), nullptr);
+			if (seq.outputQueueOverflowCount() == before) { ++i; } else { std::this_thread::yield(); }
+		}
+		producersDone.fetch_add(1);
+	}
+
+	void produceOffAudio(int channel)
+	{
+		for (int i = 0; i < PerProducer && !giveUp.load();)
+		{
+			if (seq.sendFromNonAudioThread(tagged(channel, i), nullptr)) { ++i; } else { std::this_thread::yield(); }
+		}
+		producersDone.fetch_add(1);
+	}
+
+	void take(const MidiOutQueue::Command& command, bool viaOffAudioQueue)
+	{
+		const int channel = command.event.channel();
+		if (channel < 0 || channel > 2) { ++disordered; return; }
+		if (viaOffAudioQueue != (channel != 0)) { ++misrouted; }
+		const int number = (command.event.key() & 0x7f) | ((command.event.velocity() & 0x7f) << 7);
+		int& expected = next[static_cast<std::size_t>(channel)];
+		if (number != (expected & 0x3fff)) { ++disordered; }
+		++expected;
+	}
+
+	//! A corrupted single-producer queue can refuse forever: give up after 20 s, so the test fails instead of hanging.
+	void consumeUntilProducersFinish()
+	{
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+		const auto sink = [this](const MidiOutQueue::Command& command, bool off) { take(command, off); };
+		while (producersDone.load() < 3)
+		{
+			seq.drainOutputForTesting(sink);
+			if (std::chrono::steady_clock::now() > deadline) { giveUp.store(true); }
+		}
+	}
+
+	void drainRest()
+	{
+		const auto sink = [this](const MidiOutQueue::Command& command, bool off) { take(command, off); };
+		while (!giveUp.load() && seq.drainOutputForTesting(sink) > 0) {}
+	}
+
+	lmms::MidiAlsaSeq& seq;
+	std::atomic<int> producersDone{0};
+	std::atomic<bool> giveUp{false};
+	std::array<int, 3> next{0, 0, 0};
+	int misrouted = 0;
+	int disordered = 0;
+};
+
 //! Waits for the output worker to enter its poll wait, so the queued event must wake it rather than be found.
 bool waitForPollWait(const lmms::MidiAlsaSeq& outputClient)
 {
@@ -260,6 +333,44 @@ private slots:
 		}
 		QVERIFY(!queue.push(note, time, nullptr));
 		QCOMPARE(static_cast<qulonglong>(queue.overflowCount()), 1ull);
+	}
+
+	//! Q3244: the finding's case. A note-on went through and a burst filled the queue; the note-off of that
+	//! sounding note arrives while the queue is full and used to be refused, so the receiver kept the note
+	//! held - nothing ever sends a second note-off for it, and a counter is not a recovery. The queue keeps
+	//! its last Capacity slots for note-offs, in the same ring, so the release survives the burst and still
+	//! leaves in production order.
+	void FullQueue_StillTakesTheNoteOffOfASoundingNote()
+	{
+		MidiOutQueue queue;
+		const TimePos time;
+		const MidiEvent noteOff(lmms::MidiNoteOff, 0, 60, 0);
+		for (std::size_t i = 0; i < MidiOutQueue::Capacity; ++i) { QVERIFY(queue.push(makeMidiEvent(static_cast<std::uint8_t>(i & 0x7f)), time, nullptr)); }
+		QVERIFY2(queue.push(noteOff, time, nullptr),
+			"the queue refused a note-off while full: the receiver keeps that note held");
+		int drained = 0;
+		bool sawNoteOff = false;
+		MidiOutQueue::Command command;
+		while (queue.pop(command)) { ++drained; if (command.event.type() == lmms::MidiNoteOff) { sawNoteOff = true; } }
+		QCOMPARE(drained, static_cast<int>(MidiOutQueue::Capacity + 1));
+		QVERIFY2(sawNoteOff, "the note-off never reached the consumer");
+		QCOMPARE(static_cast<qulonglong>(queue.overflowCount()), 0ull);
+	}
+
+	//! The room kept for note-offs is bounded and belongs to note-offs only: an ordinary event is still
+	//! refused at Capacity, and a note-off that arrives with even the reserve full is counted, not
+	//! overwritten into a slot the consumer has not read.
+	void NoteOffRoom_IsBoundedAndReservedForNoteOffs()
+	{
+		MidiOutQueue queue;
+		const TimePos time;
+		const MidiEvent noteOff(lmms::MidiNoteOff, 0, 64, 0);
+		std::size_t accepted = 0;
+		while (accepted < 4 * MidiOutQueue::Capacity && queue.push(noteOff, time, nullptr)) { ++accepted; }
+		QVERIFY2(accepted > MidiOutQueue::Capacity, "no room is reserved for note-offs");
+		QVERIFY2(accepted < 4 * MidiOutQueue::Capacity, "the ring took more than it can hold");
+		QCOMPARE(static_cast<qulonglong>(queue.overflowCount()), 1ull);
+		QVERIFY2(!queue.push(makeMidiEvent(65), time, nullptr), "an ordinary event took a note-off's slot");
 	}
 
 	void ProducerConsumer_PreservesOrder()
@@ -373,6 +484,32 @@ private slots:
 		caller.join();
 		QVERIFY2(finished,
 			"the audio-thread MIDI output path took the sequencer mutex and can stall an audio period");
+	}
+
+	//! Q050-277 (review round 2): the MIDI clock's capture sender sends from a second thread. It must not become a
+	//! second producer of m_outQueue, which is single-producer (the audio thread's). One thread plays the audio thread
+	//! (processOutEvent, channel 0) while TWO off-audio senders (sendFromNonAudioThread, channels 1 and 2 - the
+	//! client's mutex serializes them) and this thread, the consumer, drain both queues concurrently. Every event must
+	//! arrive exactly once, in its producer's order, and an off-audio event only ever through the off-audio queue.
+	void offAudioOutputNeverSharesTheAudioThreadsQueue()
+	{
+		lmms::MidiAlsaSeq sequencer{lmms::MidiAlsaSeq::PipeOnlyForTesting{}};
+		TwoQueueStress stress(sequencer);
+		std::thread audio([&] { stress.produceOnAudioPath(); });
+		std::thread senderA([&] { stress.produceOffAudio(1); });
+		std::thread senderB([&] { stress.produceOffAudio(2); });
+		stress.consumeUntilProducersFinish();
+		audio.join();
+		senderA.join();
+		senderB.join();
+		stress.drainRest();
+
+		QCOMPARE(stress.misrouted, 0);   // the off-audio senders never touched the audio thread's queue
+		QVERIFY2(!stress.giveUp.load(), "the producers never finished: the queue refused or lost events for 20 s");
+		QCOMPARE(stress.disordered, 0);  // no slot overwritten, duplicated or skipped
+		QCOMPARE(stress.next[0], TwoQueueStress::PerProducer);
+		QCOMPARE(stress.next[1], TwoQueueStress::PerProducer);
+		QCOMPARE(stress.next[2], TwoQueueStress::PerProducer);
 	}
 #endif
 

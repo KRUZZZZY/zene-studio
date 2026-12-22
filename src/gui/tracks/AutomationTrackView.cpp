@@ -40,7 +40,7 @@ namespace lmms::gui
 AutomationTrackView::AutomationTrackView( AutomationTrack * _at, TrackContainerView* tcv ) :
 	TrackView( _at, tcv )
 {
-        setFixedHeight( 32 );
+        setFixedHeight(trackLaneHeight());
 		auto tlb = new TrackLabelButton(this, getTrackSettingsWidget());
 		tlb->setIcon(embed::getIconPixmap("automation_track"));
 		tlb->move(3, 1);
@@ -63,18 +63,26 @@ void AutomationTrackView::dropEvent( QDropEvent * _de )
 	if( type == "automatable_model" )
 	{
 		auto mod = dynamic_cast<AutomatableModel*>(Engine::projectJournal()->journallingObject(val.toInt()));
-		if( mod != nullptr )
+		const float ppb = trackContainerView()->pixelsPerBar();
+		if( mod != nullptr && ppb > 0.f )
 		{
+			// Keep the scale as a float: truncating it to int made a view with
+			// less than one pixel per bar divide by zero.
 			const int deX = position(_de).x();
-			TimePos pos = TimePos(trackContainerView()->currentPosition()
-				+ (deX - getTrackContentWidget()->x()) * TimePos::ticksPerBar()
-				/ static_cast<int>(trackContainerView()->pixelsPerBar())).toAbsoluteBar();
+			const float offsetTicks = (deX - getTrackContentWidget()->x())
+				* static_cast<float>(TimePos::ticksPerBar()) / ppb;
+			TimePos pos = TimePos(trackContainerView()->currentPosition().getTicks()
+				+ static_cast<tick_t>(offsetTicks)).toAbsoluteBar();
 
 			if( pos.getTicks() < 0 )
 			{
 				pos.setTicks( 0 );
 			}
 
+			// One pre-state checkpoint on the track covers both mutations below:
+			// the track serialises its clips (with the seeded point and the
+			// <object id> link addObject writes), so the drop is one undo step.
+			getTrack()->addJournalCheckPoint();
 			Clip * clip = getTrack()->createClip( pos );
 			auto autoClip = dynamic_cast<AutomationClip*>(clip);
 			autoClip->addObject( mod );

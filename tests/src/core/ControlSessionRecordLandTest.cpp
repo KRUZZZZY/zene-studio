@@ -117,13 +117,14 @@ private slots:
 		Engine::destroy();
 	}
 
-	//! Two song tracks, a 3x2 session grid (so column 2 has no song track) and an armed, empty ring.
+	//! Three song tracks (two instrument, one pattern), a 4x2 session grid (so column 3 has no song track) and an armed, empty ring.
 	void init()
 	{
 		m_song->clearProject();
 		m_first = Track::create(Track::Type::Instrument, m_song);
 		m_second = Track::create(Track::Type::Instrument, m_song);
-		QVERIFY(run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), 3}, {QStringLiteral("scenes"), 2}}).ok);
+		QVERIFY(Track::create(Track::Type::Pattern, m_song) != nullptr);
+		QVERIFY(run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), 4}, {QStringLiteral("scenes"), 2}}).ok);
 		QVERIFY(run(QStringLiteral("session.set_slot"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0},
 			{QStringLiteral("type"), QStringLiteral("midi")}, {QStringLiteral("pattern"), 0}, {QStringLiteral("name"), QStringLiteral("Verse")}}).ok);
 		SessionArrangementRecorder::Event ignored;
@@ -210,6 +211,7 @@ private slots:
 
 	void aLandedMidiClipUsesThePatternThatWasLaunched()
 	{
+		QVERIFY(Track::create(Track::Type::Pattern, m_song) != nullptr);  // pattern 1: set_slot refuses an id the store lacks
 		auto* sourceTrack = dynamic_cast<InstrumentTrack*>(
 			Track::create(Track::Type::Instrument, Engine::patternStore()));
 		QVERIFY(sourceTrack != nullptr);
@@ -271,6 +273,56 @@ private slots:
 		QCOMPARE(copied->name(), QStringLiteral("Audio take"));
 		QCOMPARE(copied->sample().sampleSize(), std::size_t{2048});
 		QVERIFY(!copied->sampleFile().isEmpty());
+	}
+
+	//! CLUSTER 3982, the reported case end to end: an audio cell PLAYED FROM THE SCHEDULER (not a
+	//! hand-written ring), stopped, and landed. The clip must carry the audio that played, not only
+	//! the span and the name - the capture names the launched buffer, and the pass copies it into the
+	//! SampleClip. A clip with the right span and no audio is exactly what the finding describes.
+	void anAudioCellPlayedFromTheSessionLandsWithItsAudio()
+	{
+		m_song->clearProject();
+		auto* track = dynamic_cast<SampleTrack*>(Track::create(Track::Type::Sample, m_song));
+		QVERIFY(track != nullptr);
+		QVERIFY(run(QStringLiteral("session.set_grid"),
+			{{QStringLiteral("tracks"), 1}, {QStringLiteral("scenes"), 1}}).ok);
+		const QString source = m_dir.filePath(QStringLiteral("launched-audio.wav"));
+		QVERIFY(browserfixture::writeWave(source, browserfixture::WaveSpec{}));
+		QVERIFY(run(QStringLiteral("session.set_slot"),
+			{{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0},
+				{QStringLiteral("type"), QStringLiteral("audio")},
+				{QStringLiteral("source"), source}, {QStringLiteral("name"), QStringLiteral("Launched")}}).ok);
+
+		SessionScheduler& scheduler = m_song->sessionScheduler();
+		publishSessionSlotContent(scheduler, m_song->sessionModel());
+		QVERIFY(scheduler.requestLaunch(0, 0, LaunchMode::Trigger, LaunchQuantisation::None));
+		SessionClockContext ctx;
+		ctx.ticksPerBar = 192;
+		ctx.framesPerTick = 1.0f;
+		ctx.transportRunning = true;
+		scheduler.processAudio(ctx, 16);
+		ctx.positionTicks = 96;
+		QVERIFY(scheduler.requestStop(0, 0, LaunchMode::Trigger, LaunchQuantisation::None));
+		scheduler.processAudio(ctx, 16);
+
+		const ControlResult landed = run(QStringLiteral("session.arrangement_record_land"));
+		QVERIFY2(landed.ok, qPrintable(landed.errorMessage));
+		QCOMPARE(landed.result.value(QStringLiteral("clips")).toInt(), 1);
+		// The launched buffer, not the model fallback: the capture carried the cell's audio.
+		QCOMPARE(landedEntry(landed, 0).value(QStringLiteral("content")).toString(),
+			QStringLiteral("audio_sample_copied"));
+		QCOMPARE(track->getClips().size(), size_t{1});
+		auto* copied = dynamic_cast<SampleClip*>(track->getClips().front());
+		QVERIFY(copied != nullptr);
+		QCOMPARE(copied->name(), QStringLiteral("Launched"));
+		QVERIFY(copied->length().getTicks() > 0);
+		QVERIFY(copied->sample().sampleSize() > 0);
+		bool audible = false;
+		for (std::size_t i = 0; i < copied->sample().sampleSize(); ++i)
+		{
+			audible = audible || copied->sample().data()[i].left() != 0.0f;
+		}
+		QVERIFY2(audible, "the landed clip carries the recorded span but no audio");
 	}
 
 	//! Q050-034: undo takes a landed MIDI clip with its notes away, redo brings back the SAME content - place, length,
@@ -466,8 +518,8 @@ private slots:
 
 	void aColumnWithoutASongTrackAndAnEmptySpanAreReportedNotLanded()
 	{
-		QVERIFY(recorder().recordStart(2, 0, 0));    // column 2: the grid is wider than the song's track list
-		QVERIFY(recorder().recordStop(2, 0, 96));
+		QVERIFY(recorder().recordStart(3, 0, 0));    // column 3: the grid is wider than the song's track list
+		QVERIFY(recorder().recordStop(3, 0, 96));
 		QVERIFY(recorder().recordStart(1, 0, 48));   // stopped on the tick it started: nothing to make
 		QVERIFY(recorder().recordStop(1, 0, 48));
 		QVERIFY(recorder().recordStop(0, 1, 10));    // a stop whose start was never recorded
@@ -555,6 +607,55 @@ private slots:
 		// Starts and stops were paired by cell, first start with the first stop: 64 pairs.
 		QCOMPARE(landed.result.value(QStringLiteral("pairs")).toInt(), 64);
 		QCOMPARE(landed.result.value(QStringLiteral("clips")).toInt(), 64);
+	}
+
+	//! A ring that fills up while its cells are PLAYING still drains. A start whose
+	//! stop the overflow dropped is not a launch "still playing": the ring is FULL,
+	//! so that stop has no room and never will, and no later pass would see it
+	//! either. It is reported as not landed - never invented into a clip - and every
+	//! complete pair behind it lands, instead of a refusal that strands them all.
+	void aRingThatFillsWhileCellsPlayStillLands()
+	{
+		// Launches that each close before the next: two events a pair, no start open.
+		const int pairs = static_cast<int>(SessionArrangementRecorder::Capacity) / 2 - 1;
+		for (int i = 0; i < pairs; ++i)
+		{
+			QVERIFY(recorder().recordStart(i % 2, 0, i * 10));
+			QVERIFY(recorder().recordStop(i % 2, 0, i * 10 + 5));
+		}
+		QCOMPARE(pending(), static_cast<size_t>(pairs * 2));
+
+		// Two cells start with only two slots left, so both stops are dropped: the
+		// ring is full, and nothing but a land pass drains it.
+		QVERIFY(recorder().recordStart(0, 0, 1000));
+		QVERIFY(recorder().recordStart(1, 0, 1000));
+		QVERIFY(!recorder().recordStop(0, 0, 1010));
+		QVERIFY(!recorder().recordStop(1, 0, 1010));
+		QCOMPARE(recorder().dropped(), std::uint64_t(2));
+
+		const ControlResult landed = run(QStringLiteral("session.arrangement_record_land"));
+		QVERIFY2(landed.ok, qPrintable(landed.errorMessage));
+		QCOMPARE(pending(), size_t{0});
+		QCOMPARE(landed.result.value(QStringLiteral("events")).toInt(), pairs * 2 + 2);
+		QCOMPARE(landed.result.value(QStringLiteral("pairs")).toInt(), pairs);
+		QCOMPARE(landed.result.value(QStringLiteral("clips")).toInt(), pairs);
+
+		// The two launches the overflow stranded are reported, counted with the
+		// collapsed pairs, and produce no clip.
+		QCOMPARE(landed.result.value(QStringLiteral("collapsed")).toInt(), 2);
+		const QJsonArray entries = landed.result.value(QStringLiteral("landed")).toArray();
+		QCOMPARE(entries.size(), pairs + 2);
+		for (int i = pairs; i < entries.size(); ++i)
+		{
+			const QJsonObject stranded = entries.at(i).toObject();
+			QVERIFY(!stranded.value(QStringLiteral("landed")).toBool());
+			QCOMPARE(stranded.value(QStringLiteral("reason")).toString(), QStringLiteral("stop_dropped"));
+		}
+		QCOMPARE(m_first->getClips().size() + m_second->getClips().size(), static_cast<size_t>(pairs));
+
+		// The ring is drained, so the next pass has nothing left to refuse.
+		const ControlResult again = run(QStringLiteral("session.arrangement_record_land"));
+		QVERIFY(again.errorMessage.contains(QStringLiteral("nothing has been recorded")));
 	}
 };
 

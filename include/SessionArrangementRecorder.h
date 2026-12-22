@@ -98,6 +98,16 @@ public:
 		int patternId = -1;
 		const SampleBuffer* audioClip = nullptr;
 		ContentKind contentKind = ContentKind::Unspecified;
+		//! The loop distance travelled up to this event: the sum of the distances
+		//! of every transport loop wrap elapsed when it fired (see
+		//! setLoopOffset()). A song position inside a repeating loop goes
+		//! backwards at the wrap, so the raw ticks alone cannot say whether a
+		//! stop below its start crossed the boundary or the performer sought
+		//! back; the difference of two events' offsets is the distance the
+		//! transport actually travelled across the wraps between them, at each
+		//! wrap's own length. Stamped by push(); a caller-supplied value is
+		//! overwritten.
+		std::int64_t loopOffset = 0;
 	};
 
 	//! Transitions between two command calls. Sized for ONE WHOLE worst-case
@@ -126,6 +136,16 @@ public:
 	//! no interleaving that leaves a late start behind the consumer's back.
 	void setArmed( bool armed ) noexcept { m_armed.store( armed, std::memory_order_seq_cst ); }
 	bool armed() const noexcept { return m_armed.load( std::memory_order_seq_cst ); }
+
+	/*! Sets the loop distance the next pushed events are stamped with: the
+	 *  ticks the transport travelled across every loop wrap Song::enforceLoop
+	 *  has played, each at the distance that wrap actually covered (Song keeps
+	 *  the running total, SessionClockContext::loopDistance carries it here).
+	 *  Audio thread, once per scheduler period from SessionScheduler::advanceClock
+	 *  - which runs AFTER consumeResetRequest, so a reset stop recorded at the
+	 *  previous period's tick keeps the previous period's offset, and its tick
+	 *  and stamp stay consistent even in the first period after a wrap. */
+	void setLoopOffset( std::int64_t loopOffset ) noexcept { m_loopOffset = loopOffset; }
 
 #ifdef LMMS_TESTING
 	/*! Test seams (clusters 2495 / 4926). The push hook runs after the producer
@@ -187,7 +207,12 @@ public:
 			m_producerInFlight.fetch_sub( 1, std::memory_order_seq_cst );
 			return false;
 		}
-		m_data[write] = event;
+		// The loop distance travelled up to this transition, whatever tick
+		// the caller scheduled it at: the land pass unfolds a stop by the
+		// distance between its stamp and its start's.
+		Event stamped = event;
+		stamped.loopOffset = m_loopOffset;
+		m_data[write] = stamped;
 		m_write.store( next, std::memory_order_release );
 		m_recorded.fetch_add( 1, std::memory_order_relaxed );
 		m_producerInFlight.fetch_sub( 1, std::memory_order_seq_cst );
@@ -205,6 +230,21 @@ public:
 		event = m_data[read];
 		m_read.store( ( read + 1 ) % storageSize, std::memory_order_release );
 		return true;
+	}
+
+	/*! Model thread, and only where no producer runs - Song::clearProject holds the
+	 *  model-change lock, the same guarantee sessionaudio::retire() relies on: drop
+	 *  every queued event. A project close destroys the grid, the patterns and the
+	 *  audio clips a queued event names (the clips are retired at that close and
+	 *  FREED by the one after it, SessionAudioCells.h "Lifetime"), so a performance
+	 *  that belonged to the closed project must not stay queued for a land pass to
+	 *  read (BUGS new-p15-188). The consumer index moves to the producer's - how an
+	 *  SPSC queue drops its contents, writing no index the producer owns and moving
+	 *  no storage. The counters keep their tally and the tap keeps its armed state:
+	 *  that is mode state, not project state. Never reached from process(). */
+	void discard() noexcept
+	{
+		m_read.store( m_write.load( std::memory_order_acquire ), std::memory_order_release );
 	}
 
 	/*! Model thread: copies up to \a max waiting events into \a out WITHOUT
@@ -247,6 +287,21 @@ public:
 
 	std::uint64_t recorded() const noexcept { return m_recorded.load( std::memory_order_relaxed ); }
 	std::uint64_t dropped() const noexcept { return m_dropped.load( std::memory_order_relaxed ); }
+
+	/*! True when every atomic push() touches on the audio thread is lock-free
+	 *  on this target, so recording - or dropping - an event never takes the
+	 *  hidden lock a non-lock-free std::atomic (64-bit on some 32-bit targets)
+	 *  would use. Read off the members' own types, so a later type change is
+	 *  caught too; the static_assert below the class makes it a build error. */
+	static constexpr bool audioPathIsLockFree() noexcept
+	{
+		return decltype( m_read )::is_always_lock_free
+			&& decltype( m_write )::is_always_lock_free
+			&& decltype( m_recorded )::is_always_lock_free
+			&& decltype( m_dropped )::is_always_lock_free
+			&& decltype( m_armed )::is_always_lock_free
+			&& decltype( m_producerInFlight )::is_always_lock_free;
+	}
 
 private:
 	static constexpr std::size_t storageSize = Capacity + 1;
@@ -317,6 +372,9 @@ private:
 	std::atomic<std::uint64_t> m_recorded{ 0 };
 	std::atomic<std::uint64_t> m_dropped{ 0 };
 	std::atomic<bool> m_armed{ false };
+	//! The loop distance push() stamps (see setLoopOffset()): audio thread only,
+	//! written and read by the producer; the consumer reads the stamped slots.
+	std::int64_t m_loopOffset = 0;
 	//! Producers between their armed read and their publish. Audio thread
 	//! increments/decrements; the model thread reads it to fence a disarm.
 	std::atomic<std::size_t> m_producerInFlight{ 0 };
@@ -325,6 +383,9 @@ private:
 	std::atomic<void ( * )()> m_testWaitHook{ nullptr };
 #endif
 };
+
+static_assert( SessionArrangementRecorder::audioPathIsLockFree(),
+	"SessionArrangementRecorder::push() runs on the audio thread, so its atomics must be lock-free" );
 
 } // namespace lmms
 

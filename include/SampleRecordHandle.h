@@ -101,6 +101,9 @@ private:
 	//! Period frames [from, to) into the take: live input inside the punch window, silence
 	//! outside it (E3). No armed region: the window is the whole period.
 	void writePunched( const SampleFrame* period, f_cnt_t from, f_cnt_t to, const PunchFrames& punch );
+	//! Audio thread: this period's selected input channel (m_inputChannel) as a stereo block in the take's
+	//! own pre-allocated scratch; @a period points at it, the frame count is returned. No allocation.
+	f_cnt_t selectedChannelPeriod( const SampleFrame** period ) const;
 
 	// D9c (audit grade-B-recording.md): the take is staged into a fixed
 	// pre-allocated ring and assembled on the accumulator's own thread, so the
@@ -121,6 +124,8 @@ private:
 	f_cnt_t m_compensationFrames;
 	//! BUGS_FOUND 11.17: the start offset is folded into m_compensationFrames on the first play().
 	bool m_offsetApplied;
+	//! The clip's input channel when the take was built (SampleClip::recordInputChannel), or -1: the stereo bus.
+	int m_inputChannel;
 
 } ;
 

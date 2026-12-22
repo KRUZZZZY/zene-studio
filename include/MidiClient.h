@@ -26,6 +26,7 @@
 #define LMMS_MIDI_CLIENT_H
 
 #include <QStringList>
+#include <mutex>
 #include <vector>
 
 
@@ -68,6 +69,14 @@ public:
 		processOutEvent( event, time, port );
 	}
 
+	/*! Q050-277: sends @a event on @a port from a thread that is NOT the audio thread (the MIDI clock's capture sender),
+	 *  merged into this client's output WITHOUT becoming a second producer of whatever the audio thread feeds through
+	 *  processOutEvent(). Callers are serialized by a mutex the audio thread never takes, so whatever a client does in
+	 *  processNonAudioOutEvent() has exactly one non-audio producer at a time. False: the client refused it (its
+	 *  off-audio queue is full, or it cannot carry this event beside the audio thread's); nothing was sent and the
+	 *  caller may retry. May lock and wait: never call it from the audio thread. */
+	bool sendFromNonAudioThread( const MidiEvent& event, const MidiPort* port );
+
 	// inheriting classes can re-implement this for being able to update
 	// their internal port-structures etc.
 	virtual void applyPortMode( MidiPort * _port );
@@ -84,6 +93,18 @@ public:
 	virtual bool isRaw() const
 	{
 		return false;
+	}
+
+	//! Whether this client can carry output to a DEVICE at all (cluster new-p10-241).
+	/*! True for every client that writes somewhere: a sequencer, a raw device, JACK.
+	 *  MidiDummy - the engine's fallback when no MIDI backend can be opened - overrides
+	 *  it to false, because its sendByte() discards what it is handed and it has no
+	 *  device behind it. A consumer that reports whether output is possible
+	 *  (MidiClock::masterPortReady) has to ask this rather than isRaw(), which the dummy
+	 *  shares with the device-backed raw clients. */
+	virtual bool hasOutputDevice() const
+	{
+		return true;
 	}
 
 	// if not raw-client, return all readable/writable ports
@@ -111,6 +132,30 @@ public:
 						const QString & _dest,
 						bool _subscribe = true );
 
+	//! Whether the subscription between \a _port and the port named
+	//! \a _portName still exists in this backend (cluster new-p12-129).
+	/*!
+	 * The port LIST cannot answer this: a device that unplugs and replugs
+	 * between two inventory polls reappears under the very same name while
+	 * the connection itself died with the old client. MidiReconnect asks
+	 * this before trusting "same name, still live", so such a loss is
+	 * detected independently of any name-list difference.
+	 *
+	 * The base answers true - "trust the list" is the previous behaviour,
+	 * kept for every backend that cannot query its connections. Only
+	 * MidiAlsaSeq overrides it (snd_seq_get_port_subscription()). Called
+	 * from MidiReconnect::reconcile() on the thread that owns the port
+	 * list, never from the audio or MIDI-receive thread.
+	 */
+	virtual bool subscriptionPresent( MidiPort * _port, bool _readable,
+						const QString & _portName )
+	{
+		(void) _port;
+		(void) _readable;
+		(void) _portName;
+		return true;
+	}
+
 	// qobject-derived classes can use this for make a slot being
 	// connected to signal of non-raw-MIDI-client if port-lists change
 	virtual void connectRPChanged( QObject *, const char * )
@@ -126,14 +171,27 @@ public:
 	/*!
 	 * \c true only for a client that re-reads its port inventory on its own and
 	 * acts when it differs - MidiAlsaSeq's one-second poll of the sequencer's
-	 * client and port tables. It is the engine's own answer to "does this
-	 * backend expose hotplug notice", so a backend whose changes this build does
-	 * not consume cannot be reported as one that does: the base returns false
-	 * and no other client class in this build overrides it.
+	 * client and port tables, and MidiWinMM's two-second poll of the WinMM
+	 * device list (cluster new-p14-180). It is the engine's own answer to "does
+	 * this backend expose hotplug notice", so a backend whose changes this build
+	 * does not consume cannot be reported as one that does: the base returns
+	 * false and no other client class in this build overrides it.
 	 */
 	virtual bool noticesPortChanges() const
 	{
 		return false;
+	}
+
+	//! Stops delivering input to the ports (Q050-488). When it returns, no input
+	//! dispatch is in flight and none can start, so the ports may be destroyed.
+	//! Idempotent. Engine::destroy() calls it before the project's tracks - the
+	//! owners of the ports - are cleared. Output keeps working. The base does
+	//! nothing: a client with no input has nothing to stop. Clients with a worker
+	//! join it (MidiAlsaRaw, MidiAlsaSeq); clients called back on a foreign thread
+	//! close a MidiInputGate (MidiJack, MidiWinMM, MidiApple). MidiOss and MidiSndio
+	//! are being retired (Q050-479) and still stop only in their destructors.
+	virtual void stopInput()
+	{
 	}
 
 	//! Number of realtime MIDI output events refused by this client queue.
@@ -178,6 +236,14 @@ public:
 	}
 
 protected:
+	/*! The client half of sendFromNonAudioThread(), called with its mutex held (one caller at a time, never the audio
+	 *  thread). The base hands the event to processOutEvent(): right for a client whose processOutEvent() is safe beside
+	 *  the audio thread's own calls because it ends in a thread-safe system call and only READS its port maps - Core MIDI
+	 *  (MIDISend) and WinMM (midiOutShortMsg). A client that queues the off-audio event beside the audio path
+	 *  (MidiAlsaSeq) overrides it with a second queue its one consumer also drains; MidiClientRaw narrows it to the
+	 *  one-byte System Real-Time messages, the only ones a raw byte stream can carry from a second thread. */
+	virtual bool processNonAudioOutEvent( const MidiEvent& event, const MidiPort* port );
+
 	std::vector<MidiPort *> m_midiPorts;
 
 	RetroMidiCapture m_retroCapture;
@@ -186,6 +252,10 @@ protected:
 	//! port this client's MidiPorts are subscribed to, so a device that is
 	//! unplugged and replugged at a NEW sequencer address is re-attached.
 	MidiReconnect m_reconnect;
+
+private:
+	//! Serializes sendFromNonAudioThread() (Q050-277). Never taken by the audio thread.
+	std::mutex m_nonAudioOutMutex;
 
 } ;
 
@@ -218,6 +288,14 @@ protected:
 	// the raw encoder: one event as its bytes through sendByte(). Protected (0.5.0) so a client
 	// can wrap it - MidiJack assembles the bytes into whole messages for its JACK output port.
 	void processOutEvent( const MidiEvent& event, const TimePos& time, const MidiPort* port ) override;
+
+	/*! Q050-277: only a one-byte System Real-Time message (0xF8..0xFF: the clock's pulse, START, CONTINUE, STOP) is
+	 *  sent from a second thread. MIDI 1.0 lets such a byte stand anywhere in a stream, even between the bytes of
+	 *  another message, and each client writes it as one unit - MidiOss/MidiSndio one write() of one byte into a pipe
+	 *  (atomic below PIPE_BUF), MidiAlsaRaw one message on its multi-producer output queue (cluster new-p12-118: it
+	 *  was one snd_rawmidi_write() of one byte, on the calling thread), MidiJack one message on its
+	 *  multi-producer queue - so it cannot split or corrupt what the audio thread is sending. Anything longer is refused. */
+	bool processNonAudioOutEvent( const MidiEvent& event, const MidiPort* port ) override;
 
 
 private:

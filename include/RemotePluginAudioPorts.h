@@ -50,15 +50,31 @@ public:
 	{
 	}
 
+	//! Severs a still-connected RemotePlugin from this controller (see
+	//! RemotePlugin::detachAudioPortsController()). A plug-in can outlive
+	//! the effect that owns these ports - the VST2 control dialog holds its
+	//! plug-in in a QSharedPointer - so the plug-in must learn of the
+	//! controller's death here, at the one point both lifetimes meet,
+	//! instead of dereferencing a dangling pointer in its own destructor
+	//! or a later UI/settings operation (cluster new-p15-239). Defined in
+	//! RemotePlugin.cpp, where RemotePlugin is complete.
+	virtual ~RemotePluginAudioPortsController();
+
 	//! Connects RemotePlugin's buffers to the audio ports; Call after buffers are created
 	void connectBuffers(RemotePlugin* buffers)
 	{
+		// The render thread reads this pointer (buffers()) for the whole period; hold rendering off
+		// while it changes, as updateBuffers() does for the views.
+		const RemotePluginBufferChangeGuard guard;
 		m_buffers = buffers;
 	}
 
 	//! Disconnects RemotePlugin's buffers from the audio ports; Call before buffers are destroyed
 	void disconnectBuffers()
 	{
+		// Waits for a render period in flight, so the render thread never holds the buffers across
+		// their destruction; the next period sees no buffers.
+		const RemotePluginBufferChangeGuard guard;
 		m_buffers = nullptr;
 	}
 
@@ -154,15 +170,22 @@ protected:
 		// Update the shared memory audio buffer in RemotePlugin
 		if (!m_buffers) { return; }
 
+		// The access table of a static configuration has exactly `inputs + outputs` entries, but the
+		// counts come from the remote client. Refuse a mismatch before the shared block is sized or
+		// the table is written (an assert compiles out and the loop below would write past the table).
+		if constexpr (settings.staticChannelCount())
+		{
+			if (channelsIn != settings.inputs || channelsOut != settings.outputs)
+			{
+				deactivateViews();
+				return;
+			}
+		}
+
 		SampleT* ptr = m_buffers->updateAudioBuffer(channelsIn, channelsOut, frames);
 		if (!ptr)
 		{
-			// Error occurred. Reset m_frames as well: initialized() is
-			// `m_frames != 0`, so a stale frame count would keep reporting the
-			// buffers as ACTIVE while m_insOuts is null, and the router's send
-			// would then dereference the null pointer table.
-			m_insOuts = nullptr;
-			m_frames = 0;
+			deactivateViews();
 			return;
 		}
 
@@ -171,12 +194,6 @@ protected:
 		if constexpr (!settings.staticChannelCount())
 		{
 			m_accessBuffer.resize(channels);
-		}
-		else
-		{
-			// If channel counts are known at compile time, they should never change
-			assert(channelsIn == settings.inputs);
-			assert(channelsOut == settings.outputs);
 		}
 
 		for (ch_cnt_t channel = 0; channel < channels; ++channel)
@@ -192,6 +209,15 @@ protected:
 	}
 
 private:
+	//! Reset m_frames as well as the table: initialized() is `m_frames != 0`, so a stale frame
+	//! count would keep reporting the buffers as ACTIVE while m_insOuts is null, and the router's
+	//! send would then dereference the null pointer table.
+	void deactivateViews()
+	{
+		m_insOuts = nullptr;
+		m_frames = 0;
+	}
+
 	// Views into RemotePlugin's shared memory buffer
 	detail::AccessBufferType<settings> m_accessBuffer;
 	SampleT** m_insOuts = nullptr;

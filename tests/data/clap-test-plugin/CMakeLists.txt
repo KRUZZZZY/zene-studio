@@ -10,7 +10,9 @@ set_target_properties(clap-test-gain PROPERTIES
 	C_STANDARD_REQUIRED ON
 )
 
-target_link_libraries(clap-test-gain PRIVATE lmms_clap)
+find_package(Threads REQUIRED)
+# CLAP_TEST_GAIN_REQUEST_RESIZE_THREAD: the fixture requests a resize from another thread.
+target_link_libraries(clap-test-gain PRIVATE lmms_clap Threads::Threads)
 
 # The INSTRUMENT subject (feature row 79, board task #669): the same kind of
 # real CLAP module, but a generator - clap.note-ports with one CLAP-dialect
@@ -58,7 +60,8 @@ endif()
 #
 # The same -Wall/-Wextra guard as clap-test-gain above, for the same reason.
 # ---------------------------------------------------------------------------
-set(LMMS_CLAP_BROKEN_FAULTS no-symbol old-version init-fails no-factory null-callback)
+set(LMMS_CLAP_BROKEN_FAULTS no-symbol old-version init-fails no-factory null-callback
+	null-factory-count null-factory-descriptor null-factory-create)
 foreach(LMMS_CLAP_BROKEN_FAULT IN LISTS LMMS_CLAP_BROKEN_FAULTS)
 	string(REPLACE "-" "_" LMMS_CLAP_BROKEN_SUFFIX "${LMMS_CLAP_BROKEN_FAULT}")
 	string(TOUPPER "${LMMS_CLAP_BROKEN_SUFFIX}" LMMS_CLAP_BROKEN_SUFFIX)

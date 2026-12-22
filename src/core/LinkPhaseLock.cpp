@@ -27,6 +27,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+
+#include "TimePos.h"
 
 namespace lmms::link
 {
@@ -38,12 +41,19 @@ namespace
 //! below one sample at any tempo, so it only absorbs floating-point noise.
 constexpr double HoldEpsilonBeats = 1e-9;
 
+//! Zene's beat is a quarter note, DefaultTicksPerBar / 4 ticks - a Link beat.
+constexpr double TicksPerBeat = DefaultTicksPerBar / 4.0;
+
 } // namespace
 
 double PhaseLock::signedDistance(double a, double b, double period)
 {
 	if (!(period > 0.0)) { return a - b; }
-	return a - b - period * std::floor((a - b) / period + 0.5);
+	// a - b - period * ceil((a - b) / period - 0.5) puts an exact half-period
+	// difference on the POSITIVE boundary, which is the interval
+	// include/LinkPhaseLock.h states; floor(x + 0.5) put it on the negative one.
+	// LinkSyncEngine::signedPhaseDifference (src/core/LinkSync.cpp) is the same rule.
+	return a - b - period * std::ceil((a - b) / period - 0.5);
 }
 
 double PhaseLock::nextPhaseMatch(double fromBeat, double beat, double period)
@@ -78,9 +88,11 @@ PhaseLockOutput PhaseLock::step(const PhaseLockInput& in)
 	if (in.started || !m_armed)
 	{
 		arm(in);
-		// Armed WITHOUT a start (sync switched on while the song plays): no
-		// count-in - re-lock in place, at most half a quantum away.
-		m_locked = !in.started;
+		// Armed WITHOUT a start (sync switched on while the song plays), and a
+		// start that JOINS a session already playing: no count-in - both re-lock
+		// in place, at most half a quantum away. The Hold is the local start's
+		// alone (include/LinkPhaseLock.h).
+		m_locked = !in.started || in.joinRunning;
 	}
 	const double target = in.linkBeat + m_offset;
 	if (!m_locked)
@@ -100,12 +112,18 @@ PhaseLockOutput PhaseLock::relock(const PhaseLockInput& in, double target)
 	// The phase-aligned position nearest the play head: a seek lands within
 	// half a quantum of where it was asked to, on the session's grid.
 	m_offset += in.quantum * std::round((in.zeneBeat - target) / in.quantum);
-	double aligned = in.linkBeat + m_offset;
+	const double aligned = in.linkBeat + m_offset;
 	if (aligned < 0.0)
 	{
-		const double quanta = std::ceil(-aligned / in.quantum);
-		m_offset += quanta * in.quantum;
-		aligned += quanta * in.quantum;
+		// The start of the timeline: the nearest aligned position is before beat
+		// 0, where the play head cannot go (playHeadForBeat clamps there).
+		// Jumping to the next aligned position would move almost a whole
+		// quantum, so count in at the play head instead - hold until the
+		// session's phase reaches it (at most half a quantum), then lock. A
+		// re-lock never moves the play head farther than half a quantum.
+		m_locked = false;
+		m_holdAt = in.zeneBeat;
+		return PhaseLockOutput{PhaseAction::Hold, aligned, aligned - in.zeneBeat, 0.0};
 	}
 	return PhaseLockOutput{PhaseAction::Jump, aligned, target - in.zeneBeat, aligned - in.zeneBeat};
 }
@@ -115,6 +133,19 @@ PhaseLockOutput PhaseLock::nudge(const PhaseLockInput& in, double target) const
 	const double error = target - in.zeneBeat;
 	const double bound = MaxNudgeFraction * std::max(in.periodBeats, 0.0);
 	return PhaseLockOutput{PhaseAction::Nudge, target, error, std::clamp(error, -bound, bound)};
+}
+
+PlayHead playHeadForBeat(double beats, double framesPerTick)
+{
+	// A session beat is a double from the peer and its magnitude is local to that
+	// peer (ableton::Link::SessionState beatAtTime), so a re-lock target can sit
+	// past what a tick holds - `transport.seek` reaches the last tick itself. Hold
+	// the play head to the last tick rather than letting the cast below wrap it to
+	// a negative one; inside the range nothing changes.
+	constexpr double LastTick = static_cast<double>(std::numeric_limits<tick_t>::max());
+	const double ticks = std::clamp(std::max(0.0, beats) * TicksPerBeat, 0.0, LastTick);
+	const double whole = std::floor(ticks);
+	return PlayHead{static_cast<tick_t>(whole), static_cast<float>((ticks - whole) * framesPerTick)};
 }
 
 } // namespace lmms::link

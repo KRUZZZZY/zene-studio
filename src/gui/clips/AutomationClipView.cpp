@@ -112,6 +112,17 @@ void AutomationClipView::disconnectObject( QAction * _a )
 		float oldMin = m_clip->getMin();
 		float oldMax = m_clip->getMax();
 
+		// Only a live target may produce an undo step; a stale action must
+		// not add a dishonest one. removeObject() checks again under its
+		// guard (and takes the single checkpoint there); this pre-check
+		// keeps the scale-to-fit below from running for a no-op.
+		bool isTarget = false;
+		for (const auto& target : m_clip->objectsSnapshot())
+		{
+			if (target.data() == model) { isTarget = true; break; }
+		}
+		if (!isTarget) { return; }
+
 		if (!m_clip->removeObject(model)) { return; }
 		update();
 
@@ -443,6 +454,19 @@ void AutomationClipView::dropEvent( QDropEvent * _de )
 		auto mod = dynamic_cast<AutomatableModel*>(Engine::projectJournal()->journallingObject(val.toInt()));
 		if( mod != nullptr )
 		{
+			// Symmetric with disconnectObject(): one journal checkpoint on
+			// the clip BEFORE the connect, so undo takes the target back
+			// off. Only when this drop actually connects a new target:
+			// addObject returns false for a duplicate, and a duplicate drop
+			// must not add a dishonest step. The checkpoint is taken only
+			// if the target is not already connected (same liveness test
+			// as disconnectObject), mirroring addObject's search_dup.
+			bool isTarget = false;
+			for (const auto& target : m_clip->objectsSnapshot())
+			{
+				if (target.data() == mod) { isTarget = true; break; }
+			}
+			if (!isTarget) { m_clip->addJournalCheckPoint(); }
 			bool added = m_clip->addObject( mod );
 			if ( !added )
 			{

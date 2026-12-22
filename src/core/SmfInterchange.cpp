@@ -51,6 +51,7 @@
 #include "SmfInterchange.h"
 
 #include <QCryptographicHash>
+#include <QFile>
 #include <QSaveFile>
 #include <QFileInfo>
 
@@ -332,6 +333,15 @@ void fillWriteReport(const QString& path, const QByteArray& bytes,
 	report->lastTick = events.empty() ? 0 : events.back().tick;
 }
 
+//! Does the export read the global tempo? Only the tick-0 seed carries it, and
+//! the seed is written only when the map is off or has no tempo at tick zero.
+bool needsGlobalTempo(const TempoMap& map)
+{
+	const std::span<const TempoMapEvent> events = map.all();
+	return !map.active() || std::none_of(events.begin(), events.end(),
+		[](const TempoMapEvent& event) { return event.tick == 0 && event.hasTempo; });
+}
+
 //! Does the export read the global metre? Only the tick-0 seed carries it, and
 //! the seed is written only when the map is off or has no metre at tick zero.
 bool needsGlobalTimeSignature(const TempoMap& map)
@@ -363,8 +373,10 @@ bool globalSeedRepresentable(const TempoMap& map, int globalTempo,
 {
 	// tempoPayload divides by the tempo: a tempo outside TempoMapMinTempo..
 	// TempoMapMaxTempo would divide by zero or write a byte triple no player
-	// reads back as the requested bpm.
-	if (globalTempo < TempoMapMinTempo || globalTempo > TempoMapMaxTempo)
+	// reads back as the requested bpm. Only the seed reads it, so a map that
+	// carries its own tempo at tick zero is not refused for a value it never uses.
+	if (needsGlobalTempo(map)
+		&& (globalTempo < TempoMapMinTempo || globalTempo > TempoMapMaxTempo))
 	{
 		if (error != nullptr)
 		{
@@ -532,6 +544,27 @@ bool mapFromEvents(const std::vector<SmfInterchangeEvent>& events, TempoMap* map
 	// switched off would import tempo changes the timeline does not obey.
 	candidate.setActive(true);
 	*map = candidate;
+	return true;
+}
+
+bool readBoundedFile(const QString& path, QByteArray* bytes, QString* error)
+{
+	QFile file(path);
+	if (!file.open(QIODevice::ReadOnly))
+	{
+		*error = QStringLiteral("cannot read %1: %2").arg(path, file.errorString());
+		return false;
+	}
+	// Bounded before AND while reading: size() can lie for a growing or special
+	// file, so the read itself is capped one byte past the limit.
+	if (file.size() <= SmfMaxReadBytes) { *bytes = file.read(SmfMaxReadBytes + 1); }
+	if (file.size() > SmfMaxReadBytes || bytes->size() > SmfMaxReadBytes)
+	{
+		bytes->clear();
+		*error = QStringLiteral("%1 is larger than the %2 MiB a MIDI file may be here")
+			.arg(path).arg(SmfMaxReadBytes / (1024 * 1024));
+		return false;
+	}
 	return true;
 }
 

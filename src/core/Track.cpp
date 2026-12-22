@@ -31,6 +31,7 @@
 
 #include <QDomElement>
 #include <QFileInfo>
+#include <QThread>
 #include <QVariant>
 
 #include <limits>
@@ -42,11 +43,14 @@
 #include "ConfigManager.h"
 #include "Engine.h"
 #include "InstrumentTrack.h"
+#include "NeutralTrack.h"
 #include "MidiClip.h"
+#include "Mixer.h"
 #include "PatternClip.h"
 #include "PatternStore.h"
 #include "PatternTrack.h"
 #include "ProjectIds.h"
+#include "ProjectJournal.h"
 #include "Sample.h"
 #include "SampleBuffer.h"
 #include "SampleClip.h"
@@ -92,11 +96,20 @@ constexpr TrackRestoreRule TRACK_RESTORE_SCHEMA[] = {
 	{ "folder", "-1" }, // absent => the track is in no folder (-1 = no id)
 	{ "visible", "1" },  // absent => visible
 	{ "autolanes", "0" }, // absent => this track's automation lanes are shown
+	{ "mixlink", "-1" }, // absent => no mixer channel was made for this track (Q050-212)
+	// Cluster new-p9-488: the two LOOKS. An empty fallback is a value the field
+	// does not have at all (no colour), never an empty string written to it.
+	{ "trackheight", "-1" }, // absent => never resized: the constructor's own value, which getHeight() reports as DEFAULT_TRACK_HEIGHT
+	{ "color", "" }, // absent => no colour of its own
 };
 
 //! Test seam for FrozenTakeHandoffTest; null in product use.
 #ifdef LMMS_TESTING
 void (*s_frozenTakeLockProbeForTest)() = nullptr;
+//! Test seam for Track::create: called once the new track exists, before it is finished; null in product use.
+void (*s_createFaultProbeForTest)() = nullptr;
+//! Test seam for FrozenTakeWindowBoundsTest: may rewrite a pass's source window before it is narrowed; null in product use.
+void (*s_frozenTakeWindowProbeForTest)(qint64&, qint64&) = nullptr;
 #endif
 
 //! The schema's default for \a attribute (SPEC-ARCH-4 1.7 R6).
@@ -111,6 +124,26 @@ const char* trackRestoreDefault(const char* attribute)
 	}
 	Q_ASSERT_X(false, "trackRestoreDefault", "attribute missing from TRACK_RESTORE_SCHEMA");
 	return "";
+}
+
+/*! The integer the schema's \a attribute carries on \a element (SPEC-ARCH-4 1.7
+ *  R6): the text the file holds, or the default the table declares when the
+ *  attribute is ABSENT - and the same default when its text is not a number.
+ *
+ *  The check is not academic: a silent toInt() answers 0 for text it could not
+ *  parse, and 0 is a value this vocabulary already MEANS - `visible="0"` is a
+ *  track the file HID, `mixlink="0"` names the master channel, `folder="0"` a
+ *  real folder id - so a corrupted or hand-edited value asserted a state the
+ *  file never stated: a track hidden that nobody hid (cluster new-p14-347). It
+ *  is the rule the visibility-set loader already applies to an unparseable track
+ *  id (TrackContainerFolders.cpp, loadVisibilitySetState).
+ */
+int trackRestoreInt(const QDomElement& element, const char* attribute)
+{
+	const QString fallback = QString::fromLatin1(trackRestoreDefault(attribute));
+	bool parsed = false;
+	const int stored = element.attribute(QString::fromLatin1(attribute), fallback).toInt(&parsed);
+	return parsed ? stored : fallback.toInt();
 }
 
 /*! The clip of a track whose position and length are exactly these ticks, or
@@ -254,9 +287,20 @@ void unmuteFrozenClips(const std::vector<Track::FrozenTake::MutedClip>& muted, T
 } // namespace
 
 #ifdef LMMS_TESTING
+void Track::setCreateFaultProbeForTest(void (*probe)())
+{
+	s_createFaultProbeForTest = probe;
+}
+
 void Track::setFrozenTakeLockProbeForTest(void (*probe)())
 {
 	s_frozenTakeLockProbeForTest = probe;
+}
+
+//! Free function so the seam needs no Track.h change; FrozenTakeWindowBoundsTest declares the same prototype.
+void setFrozenTakeWindowProbeForTest(void (*probe)(qint64&, qint64&))
+{
+	s_frozenTakeWindowProbeForTest = probe;
 }
 #endif
 
@@ -299,11 +343,27 @@ Track::Track( Type type, TrackContainer * tc ) :
 	                                 * rejects; C++ initialises in declaration order
 	                                 * either way, so the order here is a no-op). */
 	m_clips()        /*!< The clips (segments) */
-{	
-m_trackContainer->addTrack( this );
-m_height = -1;
-// R2.1: the behaviour this track type had before monitoring existed (Track.h).
-m_monitorMode.store( static_cast<int>( defaultMonitorMode() ), std::memory_order_relaxed );
+{
+	try
+	{
+		m_trackContainer->addTrack( this );
+#ifdef LMMS_TESTING
+		if (s_createFaultProbeForTest != nullptr) { s_createFaultProbeForTest(); }
+#endif
+		m_height = -1;
+		// R2.1: the behaviour this track type had before monitoring existed (Track.h).
+		m_monitorMode.store( static_cast<int>( defaultMonitorMode() ), std::memory_order_relaxed );
+		// Q050-212: through the signal, not a call in setName: InstrumentLoaderThread names a track off the UI thread, and
+		// this connection brings that rename back to the thread the channel's name lives on.
+		connect( this, &Track::nameChanged, this, [this] { syncLinkedChannelName(); } );
+	}
+	catch (...)
+	{
+		// Track's destructor does not run if its constructor throws. Undo the raw-pointer registration here so an
+		// allocation failure in connect() cannot leave a dangling entry in the container.
+		m_trackContainer->removeTrack( this );
+		throw;
+}
 }
 
 
@@ -362,8 +422,12 @@ void Track::updateFrozenVoiceCapacity(bool loopEnabled, tick_t loopBegin, tick_t
 		// A pass may start at take start before the loop is first reached, then
 		// one starts on every loop. Use the full take duration for the bound so
 		// the first pass is included even when the loop starts near take end.
-		const auto takeTicks = static_cast<std::uint64_t>(m_frozen.endTicks - m_frozen.startTicks);
-		const auto loopTicks = static_cast<std::uint64_t>(loopEnd - loopBegin);
+		// Both spans are taken wide: two valid tick_t endpoints (INT32_MIN..INT32_MAX) are 2^32 - 1 ticks
+		// apart, which a tick_t subtraction overflows. The guards above make each difference positive.
+		const auto takeTicks = static_cast<std::uint64_t>(
+			static_cast<std::int64_t>(m_frozen.endTicks) - static_cast<std::int64_t>(m_frozen.startTicks));
+		const auto loopTicks = static_cast<std::uint64_t>(
+			static_cast<std::int64_t>(loopEnd) - static_cast<std::int64_t>(loopBegin));
 		const auto required = std::max<std::uint64_t>(8, (takeTicks - 1) / loopTicks + 1);
 		capacity = static_cast<std::uint16_t>(std::min<std::uint64_t>(required,
 			AudioEngine::FrozenSampleVoicePoolCapacity));
@@ -475,6 +539,26 @@ bool Track::hasAutomationLaneChildren() const
 
 
 
+namespace
+{
+
+//! The steps after a new track exists: its clips for the existing patterns, and the container's own follow-up (the
+//! Pattern Editor's first pattern track).
+void finishCreatedTrack(Track* t, TrackContainer* tc)
+{
+#ifdef LMMS_TESTING
+	if (s_createFaultProbeForTest != nullptr) { s_createFaultProbeForTest(); }
+#endif
+	if (tc == Engine::patternStore() && t)
+	{
+		t->createClipsForPattern(Engine::patternStore()->numOfPatterns() - 1);
+	}
+
+	tc->updateAfterTrackAdd();
+}
+
+} // namespace
+
 /*! \brief Create a track based on the given track type and container.
  *
  *  \param tt The type of track to create
@@ -482,7 +566,9 @@ bool Track::hasAutomationLaneChildren() const
  */
 Track * Track::create( Type tt, TrackContainer * tc )
 {
-	Engine::audioEngine()->requestChangeInModel();
+	// cluster gui-1105: the change lock is held by a guard, so an exception out of the construction below (a
+	// std::bad_alloc) releases it on the way out instead of leaving the audio engine's model lock taken for good.
+	const auto changeGuard = Engine::audioEngine()->requestChangesGuard();
 
 	Track * t = nullptr;
 
@@ -501,17 +587,22 @@ Track * Track::create( Type tt, TrackContainer * tc )
 		// `default: break` below and drops the row - the forward-compatibility
 		// cost TRACK-FOLDER-DESIGN.md section 4.4 states rather than hides.
 		case Type::Folder: t = new class TrackFolder( tc ); break;
+		// A neutral row (Q050-283.1): type=8, one more row of the same flat list.
+		case Type::Neutral: t = new class NeutralTrack( tc ); break;
 		default: break;
 	}
 
-	if (tc == Engine::patternStore() && t)
+	// The track is already in the container's list here. A failure while it is being finished takes it back out
+	// (its destructor unlinks it) so no half-made row is left behind, then reaches the caller.
+	try
 	{
-		t->createClipsForPattern(Engine::patternStore()->numOfPatterns() - 1);
+		finishCreatedTrack(t, tc);
 	}
-
-	tc->updateAfterTrackAdd();
-
-	Engine::audioEngine()->doneChangeInModel();
+	catch (...)
+	{
+		delete t;
+		throw;
+	}
 
 	return t;
 }
@@ -566,15 +657,14 @@ Track * Track::create( const QDomElement & element, TrackContainer * tc )
 		return nullptr;
 	}
 
-	Engine::audioEngine()->requestChangeInModel();
+	// Held by a guard, like Track::create(Type, ...): a throw out of create() or restoreState() releases the lock.
+	const auto changeGuard = Engine::audioEngine()->requestChangesGuard();
 
 	Track* t = create( static_cast<Type>( typeValue ), tc );
 	if( t != nullptr )
 	{
 		t->restoreState( element );
 	}
-
-	Engine::audioEngine()->doneChangeInModel();
 
 	return t;
 }
@@ -668,6 +758,11 @@ void Track::saveTrack(QDomDocument& doc, QDomElement& element, bool presetMode)
 	{
 		element.setAttribute("autolanes", 1);
 	}
+	// Q050-212: written only for a track that has a channel of its own.
+	if (!presetMode && m_linkedChannelId >= 0)
+	{
+		element.setAttribute("mixlink", m_linkedChannelId);
+	}
 	
 	QDomElement tsDe = doc.createElement( nodeName() );
 	// let actual track (InstrumentTrack, PatternTrack, SampleTrack etc.) save its settings
@@ -747,8 +842,11 @@ void Track::saveTrack(QDomDocument& doc, QDomElement& element, bool presetMode)
 	// SPEC-ARCH-4 1.6.1: the track's own unclaimed children, put back after
 	// everything this build writes, exactly as the clips above. Nothing is
 	// appended for a track whose load claimed every child, so a project this
-	// build understands completely still round-trips unchanged.
-	reemitUnclaimed( m_unclaimedChildren, doc, element );
+	// build understands completely still round-trips unchanged. Child order
+	// inside a <track> carries no meaning (children are claimed by name and
+	// clips by their position attributes), so the recorded sibling positions
+	// are deliberately not honoured here: false.
+	reemitUnclaimed( m_unclaimedChildren, doc, element, false );
 
 	// ARCH-4 S3 (SPEC-ARCH-4 1.5 R4): the revision pair, stamped LAST - after
 	// the clips and the unclaimed children above - so the fingerprint
@@ -758,6 +856,25 @@ void Track::saveTrack(QDomDocument& doc, QDomElement& element, bool presetMode)
 	ProjectIds::writeRevision(element, m_revision, m_revisionWriter,
 		m_revisionContentHash);
 }
+
+namespace
+{
+
+/*! The folder a loading \a track may be linked into now: the one \a folderId
+ *  names when it already exists AND may hold the track, else nullptr (the
+ *  container root, as for a dangling id). It goes through TrackFolder::canHold,
+ *  the gate the post-load pass and the control command use, so a link that
+ *  would close a parent cycle (a track naming itself, a folder that is already
+ *  its own descendant) is never built: every walk that follows parent pointers
+ *  terminates on an acyclic relation only. */
+TrackFolder* loadableParentFolder( Track* track, int folderId )
+{
+	if( folderId < 0 ) { return nullptr; }
+	TrackFolder* folder = track->trackContainer()->findTrackFolderById( folderId );
+	return folder != nullptr && folder->canHold( track, nullptr ) ? folder : nullptr;
+}
+
+} // namespace
 
 /*! \brief Load the settings from a file
  *
@@ -801,14 +918,39 @@ void Track::loadTrack(const QDomElement& element, bool presetMode)
 	// Reset-on-absence for the frozen take (freeze / bounce-in-place): the rule
 	// and its reason are stated once in TRACK_RESTORE_SCHEMA above
 	// (SPEC-ARCH-4 1.7 R6) - an ELEMENT-valued rule, so the reset is the clear
-	// below (whatever this object held before the call, a preset included) and
-	// loadFrozenTake() fills in only what the file's `frozenAudio` carries.
-	clearFrozenTake();
-	loadFrozenTake(element);
-
-	if (element.hasAttribute("color"))
+	// below (whatever this object held before the call) and loadFrozenTake()
+	// fills in only what the file's `frozenAudio` carries.
+	//
+	// Cluster 5412: not for a preset. saveTrack() returns before it writes any
+	// frozen attribute when presetMode is set, so a preset has no frozen state to
+	// restore, and a preset load returns before deleteClips() so the clips the
+	// take muted are still muted. Clearing the take here would leave those clips
+	// muted with nothing covering for them - a silent track.
+	if (!presetMode)
 	{
-		setColor(QColor{element.attribute("color")});
+		clearFrozenTake();
+		loadFrozenTake(element);
+	}
+
+	// Reset-on-absence for the colour (SPEC-ARCH-4 1.7 R6, the `color` row of
+	// TRACK_RESTORE_SCHEMA above): a checkpoint saved before this track was
+	// coloured carries no attribute, so the restore takes the colour OFF the
+	// object instead of keeping the one it held. Not for a preset - a track
+	// preset writes `color` only when the track it was taken from had one, and
+	// loading a preset has always left the target track's own colour alone when
+	// the preset names none, the same exception the frozen take's reset takes
+	// above for Cluster 5412.
+	const QString storedColor = element.attribute( "color",
+		trackRestoreDefault( "color" ) );
+	if (!storedColor.isEmpty())
+	{
+		setColor(QColor{storedColor});
+	}
+	else if (!presetMode && m_color.has_value())
+	{
+		// Only when there is something to take off: setColor() emits
+		// colorChanged(), and a load into a fresh track has no colour to clear.
+		setColor(std::nullopt);
 	}
 
 	if (presetMode)
@@ -818,7 +960,7 @@ void Track::loadTrack(const QDomElement& element, bool presetMode)
 		{
 			if( node.isElement() && node.nodeName() == nodeName() )
 			{
-				loadTrackSpecificSettings( node.toElement() );
+				loadTrackSpecificSettings(node.toElement(), true);
 				break;
 			}
 			node = node.nextSibling();
@@ -870,6 +1012,14 @@ void Track::loadTrack(const QDomElement& element, bool presetMode)
 	auto guard = Engine::audioEngine()->requestChangesGuard();
 	deleteClips();
 
+	// The audition is monitoring state, never carried by a file or a checkpoint
+	// (include/TakeLane.h): a journal restore must leave it exactly as it was,
+	// or undoing a comp edit silently exits the audition. A project load needs
+	// no care - clearProject() has already replaced the tracks - so only the
+	// <journaldata> parent (the rule TrackContainer::loadSettings uses) opts in.
+	const bool journalRestore = element.parentNode().nodeName() == QLatin1String("journaldata");
+	const int auditionLane = journalRestore ? m_takeLanes.auditionLane() : -1;
+
 	// Reset-on-absence for the take lanes: a track element with no <takelanes>
 	// child empties the model rather than inheriting whatever it held before
 	// this call - an ELEMENT-valued rule from TRACK_RESTORE_SCHEMA above
@@ -892,7 +1042,7 @@ void Track::loadTrack(const QDomElement& element, bool presetMode)
 		{
 			if( node.nodeName() == nodeName() )
 			{
-				loadTrackSpecificSettings( node.toElement() );
+				loadTrackSpecificSettings(node.toElement(), false);
 			}
 			else if( node.nodeName() == "takelanes" )
 			{
@@ -938,16 +1088,26 @@ void Track::loadTrack(const QDomElement& element, bool presetMode)
 		unmuteFrozenClips(parseMutedClipsAttribute(element.attribute(QStringLiteral("frozenMuted"))), m_clips);
 	}
 
-	int storedHeight = element.attribute( "trackheight" ).toInt();
-	if( storedHeight >= MINIMAL_TRACK_HEIGHT )
-	{
-		m_height = storedHeight;
-	}
+	// Reset-on-absence for the height (SPEC-ARCH-4 1.7 R6, the `trackheight`
+	// row of TRACK_RESTORE_SCHEMA above): a checkpoint saved before this track
+	// was resized carries no attribute, so the restore takes the resize back
+	// instead of keeping the height the object held. The default is the value
+	// the constructor installs, which getHeight() reports as
+	// DEFAULT_TRACK_HEIGHT and saveTrack() therefore writes no attribute for -
+	// a re-save of such a track gains no byte. A value below
+	// MINIMAL_TRACK_HEIGHT is one this build never writes; getHeight() reports
+	// it as that same default height.
+	m_height = element.attribute( "trackheight",
+		trackRestoreDefault( "trackheight" ) ).toInt();
 
 	// The folder relation and the visibility flag (docs/TRACK-FOLDER-DESIGN.md
 	// sections 4.3/4.4; owner items 3+20+21): both reset on absence - the rule
 	// and both defaults live once in TRACK_RESTORE_SCHEMA above
-	// (SPEC-ARCH-4 1.7 R6), the attribute-valued half that table drives.
+	// (SPEC-ARCH-4 1.7 R6), the attribute-valued half that table drives. The
+	// text is read through trackRestoreInt(), so text that is not a number takes
+	// that same default rather than the 0 a silent toInt() answers - 0 is the
+	// value that HIDES the track, links the master channel, or names folder 0
+	// (cluster new-p14-347).
 	//
 	// It is done HERE, at the END of the walk, and not before it: the child's
 	// own `mixch` is loaded by its own loadTrackSpecificSettings above, and
@@ -959,29 +1119,40 @@ void Track::loadTrack(const QDomElement& element, bool presetMode)
 	// walk by TrackContainer::resolveTrackFolders when it does not, because a
 	// file may name a folder that is constructed later in the same walk (a
 	// folder created after the tracks it holds sits after them in the file).
-	m_pendingFolderId = element.attribute( "folder",
-		trackRestoreDefault( "folder" ) ).toInt();
-	m_visible = element.attribute( "visible",
-		trackRestoreDefault( "visible" ) ).toInt() != 0;
+	m_pendingFolderId = trackRestoreInt( element, "folder" );
+	m_visible = trackRestoreInt( element, "visible" ) != 0;
 	// 0.5.0 Q050-022: a checkpoint restore re-reads this track's own XML (an
 	// undo/redo of automation.lanes_set_collapsed lands here), so the fold flag
 	// is announced when it actually changes - the same signal the setter emits -
 	// and the arranger follows the undo/redo without the caller realigning it.
 	const bool lanesCollapsedBefore = m_automationLanesCollapsed;
-	m_automationLanesCollapsed = element.attribute( "autolanes",
-		trackRestoreDefault( "autolanes" ) ).toInt() != 0;
+	m_automationLanesCollapsed = trackRestoreInt( element, "autolanes" ) != 0;
 	if( lanesCollapsedBefore != m_automationLanesCollapsed )
 	{
 		emit automationLanesCollapsedChanged();
 	}
+	// Q050-212: a preset leaves the track's link alone; a copy (ProjectIds::isDocumentElement) has none of its own.
+	if( !presetMode )
 	{
-		TrackFolder* resolved = m_pendingFolderId >= 0
-			? m_trackContainer->findTrackFolderById( m_pendingFolderId ) : nullptr;
+		m_linkedChannelId = ProjectIds::isDocumentElement( element )
+			? trackRestoreInt( element, "mixlink" ) : -1;
+	}
+	{
+		TrackFolder* resolved = loadableParentFolder( this, m_pendingFolderId );
 		if( resolved != m_parentFolder ) { setParentFolder( resolved ); }
 	}
 	// Clip attributes name their take groups; the model carries each group's
 	// active lane. Publish after both halves have been read on this track.
 	m_takeLanes.synchronizeTakePlayback( m_clips );
+
+	// The checkpoint restored the lanes it carried, and the audition it never
+	// carried survives only while the lane it named still exists: an undo that
+	// takes the lane away ends the audition with it, rather than leaving a
+	// monitoring lane no take can match.
+	if (journalRestore && m_takeLanes.hasLane(auditionLane))
+	{
+		m_takeLanes.setAuditionLane(auditionLane);
+	}
 }
 
 void Track::savePreset(QDomDocument & doc, QDomElement & element)
@@ -992,6 +1163,12 @@ void Track::savePreset(QDomDocument & doc, QDomElement & element)
 void Track::loadPreset(const QDomElement & element)
 {
 	loadTrack(element, true);
+}
+
+void Track::loadTrackSpecificSettings(const QDomElement& element, bool presetMode)
+{
+	Q_UNUSED(presetMode)
+	loadTrackSpecificSettings(element);
 }
 
 void Track::saveSettings(QDomDocument& doc, QDomElement& element)
@@ -1291,18 +1468,45 @@ bar_t Track::length() const
 bool Track::freezeTo(const QString& path, tick_t startTicks, tick_t endTicks,
 		const std::vector<FrozenTake::MutedClip>& mutedClips, QString* error, bool region)
 {
+	if (region && !isValidRegionWindow(startTicks, endTicks))
+	{
+		if (error != nullptr) { *error = QStringLiteral("a region must end past its start"); }
+		return false;
+	}
+	std::shared_ptr<const SampleBuffer> buffer = openFrozenTakeAudio(path, error);
+	return buffer != nullptr && freezeToAudio(std::move(buffer), path, startTicks, endTicks, mutedClips, error, region);
+}
+
+
+std::shared_ptr<const SampleBuffer> Track::openFrozenTakeAudio(const QString& path, QString* error)
+{
 	if (path.isEmpty())
 	{
 		if (error != nullptr) { *error = QStringLiteral("the take names no audio file"); }
-		return false;
+		return nullptr;
 	}
 	std::shared_ptr<const SampleBuffer> buffer = SampleBuffer::fromFile(path);
 	if (buffer == nullptr || buffer->empty())
 	{
-		if (error != nullptr)
-		{
-			*error = QStringLiteral("'%1' could not be opened as audio").arg(path);
-		}
+		if (error != nullptr) { *error = QStringLiteral("'%1' could not be opened as audio").arg(path); }
+		return nullptr;
+	}
+	return buffer;
+}
+
+
+//! new-p14-51: freezeTo()'s install half, for a caller that opened the take's audio before it edited anything.
+bool Track::freezeToAudio(std::shared_ptr<const SampleBuffer> buffer, const QString& path, tick_t startTicks,
+		tick_t endTicks, const std::vector<FrozenTake::MutedClip>& mutedClips, QString* error, bool region)
+{
+	if (region && !isValidRegionWindow(startTicks, endTicks))
+	{
+		if (error != nullptr) { *error = QStringLiteral("a region must end past its start"); }
+		return false;
+	}
+	if (buffer == nullptr || buffer->empty())
+	{
+		if (error != nullptr) { *error = QStringLiteral("'%1' could not be opened as audio").arg(path); }
 		return false;
 	}
 	subscribeFrozenTakeSignals();
@@ -1313,6 +1517,9 @@ bool Track::freezeTo(const QString& path, tick_t startTicks, tick_t endTicks,
 	if (s_frozenTakeLockProbeForTest != nullptr) { s_frozenTakeLockProbeForTest(); }
 #endif
 	const auto renderLock = Engine::audioEngine()->requestChangesGuard();
+	// Cluster 5428: a take being replaced hands back the clips it muted first. Its record is
+	// overwritten below, so without this unfreeze() could never restore them.
+	unmuteFrozenClips(m_frozen.mutedClips, m_clips);
 	for (const FrozenTake::MutedClip& muted : mutedClips)
 	{
 		if (Clip* clip = clipAt(m_clips, muted.startTicks, muted.lengthTicks))
@@ -1376,52 +1583,68 @@ void Track::loadFrozenTake(const QDomElement& element)
 	// loading thread - never on the audio thread - and a take whose file has
 	// moved is still frozen state (the file is what the user asked for): it is
 	// reported as unloaded by track.get_state rather than silently dropped.
-	m_frozen.path = element.attribute(QStringLiteral("frozenAudio"));
-	if (m_frozen.path.isEmpty()) { return; }
+	FrozenTake take;
+	take.path = element.attribute(QStringLiteral("frozenAudio"));
+	if (take.path.isEmpty()) { return; }
 
 	if ((element.hasAttribute(QStringLiteral("frozenStart"))
-			&& !parseTick(element.attribute(QStringLiteral("frozenStart")), m_frozen.startTicks))
+			&& !parseTick(element.attribute(QStringLiteral("frozenStart")), take.startTicks))
 		|| (element.hasAttribute(QStringLiteral("frozenEnd"))
-			&& !parseTick(element.attribute(QStringLiteral("frozenEnd")), m_frozen.endTicks)))
+			&& !parseTick(element.attribute(QStringLiteral("frozenEnd")), take.endTicks)))
 	{
-		// loadTrack() releases the clips this rejected take muted, once those clips are loaded.
-		m_frozen = FrozenTake{};
 		return;
 	}
-	m_frozen.mutedClips = parseMutedClipsAttribute(
+	take.mutedClips = parseMutedClipsAttribute(
 		element.attribute(QStringLiteral("frozenMuted")));
 	// A file written before the flag existed: a take that starts after tick 0 or muted clips is a region.
-	m_frozen.region = element.hasAttribute(QStringLiteral("frozenRegion"))
+	take.region = element.hasAttribute(QStringLiteral("frozenRegion"))
 		? element.attribute(QStringLiteral("frozenRegion")).toInt() != 0
-		: (m_frozen.startTicks > 0 || !m_frozen.mutedClips.empty());
+		: (take.startTicks > 0 || !take.mutedClips.empty());
+	if (take.region && !isValidRegionWindow(take.startTicks, take.endTicks))
+	{
+		// A region that ends before it starts is refused like an unparseable tick: the track keeps its own
+		// clips, and loadTrack() releases the clips this rejected take muted.
+		return;
+	}
 
 	// The clips the file carries are already muted (the freeze saved them that
 	// way), so the record is NOT replayed here: a load must not write to the
 	// clips it is still reading.
 	subscribeFrozenTakeSignals();
-	m_frozenBuffer = SampleBuffer::fromFile(m_frozen.path);
+	std::shared_ptr<const SampleBuffer> buffer = SampleBuffer::fromFile(take.path);
+	if (buffer != nullptr && buffer->empty()) { buffer.reset(); }
+	const bool missingBuffer = buffer == nullptr;
+	const QString takePath = take.path;
+#ifdef LMMS_TESTING
+	// Cluster 5415: the load's file work is done and its take is about to be published.
+	if (s_frozenTakeLockProbeForTest != nullptr) { s_frozenTakeLockProbeForTest(); }
+#endif
+	// Decode and parse into locals first: the track remains untouched until one
+	// guarded publication replaces the metadata and its matching audio buffer.
 	{
 		const auto renderLock = Engine::audioEngine()->requestChangesGuard();
+		m_frozen = std::move(take);
+		m_frozenBuffer = std::move(buffer);
 		adoptTempoMapForFrozenTake(Engine::getSong()->tempoMap().map());
+		const Timeline& timeline = Engine::getSong()->getTimeline(Song::PlayMode::Song);
+		updateFrozenVoiceCapacity(timeline.loopEnabled(), timeline.loopBegin().getTicks(), timeline.loopEnd().getTicks());
 	}
-	if (m_frozenBuffer == nullptr || m_frozenBuffer->empty())
+	if (missingBuffer)
 	{
 		// The take's file moved or cannot be decoded: the track stays frozen (state is kept so project.relink
 		// and freeze.unfreeze can repair it) but the source plays; the load report names both ways out.
-		m_frozenBuffer.reset();
 		Engine::getSong()->collectError(tr("Frozen take not found: %1 (project.relink points it at the moved file; "
-			"freeze.unfreeze, undoable, gives the track its own clips back)").arg(m_frozen.path));
+			"freeze.unfreeze, undoable, gives the track its own clips back)").arg(takePath));
 	}
-	const Timeline& timeline = Engine::getSong()->getTimeline(Song::PlayMode::Song);
-	updateFrozenVoiceCapacity(timeline.loopEnabled(), timeline.loopBegin().getTicks(), timeline.loopEnd().getTicks());
 }
 
 
 void Track::adoptTempoMapForFrozenTake(const TempoMap& map)
 {
 	if (!m_frozen.isFrozen()) { return; }
+	// Always kept, inactive or not: the pass helper decides from this copy, so a stale in-force copy must not survive.
 	m_frozenLastMapInForce = map.active() && !map.empty();
-	if (m_frozenLastMapInForce) { m_frozenLastMap = map; }
+	m_frozenLastMap = map;
 	m_frozenLastMapKnown = true;
 }
 
@@ -1445,6 +1668,17 @@ qint64 Track::frozenTakeSourceFrame(const TempoMap& map, int globalTempo, tick_t
 {
 	return static_cast<qint64>(std::llround(BounceInPlace::framesBetweenTicks(takeStart, position,
 		constantFramesPerTick, map, globalTempo, bufferRate)));
+}
+
+
+bool Track::frozenTakeSampleWindow(qint64 sourceIn, qint64 sourceOut, int& windowIn, int& windowOut) noexcept
+{
+	constexpr qint64 maxFrame = std::numeric_limits<int>::max();
+	const qint64 cutOut = std::min(sourceOut, maxFrame);
+	if (sourceIn < 0 || sourceIn >= cutOut) { return false; }
+	windowIn = static_cast<int>(sourceIn);
+	windowOut = static_cast<int>(cutOut);
+	return true;
 }
 
 
@@ -1489,7 +1723,7 @@ bool Track::playFrozenTake(const TimePos& start, f_cnt_t /*frames*/, f_cnt_t off
 	const int globalTempo = static_cast<int>(song->getTempo());
 	const bool pinned = song->tempoMap().withRealtimeMap([&](const TempoMap& map) {
 		m_frozenLastMapInForce = map.active() && !map.empty();
-		if (m_frozenLastMapInForce) { m_frozenLastMap = map; }
+		m_frozenLastMap = map;
 	});
 	if (pinned) { m_frozenLastMapKnown = true; }
 	else if (!m_frozenLastMapKnown)
@@ -1499,12 +1733,26 @@ bool Track::playFrozenTake(const TimePos& start, f_cnt_t /*frames*/, f_cnt_t off
 		m_frozenTakePlaying.store(false, std::memory_order_relaxed);
 		return false;
 	}
-	const qint64 sourceIn = m_frozenLastMapInForce
-		? frozenTakeSourceFrame(m_frozenLastMap, globalTempo, m_frozen.startTicks, position,
-			static_cast<int>(bufferRate), oneRate)
-		: static_cast<qint64>(std::llround((position - m_frozen.startTicks) * oneRate));
-	const qint64 sourceOut = static_cast<qint64>(m_frozenBuffer->size());
-	if (sourceIn >= sourceOut)
+	// Every pass maps through the one helper, in force or not: its no-tempo-map branch is the widened span, so a
+	// negative take start with a large seek cannot wrap here either.
+	qint64 sourceIn = frozenTakeSourceFrame(m_frozenLastMap, globalTempo, m_frozen.startTicks, position,
+		static_cast<int>(bufferRate), oneRate);
+	// The take ends where it says it ends, not where its file happens to end: a pass that began
+	// inside the window stops at the source frame the same mapping gives for `endTicks` (cluster
+	// 5418). endTicks <= startTicks is "to its own end", the one case that reads the whole buffer.
+	qint64 sourceOut = static_cast<qint64>(m_frozenBuffer->size());
+	if (m_frozen.endTicks > m_frozen.startTicks)
+	{
+		sourceOut = std::min(sourceOut, frozenTakeSourceFrame(m_frozenLastMap, globalTempo,
+			m_frozen.startTicks, m_frozen.endTicks, static_cast<int>(bufferRate), oneRate));
+	}
+#ifdef LMMS_TESTING
+	if (s_frozenTakeWindowProbeForTest != nullptr) { s_frozenTakeWindowProbeForTest(sourceIn, sourceOut); }
+#endif
+	// Sample holds int frame indices: a window beyond INT_MAX is cut or refused here, never wrapped.
+	int windowIn = 0;
+	int windowOut = 0;
+	if (!frozenTakeSampleWindow(sourceIn, sourceOut, windowIn, windowOut))
 	{
 		m_frozenTakePlaying.store(false, std::memory_order_relaxed);
 		return false;
@@ -1526,14 +1774,24 @@ bool Track::playFrozenTake(const TimePos& start, f_cnt_t /*frames*/, f_cnt_t off
 	// this pass. The pool keeps each overlapping pass's cursor and resampler
 	// separate and supplies one shared no-effects bus.
 	AudioEngine* const audio = Engine::audioEngine();
-	auto* const handle = audio->acquirePooledSampleVoice(m_frozenBuffer, static_cast<int>(sourceIn),
-		static_cast<int>(sourceOut), 1.0f, offset, this, false);
+	auto* const handle = audio->acquirePooledSampleVoice(m_frozenBuffer, windowIn,
+		windowOut, 1.0f, offset, this, false);
 	if (handle == nullptr)
 	{
 		frozenVoiceFinished();
 		return false;
 	}
-	return audio->addPlayHandle(handle);
+	if (!audio->addPlayHandle(handle))
+	{
+		// addPlayHandle owns the handle once it is passed in and has already disposed of the rejected one
+		// (a pooled voice is recycled, which also releases this track's active-voice reservation through
+		// frozenVoiceFinished), so deleting or finishing it here would be a double-free. Only the pass
+		// latch is ours: release it so the next block retries, with sourceIn recomputed from the then
+		// current position, instead of the take staying silent until a stop, seek or mute.
+		m_frozenTakePlaying.store(false, std::memory_order_relaxed);
+		return false;
+	}
+	return true;
 }
 
 
@@ -1609,6 +1867,56 @@ void Track::setColor(const std::optional<QColor>& color)
 BoolModel *Track::getMutedModel()
 {
 	return &m_mutedModel;
+}
+
+MixerChannel* Track::linkedChannel()
+{
+	Mixer* mixer = Engine::mixer();
+	IntModel* model = m_linkedChannelId >= 0 ? mixerChannelModel() : nullptr;
+	if (model == nullptr || mixer == nullptr) { return nullptr; }
+	const int index = model->value();
+	if (index <= 0 || index >= static_cast<int>(mixer->numChannels())) { return nullptr; }
+	MixerChannel* channel = mixer->mixerChannel(index);
+	return channel->id() == m_linkedChannelId ? channel : nullptr;
+}
+
+void Track::syncLinkedChannelName()
+{
+	// A project being read carries both names already, and its mixer may not be there yet.
+	const Song* song = Engine::getSong();
+	if (song == nullptr || song->isLoadingProject()) { return; }
+	MixerChannel* channel = linkedChannel();
+	if (channel == nullptr || channel->m_name == m_name) { return; }
+	channel->m_name = m_name;
+	emit Engine::mixer()->dataChanged();
+}
+
+void Track::reconcileLinkedChannelName()
+{
+	if (m_linkedChannelId < 0 || QThread::currentThread() != thread()) { return; }
+	const Song* song = Engine::getSong();
+	ProjectJournal* journal = Engine::projectJournal();
+	if (song == nullptr || song->isLoadingProject() || journal == nullptr || !journal->isJournalling()) { return; }
+	MixerChannel* channel = linkedChannel();
+	if (channel == nullptr || channel->m_name == m_name) { return; }
+
+	const auto nameChannel = [id = m_linkedChannelId](const QString& name) {
+		Mixer* mixer = Engine::mixer();
+		for (int i = static_cast<int>(mixer->numChannels()) - 1; i > 0; --i)
+		{
+			if (mixer->mixerChannel(i)->id() != id) { continue; }
+			mixer->mixerChannel(i)->m_name = name;
+			emit mixer->dataChanged();
+			return;
+		}
+	};
+	const QString before = channel->m_name;
+	const QString after = m_name;
+	// The route's own checkpoint went on the stack just before this signal, unless the writer asked for none.
+	const bool routeStepOnTop = journal->topStepCaptures(mixerChannelModel()->id());
+	journal->addJournalAction([nameChannel, before] { nameChannel(before); }, [nameChannel, after] { nameChannel(after); });
+	if (routeStepOnTop) { journal->coalesceTopStepIntoPrevious(); }
+	nameChannel(after);
 }
 
 void Track::setName(const QString& newName)

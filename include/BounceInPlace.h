@@ -40,6 +40,7 @@ class QTemporaryDir;
 namespace lmms
 {
 
+class MixerChannel;
 class Track;
 
 /*! The offline render behind bounce-in-place and freeze.
@@ -130,6 +131,13 @@ public:
 	static Result renderTrack(Track* track, const QString& outPath, const Range& range,
 			int sampleRate = 44100);
 
+	/*! Q050-124: renders mixer bus @a bus's own output - its routed inputs through its trim, inserts, VCA and pan,
+	 *  i.e. the signal just before its fader - to @a outPath (32-bit float WAV at the engine's rate). The child
+	 *  render captures that channel instead of the master (`render ... --capture-channel <id>`), so the session is
+	 *  not modified. Refuses a channel that is not a bus, a frozen bus, a bus nothing is routed to and a project
+	 *  whose tempo map is in force. Defined in MixerBusFreeze.cpp. */
+	static Result renderBus(MixerChannel* bus, const QString& outPath);
+
 	/*! 0.5.0 L12 (ED-205): the same render with every track of @a tracks unmuted - their summed
 	 *  contribution to the mix (a selection bounced to one file). The tracks' own state decides
 	 *  their sends and pans, exactly as for one track. */
@@ -148,7 +156,17 @@ public:
 	//! Install the finished staged WAV, preserving any old destination for rollback.
 	static bool installPreparedOutput(PreparedRender* prepared, QString* error);
 	static void commitPreparedOutput(PreparedRender* prepared);
-	static void rollbackPreparedOutput(PreparedRender* prepared);
+	/*! Puts a preserved previous output back - after a failed install, or after an install that
+	 *  is being undone. Clears `installed` as soon as the installed render is really gone, so a
+	 *  retry can never delete a file that appeared at the destination after a failure; it refuses
+	 *  to restore onto an occupied destination, and keeps backupPath and replacedPrevious - naming
+	 *  the backup in @a error - until a rename actually succeeds. Returns false with that retained
+	 *  state reachable when the previous output is not back yet. Defined in BounceOutputs.cpp. */
+	static bool rollbackPreparedOutput(PreparedRender* prepared, QString* error);
+	//! Appends @a detail to @a error after `; ` (or alone when @a error is empty); ignores an empty detail.
+	static void appendReason(QString* error, const QString& detail);
+	//! True when @a outPath names the session the user has open, which a bounce must not replace.
+	static bool namesOpenProject(const QString& outPath);
 	//! Remove all job-owned scratch and any uncommitted staged output.
 	static void discardPreparedRender(PreparedRender* prepared);
 
@@ -182,6 +200,13 @@ public:
 	//! Frames from tick @a from to @a to, following the tempo map when it is active and non-empty.
 	static double framesBetweenTicks(tick_t from, tick_t to, float framesPerTick, const TempoMap& map,
 			int globalTempo, int sampleRate);
+
+	/*! The tick @a frames of audio after tick @a start at @a framesPerTick frames per tick: the inverse of
+	 *  framesBetweenTicks() at one rate, for a render that follows no tempo map. The duration is rounded
+	 *  and added in a wider type, and the result SATURATES at the end of the tick range: a render longer
+	 *  than the timeline can express reports the last tick instead of narrowing to an
+	 *  implementation-defined - often negative - one. A rate that is not positive adds no ticks. */
+	static tick_t ticksAfterFrames(tick_t start, qint64 frames, float framesPerTick);
 
 	//! sha256 of a file, empty when it cannot be read.
 	static QString sha256OfFile(const QString& path);

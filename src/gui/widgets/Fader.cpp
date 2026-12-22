@@ -49,6 +49,8 @@
 
 #include "DesignTokens.h"
 
+#include <cmath>
+
 #include <QInputDialog>
 #include <QMouseEvent>
 #include <QPainter>
@@ -93,7 +95,7 @@ Fader::Fader(FloatModel* model, const QString& name, QWidget* parent, bool model
 	resize(minimumSize);
 	setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::MinimumExpanding);
 	setModel(model);
-	setHintText(tr("Volume:"), "%");
+	setHintText(tr("Volume:"), " dB");
 
 	m_conversionFactor = 100.0;
 
@@ -113,7 +115,10 @@ Fader::Fader(FloatModel* model, const QString& name, QWidget* parent, bool model
 Fader::Fader(FloatModel* model, const QString& name, QWidget* parent, const QPixmap& knob, bool modelIsLinear) :
 	Fader(model, name, parent, modelIsLinear)
 {
+	// The knob is the handle: its size decides where the fader grabs the knob and where it draws it, so the
+	// size the delegated-to constructor took from the default knob has to follow this one (cluster new-p23-92).
 	m_knob = knob;
+	m_knobSize = embed::logicalSize(m_knob);
 }
 
 void Fader::adjust(const Qt::KeyboardModifiers & modifiers, AdjustmentDirection direction)
@@ -124,6 +129,9 @@ void Fader::adjust(const Qt::KeyboardModifiers & modifiers, AdjustmentDirection 
 
 void Fader::adjustByDecibelDelta(float value)
 {
+	// The model is gone after a project replacement: there is nothing to adjust or to show.
+	if (model() == nullptr) { return; }
+
 	adjustModelByDBDelta(value);
 
 	updateTextFloat();
@@ -132,6 +140,9 @@ void Fader::adjustByDecibelDelta(float value)
 
 void Fader::adjustByDialog()
 {
+	// No model, no value to edit: the dialog would read the destroyed model.
+	if (model() == nullptr) { return; }
+
 	bool ok;
 
 	if (modelIsLinear())
@@ -167,6 +178,9 @@ void Fader::adjustByDialog()
 
 void Fader::contextMenuEvent(QContextMenuEvent* ev)
 {
+	// No model (destroyed by a project replacement): the default actions read it for Reset and Copy.
+	if (model() == nullptr) { ev->accept(); return; }
+
 	CaptionMenu contextMenu(windowTitle());
 	addDefaultActions(&contextMenu);
 	contextMenu.exec(QCursor::pos());
@@ -182,6 +196,9 @@ void Fader::mouseMoveEvent(QMouseEvent* mouseEvent)
 	// gesture, so a control being ridden keeps its write authority for as long as
 	// the engineer keeps moving it.
 	if (auto* thisModel = model()) { thisModel->noteAutomationTouchStart(); }
+
+	// No model (destroyed by a project replacement): there is no value to move.
+	if (model() == nullptr) { mouseEvent->accept(); return; }
 
 	const int localY = position(mouseEvent).y();
 
@@ -199,6 +216,10 @@ void Fader::mouseMoveEvent(QMouseEvent* mouseEvent)
 void Fader::mousePressEvent(QMouseEvent* mouseEvent)
 {
 	const auto pos = position(mouseEvent);
+
+	// No model (destroyed by a project replacement): the press has no value to grab, and the
+	// base class would reach the model for middle-click and copy-drag, so consume it here.
+	if (model() == nullptr) { mouseEvent->accept(); return; }
 
 	if (mouseEvent->button() == Qt::LeftButton &&
 			!(mouseEvent->modifiers() & KBD_COPY_MODIFIER))
@@ -476,6 +497,11 @@ float Fader::computeScaledRatio(float dBValue) const
 ///
 void Fader::setPeak(float fPeak, float& targetPeak, float& persistentPeak, QElapsedTimer& lastPeakTimer)
 {
+	if (!std::isfinite(fPeak))
+	{
+		return;
+	}
+
 	if (targetPeak != fPeak)
 	{
 		targetPeak = fPeak;
@@ -553,23 +579,28 @@ QString Fader::dbValueText() const
 		// model() was a dangling pointer, so return a sane default value.
 		return tr("-inf");
 	}
-	const auto value = newModel->value();
+	return dbTextFor(newModel->value());
+}
 
+QString Fader::dbTextFor(float value) const
+{
 	if (modelIsLinear())
 	{
 		if (value <= 0.)
 		{
 			return tr("-inf");
 		}
-		else
-		{
-			return QStringLiteral("%1").arg(ampToDbfs(value), 3, 'f', 2);
-		}
+		return QStringLiteral("%1").arg(ampToDbfs(value), 3, 'f', 2);
 	}
-	else
-	{
-		return QStringLiteral("%1").arg(value, 3, 'f', 2);
-	}
+	return QStringLiteral("%1").arg(value, 3, 'f', 2);
+}
+
+QString Fader::menuValueNumber(float value) const
+{
+	// The menu's value is on the scale the clipboard and setDisplayConversion() use. The fader is about
+	// a gain, and every other surface of it - tooltip, drag readout, ticks, edit dialog - says it in dB,
+	// so the menu says dB too instead of the same gain as a percentage (D-VAL2).
+	return dbTextFor(value / m_conversionFactor);
 }
 
 void Fader::keyPressEvent(QKeyEvent* ke)

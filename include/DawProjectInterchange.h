@@ -64,6 +64,10 @@
  *      contentType), so a typeName spelled another way comes back canonical.
  *  11. AN UNUSABLE OR REPEATED ID is replaced by a generated `id<n>` (xs:ID must
  *      be unique and an NCName); ids a model does carry round-trip (LOSSY #11).
+ *  12. A NOTE'S MIDI CHANNEL is not applied to the session: the format carries
+ *      one per note, LMMS' Note has none (a note plays on its TRACK's channel),
+ *      so a note on a channel other than 0 is imported on the track's channel
+ *      and counted in `note_channels_not_applied`.
  *
  * Copyright (c) 2026 Zene Studio contributors
  *
@@ -368,6 +372,14 @@ struct DawProjectLossReport
 	int fadesNotWritten = 0;
 	//! LMMS tempo-map events that carried both halves: two points, one event.
 	int splitMapEvents = 0;
+	//! <Channel>s (mixer strips and tracks' own) declaring an audioChannels other
+	//! than 2: LMMS' mixer strips are stereo, so the count is read but not applied.
+	int audioChannelsNotApplied = 0;
+	//! <Note>s whose channel is not 0: the format carries a per-note MIDI
+	//! channel and LMMS' Note has none - a note plays on its track's channel
+	//! (NotePlayHandle.cpp's m_midiChannel) - so the value stays in the model
+	//! and is not applied to the session. Counted, not dropped in silence.
+	int noteChannelsNotApplied = 0;
 
 	//! Every count above, as JSON, for the wire.
 	QJsonObject toJson() const;
@@ -409,6 +421,14 @@ constexpr const char* DeviationTruncatedDirectory = "truncated_directory"; //!< 
 constexpr const char* DeviationMissingProject = "missing_project_entry"; //!< no project.xml to import
 constexpr const char* DeviationMissingReferenced = "missing_referenced_file"; //!< a <File path> the container lacks
 constexpr const char* DeviationDuplicateEntry = "duplicate_entry";      //!< one name twice; the last one is used
+//! An element the document's structure should have carried under a name this reader knows, found
+//! under a name it does not (a damaged `project.xml`), with the tracks or channels inside it
+//! reported rather than dropped in silence. `entry` is `project.xml`, the entry the damage is in.
+constexpr const char* DeviationDamagedStructure = "damaged_structure";
+
+//! The most `damaged_structure` deviations one document may report: a mangled or hostile document
+//! must not choose how large the reply grows, and the ones recorded already say the file is damaged.
+constexpr int DawProjectMaxStructureDeviations = 16;
 
 //! One deviation. `entry` is the ZIP entry (or the referenced path) it concerns,
 //! empty when it concerns the container as a whole.
@@ -451,7 +471,7 @@ LMMS_EXPORT QJsonArray dawProjectDeviationsJson(const std::vector<DawProjectDevi
 //! \a deviations as one sentence-per-deviation text, for a refusal message or a dialog.
 LMMS_EXPORT QString dawProjectDeviationText(const std::vector<DawProjectDeviation>& deviations);
 
-//! What one successful read produced.
+//! What one read produced: the document it carried, or the refusal it left.
 struct DawProjectReadReport
 {
 	bool ok = false;
@@ -516,34 +536,40 @@ LMMS_EXPORT DawProjectModel dawProjectModelFromSong(Song* song, DawProjectLossRe
  *  declaration prefix beyond the format's own, no namespace: Project.xsd
  *  declares no targetNamespace). False - with \\a error set - when the model
  *  holds a value the format cannot express (a tempo outside 10..999, a metre
- *  numerator outside 1..32, a denominator that is not a power of two, a
- *  negative time). */
+ *  numerator outside 1..32, a denominator that is not one the engine's meter
+ *  uses - a power of two up to 32, a negative time). */
 LMMS_EXPORT bool dawProjectXmlFromModel(const DawProjectModel& model, QByteArray* xml,
 	QString* error);
 
 /*! The model the container's project.xml bytes describe. False - with \\a error
  *  set and \\a model untouched - when the document is not a DAWproject
  *  document, declares another MAJOR version, or holds a value the engine will
- *  not accept. */
+ *  not accept; \\a report then describes THAT refusal (`ok` false, `error` set,
+ *  the deviations collected so far), never a read before it. */
 LMMS_EXPORT bool dawProjectModelFromXml(const QByteArray& xml, DawProjectModel* model,
 	DawProjectReadReport* report, QString* error);
 
 /*! Write \\a model at \\a path as a .dawproject container (ZIP: project.xml and
- *  metadata.xml, UTF-8). False - with \\a error set and no file left behind -
- *  when the path is unusable or the model cannot be expressed. */
+ *  metadata.xml, UTF-8). False - with \\a error set - when the path is unusable
+ *  or the model cannot be expressed (no file left behind), or when a requested
+ *  \\a report cannot describe the written file because that file cannot be read
+ *  back whole (the file written is left in place). */
 LMMS_EXPORT bool writeDawProject(const QString& path, const DawProjectModel& model,
 	DawProjectWriteReport* report, QString* error);
 
 /*! Read the container at \\a path. False - with \\a error set - when the file
  *  is not a ZIP, has no project.xml entry, or holds a document this module
- *  refuses. */
+ *  refuses; \\a report then describes THAT refusal (`ok` false, `error` set,
+ *  the deviations collected so far), never a read before it. */
 LMMS_EXPORT bool readDawProject(const QString& path, DawProjectModel* model,
 	DawProjectReadReport* report, QString* error);
 
 /*! Apply \\a model to \\a song: replace its tracks, its tempo map, its global
  *  tempo and metre and each track's mixer channel. Discards the tracks that
  *  were there - the caller's inverse is responsible for them. False - with
- *  \\a error set - when a track type cannot be created. */
+ *  \\a error set - when a track type cannot be created, or when the file gives
+ *  a clip to a track that holds none (a folder or a neutral row): both are
+ *  refused before the session is touched, so a refusal writes nothing. */
 LMMS_EXPORT bool applyDawProjectModel(Song* song, const DawProjectModel& model, QString* error);
 
 // ---------------------------------------------------------------------------
@@ -568,7 +594,7 @@ LMMS_EXPORT bool dawProjectZipWrite(const QString& path,
  *  truncated or hostile container is refused rather than read past its end.
  *  This is the `.mmpz` v2 container's reader. */
 LMMS_EXPORT bool dawProjectZipRead(const QString& path,
-	std::vector<DawProjectEntry>* entries, QString* error);
+	std::vector<DawProjectEntry>* entries, QString* error, bool* unreadable = nullptr);
 
 /*! Read the ZIP at \\a path TOLERANTLY: STORE and raw DEFLATE entries, each held
  *  to \\a limits, and an entry that is corrupt, fails its CRC, uses an unsupported
@@ -583,7 +609,7 @@ LMMS_EXPORT bool dawProjectZipRead(const QString& path,
 LMMS_EXPORT bool dawProjectZipReadTolerant(const QString& path,
 	std::vector<DawProjectEntry>* entries, DawProjectZipReport* report, QString* error,
 	const DawProjectZipLimits& limits = DawProjectZipLimits(),
-	const QStringList& retain = QStringList());
+	const QStringList& retain = QStringList(), bool* unreadable = nullptr);
 
 //! The SHA-256 of \\a bytes, lowercase hex - the writer's own file identity.
 LMMS_EXPORT QString dawProjectSha256(const QByteArray& bytes);

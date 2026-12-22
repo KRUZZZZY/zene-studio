@@ -28,7 +28,8 @@
  * Thread affinity: the control registry runs handlers on the UI thread and
  * nothing on the audio thread may allocate or lock, so this cache is
  * UI-thread-only by construction. It is not thread-safe and does not pretend
- * to be.
+ * to be. Only computeFor() runs elsewhere: it reads a file into a private Entry
+ * and touches no cache state, and the UI thread adopts the result (PeakJobs.h).
  *
  * Copyright (c) 2026 Zene Studio contributors
  *
@@ -53,6 +54,10 @@
 #ifndef LMMS_BROWSER_PEAK_CACHE_H
 #define LMMS_BROWSER_PEAK_CACHE_H
 
+#include <atomic>
+
+#include <QByteArray>
+#include <QFileInfo>
 #include <QHash>
 #include <QList>
 #include <QString>
@@ -68,6 +73,19 @@ struct LMMS_EXPORT BrowserPeak
 	float min = 0.0f;
 	float max = 0.0f;
 };
+
+/*! The peak of the frames [\a firstFrame, \a lastFrame] of \a peaks - the buckets of
+ *  a \a frames-frame file answered at \a bucketFrames frames per bucket.
+ *
+ *  Bucket i carries the frames [i * bucketFrames, (i + 1) * bucketFrames), and a span
+ *  that starts past the last frame carries none of them, so a renderer that spread the
+ *  buckets evenly over its own width would compress the file and draw a false silent
+ *  tail whenever the frame count is not a multiple of the bucket count. Mapping each
+ *  of its columns to the frames of the file and merging the buckets under them draws
+ *  the whole duration at the whole width, whichever bucket count answered it.
+ */
+LMMS_EXPORT BrowserPeak browserPeakForFrameSpan(const QList<BrowserPeak>& peaks, qint64 frames,
+	qint64 bucketFrames, qint64 firstFrame, qint64 lastFrame);
 
 /*! The peak cache. One entry per file, at a fixed fine resolution, aggregated
  *  on read to whatever resolution the caller asked for.
@@ -89,6 +107,9 @@ public:
 		QString path;
 		qint64 modifiedMs = 0;
 		qint64 sizeBytes = 0;
+		//! Content fingerprint: a sample of the file bytes plus its metadata-change
+		//! time, so a same-size replacement with a restored mtime is not a hit.
+		QByteArray fingerprint;
 		int sampleRate = 0;
 		int channels = 0;
 		qint64 frames = 0;
@@ -103,7 +124,10 @@ public:
 		bool cached = false;
 		//! The resolution actually answered: the request, clamped to the base.
 		int buckets = 0;
-		//! Frames per answered bucket (at least 1).
+		//! Frames per answered bucket (at least 1): bucket i holds the frames
+		//! [i * bucketFrames, (i + 1) * bucketFrames), the last span ending at
+		//! the file's own length. A span that begins past the last frame covers
+		//! no frame and its bucket is silence.
 		qint64 bucketFrames = 1;
 		int sampleRate = 0;
 		int channels = 0;
@@ -123,6 +147,16 @@ public:
 	 */
 	bool peaksFor(const QString& path, int buckets, Answer* answer, QString* error);
 
+	/*! Q050-010: reads \a path into \a entry without touching the cache, so any thread may
+	 *  call it. It stops between read blocks once \a cancel is true (false, with \a error
+	 *  naming the cancel), and keeps \a progress at the fraction read. Either may be null. */
+	static bool computeFor(const QString& path, const std::atomic<bool>* cancel,
+		std::atomic<double>* progress, Entry* entry, QString* error);
+	//! Q050-010: takes a computeFor() result into the cache; UI thread only.
+	void adopt(Entry entry);
+	//! Q050-010: whether peaksFor(\a path) would answer from the cache right now. No statistic moves.
+	bool isCurrent(const QString& path) const;
+
 	//! How many files are held.
 	int entryCount() const;
 	//! Requests answered from the cache, and requests that had to open the file.
@@ -133,13 +167,17 @@ public:
 	//! Drops one entry (the file changed under us, or a test wants a cold cache).
 	void forget(const QString& path);
 
+	//! Fingerprint of the file named by \a info: sampled content bytes and the
+	//! metadata-change time. Empty when the file cannot be sampled (the caller
+	//! then computes fresh peaks rather than trusting a cached entry). Shared by
+	//! the peak cache, the background PeakJobs worker and the PNG thumbnail path.
+	static QByteArray fingerprintFor(const QFileInfo& info);
+
 private:
 	BrowserPeakCache() = default;
 
 	//! The cache entry for \a path, reading the file when it is absent or stale.
 	bool entryFor(const QString& path, Entry* entry, bool* cached, QString* error);
-	//! Streams \a path and fills \a entry's peaks.
-	bool compute(const QString& path, Entry* entry, QString* error);
 	//! Drops the least recently used entry when the cache is full.
 	void evictIfFull();
 	//! Marks \a path as most recently used.

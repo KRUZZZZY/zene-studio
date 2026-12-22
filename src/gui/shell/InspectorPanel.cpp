@@ -88,6 +88,29 @@ QLabel* caption(const QString& text, QWidget* parent)
 	return label;
 }
 
+//! A track's kind as a person reads it in the caption: "Instrument track", never the wire key trackTypeNameOf
+//! gives or the trk-<n> the commands take (ux heuristics T04: a name where a name belongs).
+QString trackKindCaption(Track::Type type)
+{
+	// A table indexed by the enum, like control::trackTypeNameOf: a name per type is data, not a branch.
+	static const char* const kinds[] = {QT_TRANSLATE_NOOP("QObject", "Instrument track"),
+		QT_TRANSLATE_NOOP("QObject", "Pattern track"), QT_TRANSLATE_NOOP("QObject", "Sample track"),
+		QT_TRANSLATE_NOOP("QObject", "Event track"), QT_TRANSLATE_NOOP("QObject", "Video track"),
+		QT_TRANSLATE_NOOP("QObject", "Automation track"), QT_TRANSLATE_NOOP("QObject", "Hidden automation track"),
+		QT_TRANSLATE_NOOP("QObject", "Folder track"), QT_TRANSLATE_NOOP("QObject", "Neutral track")};
+	static_assert(sizeof(kinds) / sizeof(kinds[0]) == static_cast<std::size_t>(Track::Type::Count),
+		"every Track::Type needs a caption");
+	const int index = static_cast<int>(type);
+	return index >= 0 && index < static_cast<int>(Track::Type::Count) ? QObject::tr(kinds[index]) : QObject::tr("Track");
+}
+
+//! What a mixer channel is, in words: the master, a bus, or a plain channel - never the ch-<n> it is addressed by.
+QString channelKindCaption(const MixerChannel* channel)
+{
+	if (channel->index() == 0) { return QObject::tr("Master channel"); }  // the master is index 0, as channelLabel() has it
+	return channel->isBus() ? QObject::tr("Bus channel") : QObject::tr("Mixer channel");
+}
+
 QLabel* sectionTitle(const QString& text, QWidget* parent)
 {
 	auto* label = new QLabel(text.toUpper(), parent);
@@ -325,16 +348,22 @@ QWidget* InspectorPanel::trackSection(Track* track)
 	m_name = new QLineEdit(track->name(), section);
 	m_name->setObjectName(QStringLiteral("inspectorName"));
 	m_name->setAccessibleName(tr("Track name"));
-	connect(m_name, &QLineEdit::editingFinished, this, [this, id = control::trackIdOf(track)] {
-		if (m_name == nullptr || m_track.isNull() || m_name->text() == m_track->name()) { return; }
-		if (!invoke(m_name, QStringLiteral("track.rename"), {{QStringLiteral("track"), id}, {QStringLiteral("name"), m_name->text()}}).ok)
+	// Resolve the track the field was made for (by its captured id), not the panel's current
+	// selection: a selection change reassigns m_track/m_name before this field's focus-loss
+	// editingFinished arrives, and comparing against the new track would drop the old edit.
+	connect(m_name, &QLineEdit::editingFinished, m_name, [field = QPointer<QLineEdit>(m_name), id = control::trackIdOf(track)] {
+		if (field.isNull()) { return; }
+		ControlResult error;
+		const Track* now = control::resolveTrack(id, &error);
+		if (now == nullptr || field->text() == now->name()) { return; }
+		if (!invoke(field.data(), QStringLiteral("track.rename"), {{QStringLiteral("track"), id}, {QStringLiteral("name"), field->text()}}).ok)
 		{
-			m_name->setText(m_track->name());  // refused: the field shows the name the track kept
+			field->setText(now->name());  // refused: the field shows the name its track kept
 		}
 	});
 	nameRow->addWidget(m_name, 1);
 	column->addLayout(nameRow);
-	column->addWidget(caption(tr("%1 track - %2").arg(control::trackTypeNameOf(track->type()), control::trackIdOf(track)), section));
+	column->addWidget(caption(trackKindCaption(track->type()), section));
 	column->addWidget(trackControls(track, section));
 	// 0.5.0 L03 (ED-164): a track with take lanes shows them here, beside the track, not in a window.
 	if (!track->takeLanes().isEmpty()) { column->addWidget(new TakeLanesPanel(control::trackIdOf(track), section)); }
@@ -402,7 +431,8 @@ QWidget* InspectorPanel::clipSection(Clip* clip)
 	{
 		auto* gain = new ReadoutField(tr("Gain"), section);
 		const QPointer<SampleClip> guarded(sample);  // the clip can go while its fields are still shown
-		gain->bindText([guarded] { return guarded ? QStringLiteral("%1 dB").arg(gainLinearToDb(guarded->sample().amplification()), 0, 'f', 1) : QString(); },
+		// The clip's own gain (ClipEdits, what clip.set_gain and the waveform's gain handle edit), not the source sample's amplification.
+		gain->bindText([guarded] { return guarded ? QStringLiteral("%1 dB").arg(gainLinearToDb(guarded->clipEdits().gain), 0, 'f', 1) : QString(); },
 			[gain, id](const QString& typed) {
 				bool ok = false;
 				const double db = QString(typed).remove(QStringLiteral("dB")).trimmed().toDouble(&ok);
@@ -431,7 +461,7 @@ QWidget* InspectorPanel::channelSection(MixerChannel* channel, const QString& id
 	column->addWidget(titleBar(tr("Mixer channel"), section, [id](QMenu* menu) { ShellCommandMenus::populateChannel(menu, id); }));
 	m_channelName = channelNameField(channel, id, section);
 	column->addWidget(m_channelName);
-	column->addWidget(caption(tr("Mixer channel - %1").arg(id), section));
+	column->addWidget(caption(channelKindCaption(channel), section));
 	auto* row = new QHBoxLayout;
 	row->setSpacing(tokens::space::md);
 	auto* mute = new LedCheckBox(tr("Mute"), section);

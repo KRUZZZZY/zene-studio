@@ -104,6 +104,7 @@
 #include <QTemporaryDir>
 #include <QTimer>
 
+#include "ControlExportPresetSupport.h"
 #include "ControlEdit.h"
 #include "ControlMasteringSupport.h"
 #include "ControlRegistry.h"
@@ -111,6 +112,7 @@
 
 #include "Engine.h"
 #include "Song.h"
+#include "SelfProcess.h"
 
 namespace lmms
 {
@@ -137,11 +139,43 @@ constexpr int MasteringChildStartMs = 10000;
  */
 constexpr int MasteringChildLifeMs = 600000;
 
+/*! One optional choice. An omitted key, or null, is no choice and is accepted; a
+ *  present value must be a non-empty string that is exactly one of \a accepted -
+ *  no case folding. Empty when usable (with \a value set), else the reason.
+ */
+QString validateChoice(const QJsonObject& args, const QString& key, const QStringList& accepted,
+	QString* value)
+{
+	value->clear();
+	const QJsonValue raw = args.value(key);
+	if (raw.isUndefined() || raw.isNull()) { return QString(); }
+	const QString list = accepted.join(QStringLiteral(", "));
+	if (!raw.isString())
+	{
+		return QStringLiteral("'%1' must be a string naming one accepted value; accepted values "
+			"are %2").arg(key, list);
+	}
+	const QString choice = raw.toString();
+	if (choice.isEmpty())
+	{
+		return QStringLiteral("'%1' is empty: to ask for no choice, omit the key; accepted values "
+			"are %2").arg(key, list);
+	}
+	if (!accepted.contains(choice))
+	{
+		return QStringLiteral("'%1' '%2' is not an accepted value (matched exactly, no case folding); "
+			"accepted values are %3").arg(key, choice, list);
+	}
+	*value = choice;
+	return QString();
+}
+
 /*! Everything that can refuse, checked BEFORE anything is written or launched
  *  (SPEC A16: a refusal leaves nothing behind). Empty when the request is
  *  usable, else the reason.
  */
-QString validateRunArgs(const QJsonObject& args, QString* outDir)
+QString validateRunArgs(const QJsonObject& args, QString* outDir, QString* genre,
+	QString* deliveryTarget)
 {
 	*outDir = args.value(QStringLiteral("out_dir")).toString();
 	if (outDir->isEmpty())
@@ -157,6 +191,13 @@ QString validateRunArgs(const QJsonObject& args, QString* outDir)
 	{
 		return QStringLiteral("'out_dir' must be an absolute path");
 	}
+	// The choices are checked before the song, so a refused choice never reads the session.
+	const QString genreRefusal = validateChoice(args, QStringLiteral("genre"),
+		masteringGenreNames(), genre);
+	if (!genreRefusal.isEmpty()) { return genreRefusal; }
+	const QString targetRefusal = validateChoice(args, QStringLiteral("delivery_target"),
+		masteringDeliveryTargetNames(), deliveryTarget);
+	if (!targetRefusal.isEmpty()) { return targetRefusal; }
 	if (Engine::getSong() == nullptr)
 	{
 		return QStringLiteral("this instance has no song to render");
@@ -179,23 +220,8 @@ bool serialiseSession(const QString& projectPath, ControlResult* error)
 	return false;
 }
 
-/*! The instance's own --config on the child's command line, when this instance
- *  was started with one: the child then renders with the SAME settings (the
- *  configured audio device, the working directory) instead of creating a fresh
- *  default config of its own.
- */
-QStringList configArgs()
-{
-	const QStringList own = QCoreApplication::arguments();
-	for (int i = 0; i + 1 < own.size(); ++i)
-	{
-		if (own.at(i) == QLatin1String("--config") || own.at(i) == QLatin1String("-c"))
-		{
-			return {QStringLiteral("-c"), own.at(i + 1)};
-		}
-	}
-	return QStringList();
-}
+//! The instance's own --config on the child's command line (controlInheritedConfigArguments).
+QStringList configArgs() { return controlInheritedConfigArguments(QCoreApplication::arguments()); }
 
 /*! Starts the shipped CLI mastering action as a child process and RETURNS - it
  *  never waits for the render. The QProcess, its standard-error file and the
@@ -212,12 +238,21 @@ bool startMasteringChild(MasteringPendingRun* run, ControlResult* error)
 		QStringLiteral("-f"), QStringLiteral("wav"),
 		QStringLiteral("-s"), QString::number(MasteringRenderSampleRate),
 		QStringLiteral("--report"), run->reportPath};
+	// The caller's choices reach the child only when made: an out_dir-only run's argv is unchanged.
+	if (!run->genre.isEmpty())
+	{
+		arguments << QStringLiteral("--genre") << run->genre;
+	}
+	if (!run->deliveryTarget.isEmpty())
+	{
+		arguments << QStringLiteral("--delivery-target") << run->deliveryTarget;
+	}
 	arguments += configArgs();
 
 	run->process = new QProcess();
 	run->process->setStandardOutputFile(QProcess::nullDevice());
 	run->process->setStandardErrorFile(run->errorPath);
-	run->process->start(QCoreApplication::applicationFilePath(), arguments);
+	startSelfChild(*run->process, arguments);
 	if (!run->process->waitForStarted(MasteringChildStartMs))
 	{
 		*error = ControlResult::failure(ControlErrorKind::Refused,
@@ -234,7 +269,9 @@ bool startMasteringChild(MasteringPendingRun* run, ControlResult* error)
 ControlResult handleMasteringRun(const QJsonObject& args)
 {
 	QString outDir;
-	const QString invalid = validateRunArgs(args, &outDir);
+	QString genre;
+	QString deliveryTarget;
+	const QString invalid = validateRunArgs(args, &outDir, &genre, &deliveryTarget);
 	if (!invalid.isEmpty())
 	{
 		return ControlResult::failure(ControlErrorKind::InvalidArgs, invalid);
@@ -258,6 +295,8 @@ ControlResult handleMasteringRun(const QJsonObject& args)
 
 	auto* run = new MasteringPendingRun;
 	run->outDir = outDir;
+	run->genre = genre;
+	run->deliveryTarget = deliveryTarget;
 	run->before = before;
 	run->scratch = new QTemporaryDir(QDir::tempPath() + QStringLiteral("/zene-master-XXXXXX"));
 	if (!run->scratch->isValid())
@@ -329,6 +368,8 @@ ControlResult handleMasteringRun(const QJsonObject& args)
 	QJsonObject ack;
 	ack.insert(QStringLiteral("state"), QStringLiteral("running"));
 	ack.insert(QStringLiteral("out_dir"), outDir);
+	ack.insert(QStringLiteral("genre"), masteringChoiceJson(genre));
+	ack.insert(QStringLiteral("delivery_target"), masteringChoiceJson(deliveryTarget));
 	ack.insert(QStringLiteral("poll"), QStringLiteral("mastering.get_state"));
 	ack.insert(QStringLiteral("since_submit_seconds"), 0.0);
 	// The A16 record travels with the REPLY (ControlRegistry records it there),
@@ -354,30 +395,39 @@ void registerMasteringRunCommands(ControlRegistry& registry)
 	cmd.id = QStringLiteral("mastering.run");
 	cmd.group = QStringLiteral("mastering");
 	cmd.verb = QStringLiteral("run");
-	cmd.description = QStringLiteral("Auto-master the session, wave 1: render the mix ONCE "
-		"(counted by the render machinery, returned as render_count), branch every candidate of "
-		"MasteringJob::defaultCandidates() off that one render, write one wav per candidate into "
-		"out_dir and measure each with the BS.1770-4 meter - integrated loudness, the loudest 3 s "
-		"window, measured true peak and crest factor, plus the residual against that candidate's "
-		"target and its loudness and true-peak verdicts. `out_dir` is required and absolute. The "
-		"session is not modified (the render runs in a child process on a serialised copy). "
-		"ASYNCHRONOUS, like the stems' own long work: this verb STARTS the render and answers with "
-		"`state: \"running\"` in milliseconds, whatever the render costs - it never waits for it, so "
-		"the control surface (control.ping included) stays answerable while a mastering run is in "
-		"flight. The run's own document - the candidate measurements, the files and the counts - "
-		"appears in `mastering.get_state`'s `last_run` once its `state` leaves \"running\", so the "
-		"caller polls that verb; a run that fails reports `state: \"failed\"` and the child's own "
-		"reason in `error` there. A second run while one is in flight is refused with `busy` rather "
-		"than queued. "
-		"REVERSIBLE through a recorded action checkpoint: the files this run created are removed "
-		"and the revisions the directory already held are written back, byte for byte (bounded at "
-		"64 MiB of pre-existing wav files - beyond that the run is refused rather than performed "
-		"without an inverse). The inverse is recorded when the run COMPLETES, so `control.undo` must "
-		"not be asked to take a run back until `mastering.get_state` reports it completed. "
+	// What a person reads in the Auto-Master form is this paragraph (CommandForm shows the registered
+	// description, and it is the same text the control surface and MCP hand an agent), so it names the
+	// work and its consequences and no machinery: not the engine's class, not a verb id, not a process.
+	cmd.description = QStringLiteral("Auto-master the session: render the mix ONCE (the run's document "
+		"reports how many renders it cost), branch every candidate of the engine's own candidate set "
+		"off that one render, write one wav per candidate into the folder you choose and measure each "
+		"with the BS.1770-4 meter - integrated loudness, the loudest 3 s window, measured true peak "
+		"and crest factor, plus the residual against that candidate's named target and its loudness "
+		"and true-peak verdicts. `out_dir` is required and absolute. The session is not modified: the "
+		"run renders a copy of it, so nothing in the project changes. "
+		"ASYNCHRONOUS: the command starts the render and answers with `state: \"running\"` in "
+		"milliseconds, whatever the render costs - it never waits for it, so the whole session stays "
+		"answerable while a mastering run is in flight. The run's own document - the candidate "
+		"measurements, the files and the counts - arrives in the status answer's `last_run` once its "
+		"`state` leaves \"running\"; a run that fails reports `state: \"failed\"` and says why in "
+		"`error`. A second run while one is in flight is refused with `busy` rather than queued. "
+		"REVERSIBLE: undo takes the files this run created back out and writes back the revisions the "
+		"folder already held, byte for byte (bounded at 64 MiB of pre-existing wav files - beyond that "
+		"the run is refused rather than performed with no way back). The undo record is written when "
+		"the run COMPLETES, so undo must not be asked to take a run back until the status reports it "
+		"completed. "
 		"Names no best candidate: there is no validated preference scorer, so "
-		"the choice is the user's.");
+		"the choice is the user's. Two optional labels, `genre` and `delivery_target`, record a "
+		"choice: the accepted genres are published by the mastering candidate list (`genres`, "
+		"`genre_max_length`), and `delivery_target` must be one of its `delivery_targets` (the "
+		"engine's own named targets). An omitted key means no choice and reads back as null; a "
+		"present-but-empty key is refused. Both are retained on the run and on every candidate row, "
+		"and are LABELS ONLY - they change neither the candidate set, nor its measurements, nor "
+		"which candidate is preferred.");
 	cmd.argsSchema = objectSchema({
 		{QStringLiteral("out_dir"), stringProperty()},
+		{QStringLiteral("genre"), enumProperty(masteringGenreNames())},
+		{QStringLiteral("delivery_target"), enumProperty(masteringDeliveryTargetNames())},
 	}, {QStringLiteral("out_dir")});
 	cmd.resultSchema = objectSchema({
 		{QStringLiteral("state"), enumProperty({QStringLiteral("running")})},
@@ -385,6 +435,8 @@ void registerMasteringRunCommands(ControlRegistry& registry)
 		{QStringLiteral("poll"), stringProperty()},
 		{QStringLiteral("since_submit_seconds"), numberProperty()},
 		{QStringLiteral("note"), stringProperty()},
+		{QStringLiteral("genre"), nullable(stringProperty())},
+		{QStringLiteral("delivery_target"), nullable(stringProperty())},
 	});
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) { return handleMasteringRun(args); };

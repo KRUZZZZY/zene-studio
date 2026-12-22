@@ -38,6 +38,7 @@
 #include "ControlCompSupport.h"
 #include "ControlEdit.h"
 #include "ControlRegistry.h"
+#include "Engine.h"
 #include "Song.h"   // MaxSongLength, the schema's upper bound
 #include "TakeLane.h"
 #include "Track.h"
@@ -77,26 +78,6 @@ QString laneIndexList(const TakeLaneModel& model)
 	return indexes.join(QStringLiteral(", "));
 }
 
-/*! Validates the range the composite commands take. A reversed or empty range is
- *  a REFUSAL, never a silent clamp: the caller asked for something the model
- *  cannot express, and the design's I4 rule says a violated bound is rejected
- *  rather than guessed at. */
-bool checkRange(int begin, int end, QString* reason)
-{
-	if (begin < 0)
-	{
-		*reason = QStringLiteral("'%1' must be >= 0, got %2").arg(ArgBegin).arg(begin);
-		return false;
-	}
-	if (end <= begin)
-	{
-		*reason = QStringLiteral("'%1' (%2) must be greater than '%3' (%4)")
-			.arg(ArgEnd).arg(end).arg(ArgBegin).arg(begin);
-		return false;
-	}
-	return true;
-}
-
 //! The keys a selection result carries to say which range it just decided.
 void insertRange(QJsonObject* result, int begin, int end, int lane, int srcpos)
 {
@@ -104,6 +85,16 @@ void insertRange(QJsonObject* result, int begin, int end, int lane, int srcpos)
 	result->insert(ArgEnd, end);
 	result->insert(ArgLane, lane);
 	result->insert(ArgSrcpos, srcpos);
+}
+
+/*! BUG 8: the composite is a field of the Track's saved <takelanes> element, so a
+ *  command whose write changed it made a project change - the mark comp.move_edge
+ *  and comp.select_group make. A write that left it as it was (the choice already
+ *  there, a spanless rebuild of a well-formed composite) changes no saved field
+ *  and must not dirty a clean project. One decision for both handlers. */
+void markCompositeChange(const QJsonObject& before, const QJsonObject& after)
+{
+	if (after != before) { Engine::getSong()->setModified(); }
 }
 
 void registerCompSelect(ControlRegistry& registry)
@@ -141,7 +132,7 @@ void registerCompSelect(ControlRegistry& registry)
 		const int begin = args.value(ArgBegin).toInt(-1);
 		const int end = args.value(ArgEnd).toInt(-1);
 		QString reason;
-		if (!checkRange(begin, end, &reason))
+		if (!checkCompRange(begin, end, &reason))
 		{
 			return ControlResult::failure(ControlErrorKind::InvalidArgs, reason);
 		}
@@ -169,11 +160,13 @@ void registerCompSelect(ControlRegistry& registry)
 		const QJsonObject before = compositeState(track);
 		track->addJournalCheckPoint();
 		model.selectSegment(begin, end, lane, srcpos);
+		const QJsonObject after = compositeState(track);
+		markCompositeChange(before, after);
 
 		QJsonObject result;
 		result.insert(ArgTrack, id);
 		insertRange(&result, begin, end, lane, srcpos);
-		result.insert(QStringLiteral("composite"), compositeState(track));
+		result.insert(QStringLiteral("composite"), after);
 		result.insert(QStringLiteral("__transaction"),
 			transactionPayload(QJsonObject{{ArgTrack, id}, {QStringLiteral("composite"), before}},
 				ManualCompositeInverse,
@@ -227,7 +220,7 @@ void registerCompRebuild(ControlRegistry& registry)
 				QStringLiteral("a span needs both '%1' and '%2'; got only one").arg(ArgBegin, ArgEnd));
 		}
 		QString reason;
-		if (hasBegin && !checkRange(begin, end, &reason))
+		if (hasBegin && !checkCompRange(begin, end, &reason))
 		{
 			return ControlResult::failure(ControlErrorKind::InvalidArgs, reason);
 		}
@@ -244,13 +237,15 @@ void registerCompRebuild(ControlRegistry& registry)
 		}
 
 		track->addJournalCheckPoint();
-		const int after = model.rebuild(hasBegin ? begin : -1, hasBegin ? end : -1);
+		const int spans = model.rebuild(hasBegin ? begin : -1, hasBegin ? end : -1);
+		const QJsonObject after = compositeState(track);
+		markCompositeChange(before, after);
 
 		QJsonObject result;
 		result.insert(ArgTrack, id);
 		result.insert(QStringLiteral("segments_before"), beforeCount);
-		result.insert(QStringLiteral("segments_after"), after);
-		result.insert(QStringLiteral("composite"), compositeState(track));
+		result.insert(QStringLiteral("segments_after"), spans);
+		result.insert(QStringLiteral("composite"), after);
 		result.insert(QStringLiteral("__transaction"),
 			transactionPayload(QJsonObject{{ArgTrack, id}, {QStringLiteral("composite"), before}},
 				ManualCompositeInverse,

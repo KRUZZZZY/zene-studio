@@ -154,7 +154,8 @@ bool NoteCanvas::clipboardKey(const QKeyEvent* event)
 
 void NoteCanvas::keyPressEvent(QKeyEvent* event)
 {
-	// Theme 10's keys (NoteCanvasAccess.cpp) come before the nudge, which takes the arrows with Shift or nothing.
+	// Theme 10's keys (NoteCanvasAccess.cpp) come before the nudge, which takes the arrows with nothing or with
+	// Ctrl+Alt (one tick) and Shift+Up / Shift+Down (an octave) - Shift+Left / Shift+Right are the walk's extension.
 	const bool handled = m_state.clip != nullptr && (clipboardKey(event) || selectionKey(event) || editKey(event)
 		|| nudgeForKey(event->key(), event->modifiers()));
 	if (!handled)
@@ -168,7 +169,13 @@ void NoteCanvas::keyPressEvent(QKeyEvent* event)
 void NoteCanvas::wheelEvent(QWheelEvent* event)
 {
 	const QPoint delta = event->angleDelta();
-	const int amount = delta.y() != 0 ? delta.y() : delta.x();
+	const QPoint pixels = event->pixelDelta();
+	// A trackpad sends pixel deltas and no angle deltas: fall back to them per axis (vertical first, as for
+	// angle deltas) so every wheel branch - Alt on a note included - sees the gesture, never both at once.
+	const int amount = delta.y() != 0 ? delta.y() : (pixels.y() != 0 ? pixels.y() : (delta.x() != 0 ? delta.x() : pixels.x()));
+	// ScrollBegin/ScrollEnd carry no delta in either axis (amount is zero exactly then): accept them
+	// as no-ops in every branch, so the Alt branch does not shrink the rows on a null event.
+	if (amount == 0) { event->accept(); return; }
 	const Note* note = noteAt(event->position().toPoint());
 	if (event->modifiers().testFlag(Qt::AltModifier) && note != nullptr && amount != 0)
 	{
@@ -185,9 +192,9 @@ void NoteCanvas::wheelOnNote(const Note* note, int amount, Qt::KeyboardModifiers
 	// selection with it when the note is part of one. One note.edit a notch.
 	// The velocity moves by whole notches, not by one step per event: a two-notch event moves two
 	// steps, and a high-resolution wheel's fraction of a notch is kept until it adds up to one.
-	m_wheelNotches += static_cast<double>(amount) / kWheelNotchAngle;
-	const int notches = static_cast<int>(m_wheelNotches);
-	m_wheelNotches -= notches;
+	m_wheelAngle += amount;
+	const int notches = static_cast<int>(m_wheelAngle / kWheelNotchAngle);
+	m_wheelAngle %= kWheelNotchAngle;
 	if (notches == 0) { return; }
 	const int steps = notches;
 	const bool nudge = mods.testFlag(Qt::ShiftModifier);
@@ -210,19 +217,21 @@ void NoteCanvas::wheelView(const QWheelEvent* event, int amount)
 {
 	const Qt::KeyboardModifiers mods = event->modifiers();
 	NoteGrid& g = m_state.grid;
-	// A trackpad sends pixel deltas and no angle deltas: they move the view by their pixels, as a notch by its angle.
-	const int pixels = amount == 0 ? event->pixelDelta().y() : 0;
+	// @p amount is the effective delta wheelEvent derived (angle first, then pixels, never both), so the
+	// zoom, the row height and the sideways scroll read it directly. Plain vertical scrolling keeps the
+	// units: an angle notch scrolls by half its angle, a pixel delta by its pixels.
+	const bool sidewaysPixel = event->angleDelta().y() == 0 && event->pixelDelta().y() == 0 && event->pixelDelta().x() != 0;
 	if (mods.testFlag(Qt::ControlModifier))
 	{
 		// Smooth zoom: continuous, anchored under the pointer.
-		g.zoomAround(std::pow(1.0015, amount != 0 ? amount : pixels), event->position().x());
+		g.zoomAround(std::pow(1.0015, amount), event->position().x());
 	}
 	else if (mods.testFlag(Qt::AltModifier)) { g.setRowHeight(g.rowHeight() + (amount > 0 ? 1 : -1)); }  // off the notes
-	else if (mods.testFlag(Qt::ShiftModifier) || event->angleDelta().x() != 0)
+	else if (mods.testFlag(Qt::ShiftModifier) || event->angleDelta().x() != 0 || sidewaysPixel)
 	{
 		g.setScrollTicks(g.scrollTicks() - amount / g.pixelsPerTick() / 4.0);
 	}
-	else { g.setScrollY(g.scrollY() - (amount != 0 ? amount / 2 : pixels)); }
+	else { g.setScrollY(g.scrollY() - (event->angleDelta().y() != 0 ? amount / 2 : event->pixelDelta().y())); }
 }
 
 void NoteCanvas::pressPan()

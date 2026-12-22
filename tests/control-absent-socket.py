@@ -37,7 +37,18 @@ to quit:
                             session marker is GONE and no crash report was written;
                             the evidence it was served at all is that the process
                             exited inside the bound, which it can only do with its
-                            event loop running.
+                            event loop running. The audio-stop ORDERING inside
+that shutdown is proven deterministically, not by hoping
+for a crash: this instance carries the GUI-exit seam
+(ZENE_GUI_EXIT_SEAM_DIR, src/core/main.cpp), which pauses
+the product immediately after Engine::stopAudioEngine()
+and before `delete app`, records whether the audio device
+was still running at that exact point, and waits for this
+script to release it. While paused, the script reads that
+record and (on procfs hosts) checks the process's thread
+list: the render thread must already be gone BEFORE
+teardown resumes. Removing the join therefore fails every
+run at the seam, crash or no crash.
 
 WHICH PROBE. "Does this process hold an AF_UNIX socket with a path" comes from
 /proc/net/unix + /proc/<pid>/fd where procfs is mounted, and from `lsof -a -p <pid> -U
@@ -89,20 +100,89 @@ EXIT_TIMEOUT = 30.0
 STDERR_DUMP_LIMIT = 4000
 
 
+# Qt writes qDebug/qWarning to stderr only while it believes stderr is a console.
+# Where it does not - Qt 6.12 here, with the harness's stderr FILE - the messages
+# go to the system log, or nowhere at all when the host has no journald, so the
+# app's own "Shutting down..." line cannot be read back out of the file and a
+# CORRECT shutdown looks exactly like a missing one. These two variables are Qt's
+# own, non-deprecated way of saying "stderr is where the messages belong"
+# (QT_LOGGING_TO_CONSOLE, which Qt 6.12 warns is deprecated, is their predecessor);
+# a host whose Qt already logs to stderr ignores them. The repo's own CI sets
+# QT_FORCE_STDERR_LOGGING job-wide for exactly this reason
+# (.github/workflows/build.yml:1223-1229).
+STDERR_LOGGING_ENV = {"QT_FORCE_STDERR_LOGGING": "1", "QT_ASSUME_STDERR_HAS_CONSOLE": "1"}
+
+# The teardown race this test also guards is a USE-AFTER-FREE, so by nature it only
+# sometimes lands: the product's GUI exit path left AudioDummy::run() rendering while
+# exit()'s static destructors freed AudioEngineWorkerThread::workerThreads, and the
+# render thread's next `for (... : workerThreads)` crashed only when the freed chunk
+# had been reused (measured: 2 of 8 runs here, and never when the chunk stayed
+# intact). glibc fills freshly freed memory with this byte, which turns "reads freed
+# memory" into a crash MORE often - measured in a later round at only 1 of 5 ctest
+# runs on the unfixed binary, so the fill alone is NOT a deterministic detector and
+# is retained here only as a secondary trigger. The deterministic detector is the
+# GUI-exit seam below (ZENE_GUI_EXIT_SEAM_DIR): the product pauses itself after
+# Engine::stopAudioEngine() and before `delete app`, records whether the audio
+# device was still running at that point, and this script inspects that record
+# (and, on procfs hosts, the thread list) while the product is paused. No timing
+# assumption is involved: the pause IS the synchronisation.
+DETERMINISM_ENV = {"MALLOC_PERTURB_": "165"}
+
+# The GUI-exit seam (src/core/main.cpp, pauseAtGuiExitSeam): with
+# ZENE_GUI_EXIT_SEAM_DIR set to a directory, main() - after the audio stop and
+# before `delete app` - writes <dir>/after-audio-stop containing
+# "audio-device-running=0|1" and then waits until <dir>/release appears
+# (bounded at 120 s in the product). Unset, the seam is a no-op. Only the
+# no-flag instance below sets it, so every other test's launch recipe is
+# untouched; the positive-control instance in this same script does not set it
+# either, and its control.quit exit exercises the seam-free path.
+GUI_EXIT_SEAM_ENV = "ZENE_GUI_EXIT_SEAM_DIR"
+GUI_EXIT_SEAM_MARKER = "after-audio-stop"
+GUI_EXIT_SEAM_RELEASE = "release"
+GUI_EXIT_SEAM_TIMEOUT = 30.0
+# /proc/<pid>/task/<tid>/comm is truncated to 15 bytes by the kernel, so the
+# AudioDummy QThread ("lmms::AudioDummy") appears as this prefix.
+AUDIO_THREAD_COMM_PREFIX = "lmms::AudioDumm"
+
+
 class NoSocketInstance(Instance):
     """An instance started WITHOUT `--control-socket`.
 
     The shared harness always passes the flag (it is the harness's whole point), so
     this subclass removes exactly that one argument and changes nothing else about
-    the launch recipe: same config file, same temp HOME/XDG_*, same cwd.
+    the launch recipe: same config file, same temp HOME/XDG_*, same cwd. It adds
+    STDERR_LOGGING_ENV, which is about READING this instance's diagnostics, not
+    about how it runs: without it the SIGINT notice below is unobservable on a host
+    where Qt does not route messages to a redirected stderr, and the assertion that
+    the shutdown was asked for would fail on a product that is behaving. It adds
+    DETERMINISM_ENV for the same reason - the failure it guards against is a race,
+    and the test must fail every time on the code that has it. It also sets the
+    GUI-exit seam directory (see GUI_EXIT_SEAM_ENV above), which makes main()
+    pause after the audio stop so the ordering can be inspected deterministically
+    instead of inferred from a crash that may or may not happen.
     """
+
+    def __init__(self, binary):
+        super().__init__(binary, extra_env=dict(STDERR_LOGGING_ENV, **DETERMINISM_ENV))
+        self.gui_exit_seam_dir = os.path.join(self.tmp, "gui-exit-seam")
+        os.makedirs(self.gui_exit_seam_dir, exist_ok=True)
+        self.gui_exit_seam_marker = os.path.join(
+            self.gui_exit_seam_dir, GUI_EXIT_SEAM_MARKER)
+        self.gui_exit_seam_release = os.path.join(
+            self.gui_exit_seam_dir, GUI_EXIT_SEAM_RELEASE)
 
     def spawn(self):
         self._stderr = open(self.stderr_path, "wb")
         self._stdout = open(self.stdout_path, "wb")
+        env = self.env()
+        # The shutdown acknowledgement must survive filtered Qt debug output.
+        env["QT_LOGGING_RULES"] = "*.debug=false"
+        # Pause the product at the GUI-exit seam (after the audio stop, before
+        # `delete app`) so phase 3 can inspect the ordering deterministically.
+        env[GUI_EXIT_SEAM_ENV] = self.gui_exit_seam_dir
         self.process = subprocess.Popen(
             [self.binary, "--config", self.config_path],
-            stdout=self._stdout, stderr=self._stderr, env=self.env(), cwd=self.tmp)
+            stdout=self._stdout, stderr=self._stderr, env=env, cwd=self.tmp)
         harness._LAST_INSTANCE = self
         return self.process
 
@@ -401,9 +481,102 @@ def check_no_socket_evidence(inst, held_paths, socket_files, problems):
                      "for: %r" % log[-500:])
 
 
+def proc_thread_comms(pid):
+    """Thread names of `pid` from /proc/<pid>/task/*/comm ([] when unreadable)."""
+    comms = []
+    task_dir = "/proc/%d/task" % pid
+    try:
+        names = os.listdir(task_dir)
+    except OSError:
+        return comms
+    for name in names:
+        try:
+            with open(os.path.join(task_dir, name, "comm")) as handle:
+                comms.append(handle.read().strip())
+        except OSError:
+            continue
+    return comms
+
+
+def audio_thread_comms(pid):
+    """Comms of the audio-device render thread(s) of `pid` (procfs hosts)."""
+    return [c for c in proc_thread_comms(pid)
+            if c.startswith(AUDIO_THREAD_COMM_PREFIX)]
+
+
+def check_audio_thread_present_before_seam(inst, problems):
+    """Method control for the seam thread check: while running, it MUST be there.
+
+    Without this, "no audio thread at the seam" could pass on a host where the
+    comm probe simply cannot see threads - the same blind-probe trap the socket
+    probe guards against. On non-procfs hosts the seam record below still
+    carries the assertion, so nothing is silently skipped here.
+    """
+    if probe_mechanism() != "proc":
+        return
+    if not audio_thread_comms(inst.process.pid):
+        problems.add(
+            "method control failed: no %s* thread is visible in /proc/%d/task "
+            "while the instance is running, so its absence at the GUI-exit seam "
+            "would prove nothing" % (AUDIO_THREAD_COMM_PREFIX, inst.process.pid))
+
+
+def check_audio_stopped_at_gui_exit_seam(inst, problems):
+    """Inspect the paused product at the seam: the audio device must be stopped.
+
+    The product is paused inside main(), after Engine::stopAudioEngine() and
+    before `delete app`, until check_sigint_shutdown writes the release file.
+    That makes this a synchronisation point, not a race: if the join call is
+    removed from main(), the device is still running here on every run.
+    """
+    if not wait_for(inst.gui_exit_seam_marker, GUI_EXIT_SEAM_TIMEOUT):
+        problems.add(
+            "the GUI-exit seam marker %s never appeared within %.1fs of SIGINT, "
+            "so the audio-stop ordering could not be inspected at the "
+            "synchronisation point (is pauseAtGuiExitSeam still called after "
+            "Engine::stopAudioEngine in src/core/main.cpp?)"
+            % (inst.gui_exit_seam_marker, GUI_EXIT_SEAM_TIMEOUT))
+        return
+    try:
+        with open(inst.gui_exit_seam_marker) as handle:
+            content = handle.read().strip()
+    except OSError as exc:
+        problems.add("the GUI-exit seam marker could not be read: %s" % exc)
+        return
+    print("  no-flag instance: at the GUI-exit seam (paused after the audio "
+          "stop, before delete app) the product recorded %r" % content)
+    if content != "audio-device-running=0":
+        problems.add(
+            "at the GUI-exit seam the audio device was still running (%r): "
+            "teardown would resume with the render thread alive, which is the "
+            "use-after-free this test exists to forbid" % content)
+    if probe_mechanism() == "proc":
+        held = audio_thread_comms(inst.process.pid)
+        if held:
+            problems.add(
+                "audio thread(s) still present in /proc/%d/task at the GUI-exit "
+                "seam: %r" % (inst.process.pid, held))
+
+
+def release_gui_exit_seam(inst):
+    """Let the paused product finish shutting down (harmless if it already did)."""
+    try:
+        with open(inst.gui_exit_seam_release, "w") as handle:
+            handle.write("release\n")
+    except OSError:
+        pass
+
+
 def check_sigint_shutdown(inst, marker, problems):
     """Ask it to quit the product's own way, and check the shutdown was clean."""
+    check_audio_thread_present_before_seam(inst, problems)
     os.kill(inst.process.pid, signal.SIGINT)
+    try:
+        check_audio_stopped_at_gui_exit_seam(inst, problems)
+    finally:
+        # Always release the paused product, pass or fail, so a seam failure
+        # becomes a bounded test failure below - never a hung instance.
+        release_gui_exit_seam(inst)
     exited, code, elapsed = inst.wait_for_exit(EXIT_TIMEOUT)
     marker_gone = not os.path.exists(marker)
     crash_report = os.path.join(inst.workspace, CRASH_REPORT)

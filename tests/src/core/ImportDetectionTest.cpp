@@ -70,10 +70,12 @@
 #include <QTemporaryDir>
 
 #include "DrumSynth.h"
+#include "Engine.h"
 #include "ImportDetection.h"
 #include "ImportDetectionDsp.h"
 #include "ControlDetectSupport.h"
 #include "ControlRegistry.h"
+#include "ControlRegistryGroups.h"
 #include "DrumSynth.h"
 #include "ProjectKey.h"
 #include "../../../src/core/SampleDecoderFrameLoop.h"
@@ -163,6 +165,26 @@ std::vector<double> clickTrack(double bpm, double seconds, double firstBeatSecon
 		}
 	}
 	return samples;
+}
+
+//! \a mono as stereo frames whose right channel is \a rightGain times the left.
+std::vector<SampleFrame> stereoFrames(const std::vector<double>& mono, float rightGain)
+{
+	std::vector<SampleFrame> frames;
+	frames.reserve(mono.size());
+	for (const double sample : mono)
+	{
+		const float left = static_cast<float>(sample);
+		frames.emplace_back(left, rightGain * left);
+	}
+	return frames;
+}
+
+float peakOf(const std::vector<float>& samples)
+{
+	float peak = 0.0f;
+	for (const float sample : samples) { peak = std::max(peak, std::abs(sample)); }
+	return peak;
 }
 
 //! The A major scale over an A bass, with fades so the tones have no click.
@@ -344,6 +366,33 @@ private slots:
 				.arg(onsets.front())));
 	}
 
+	//! right = -left cancels in 0.5 * (L + R); the analysis must still hear the music.
+	void anAntiPhaseStereoFileIsNotAnalysedAsSilence()
+	{
+		const std::vector<SampleFrame> frames = stereoFrames(clickTrack(kClickBpmA, 10.0), -1.0f);
+		const std::vector<float> mono = monoMix(frames.data(), frames.size());
+		QVERIFY2(peakOf(mono) > 0.1f, "an anti-phase stereo pair was mixed down to silence");
+
+		const detection::TempoEstimate tempo = detection::estimateTempo(mono.data(), mono.size(), kSampleRate);
+		QVERIFY2(tempo.found, "no tempo was found in an anti-phase click track");
+		QVERIFY2(std::abs(tempo.bpm - kClickBpmA) <= kBpmTolerance,
+			qPrintable(QStringLiteral("an anti-phase click track at 128 BPM was measured at %1 BPM").arg(tempo.bpm)));
+	}
+
+	//! In-phase and one-sided stereo keep the plain 0.5 * (L + R) the analysis always used.
+	void ordinaryStereoKeepsTheAverageMix()
+	{
+		const SampleFrame inPhase[2] = {SampleFrame(0.5f, 0.5f), SampleFrame(-0.25f, -0.25f)};
+		const std::vector<float> same = monoMix(inPhase, 2);
+		QCOMPARE(same[0], 0.5f);
+		QCOMPARE(same[1], -0.25f);
+
+		const SampleFrame oneSided[2] = {SampleFrame(0.8f, 0.0f), SampleFrame(0.0f, 0.4f)};
+		const std::vector<float> half = monoMix(oneSided, 2);
+		QCOMPARE(half[0], 0.4f);
+		QCOMPARE(half[1], 0.2f);
+	}
+
 	/*! The key, named in the vocabulary that already existed. The name is
 	 *  checked against ChordTable through scaleNameIsKnown() AND against the list
 	 *  the commands publish, so a name that leaked in from anywhere else fails. */
@@ -499,7 +548,50 @@ private slots:
 		QCOMPARE(key.margin(), 0.0);
 	}
 
+	//! The registry's engine gate runs on the caller's thread, but the handler
+	//! re-reads the song on the UI thread. With no song (this test never starts the
+	//! engine) the handler is driven DIRECTLY, past the gate, and must refuse with a
+	//! typed Busy failure rather than dereference a null song.
+	void detectStateRefusesWhenThereIsNoSong()
+	{
+		QVERIFY2(Engine::getSong() == nullptr, "this test needs an engine-less process");
+		ControlRegistry& registry = detectRegistry();
+		const ControlCommand* getState = registry.command(QStringLiteral("detect.get_state"));
+		QVERIFY(getState != nullptr);
+
+		const ControlResult reply = getState->handler(QJsonObject());
+		QVERIFY(!reply.ok);
+		QVERIFY(reply.errorKind == ControlErrorKind::Busy);
+	}
+
+	//! detect.apply reads the song only after its refusals, so a valid click track
+	//! with `key` off reaches the song read; with no song it must refuse Busy and
+	//! write nothing.
+	void detectApplyRefusesWhenThereIsNoSong()
+	{
+		QVERIFY2(Engine::getSong() == nullptr, "this test needs an engine-less process");
+		ControlRegistry& registry = detectRegistry();
+		const ControlCommand* apply = registry.command(QStringLiteral("detect.apply"));
+		QVERIFY(apply != nullptr);
+
+		QJsonObject args;
+		args.insert(QStringLiteral("path"), m_clickA);
+		args.insert(QStringLiteral("key"), false);
+		const ControlResult reply = apply->handler(args);
+		QVERIFY(!reply.ok);
+		QVERIFY(reply.errorKind == ControlErrorKind::Busy);
+	}
+
 private:
+	//! The process-wide registry with the detect group registered once (a second
+	//! registration is a qFatal), so both refusal tests can share it.
+	static ControlRegistry& detectRegistry()
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+		if (!registry->hasCommand(QStringLiteral("detect.get_state"))) { registerDetectCommands(*registry); }
+		return *registry;
+	}
+
 	QTemporaryDir m_dir;
 	QString m_clickA;
 	QString m_clickB;

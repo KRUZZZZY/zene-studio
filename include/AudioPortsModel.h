@@ -192,7 +192,15 @@ public:
 	};
 
 	AudioPortsModel(bool isInstrument, Model* parent = nullptr);
-	AudioPortsModel(ch_cnt_t channelCountIn, ch_cnt_t channelCountOut, bool isInstrument, Model* parent = nullptr);
+	/**
+	 * BUG-PORTFIXED: @a countsAreFixed marks counts that are the owning processor's own
+	 * compile-time counts (`AudioPorts<settings>` with a static `AudioPortsSettings`) instead
+	 * of counts a processor declares at runtime. The processor's buffer views, its process
+	 * signature and the two-channel-only interleaved router are all built around them, so
+	 * loadSettings() refuses a project file that names other counts.
+	 */
+	AudioPortsModel(ch_cnt_t channelCountIn, ch_cnt_t channelCountOut, bool isInstrument, Model* parent = nullptr,
+		bool countsAreFixed = false);
 
 	/**
 	 * Getters
@@ -218,9 +226,32 @@ public:
 	 */
 	void setAllChannelCounts(ch_cnt_t trackChannels, ch_cnt_t inCount, ch_cnt_t outCount);
 	void setTrackChannelCount(ch_cnt_t count);
+	/**
+	 * Q050-155.2: grows the track channels to at least @a count (rounded up to a whole pair, at most
+	 * MaxTrackChannels) so the pins can address a wider host bus - a discrete-N mixer channel. Never shrinks:
+	 * a pin on a channel the bus no longer has stays set (and saved) and simply reaches nothing. The new
+	 * rows are all off, so nothing is heard differently until a pin on them is set.
+	 */
+	void growTrackChannels(int count);
 	void setChannelCounts(ch_cnt_t inCount, ch_cnt_t outCount);
 	void setChannelCountIn(ch_cnt_t inCount);
 	void setChannelCountOut(ch_cnt_t outCount);
+
+	//! Q050-155.2: one pin of a batch edit (setPins()); @a output selects the output matrix.
+	struct PinEdit
+	{
+		bool output = false;
+		ch_cnt_t trackChannel = 0;
+		ch_cnt_t processorChannel = 0;
+		bool enabled = false;
+	};
+
+	/**
+	 * Q050-155.2: sets every pin of @a edits as ONE routing edit: the engine's change guard is taken once, so
+	 * the render thread sees all of them or none, the caches are rebuilt once and dataChanged is emitted once
+	 * (only when a pin changed). Every index must be inside its matrix - the caller validates first.
+	 */
+	void setPins(const std::vector<PinEdit>& edits);
 
 	/**
 	 * SerializingObject implementation
@@ -296,6 +327,27 @@ public:
 		std::vector<AudioPortsModel*> m_models;
 	};
 
+	/**
+	 * Q050-155.2: the host bus of the devices loaded while the scope is alive. A mixer channel set to discrete-N
+	 * loads its device chain inside one, so a device's matrix grows to the bus's N channels (growTrackChannels)
+	 * BEFORE its saved pins are read, and pins past the stereo pair survive a save and load. Outside every
+	 * scope a load grows nothing: a file on its own never sizes the matrix (BUG-PINBOUNDS). Control thread.
+	 */
+	class HostBusScope
+	{
+	public:
+		explicit HostBusScope(int channels) noexcept;
+		~HostBusScope() noexcept;
+		HostBusScope(const HostBusScope&) = delete;
+		HostBusScope& operator=(const HostBusScope&) = delete;
+
+		//! The innermost scope's channel count on this thread, or 0 outside every scope.
+		static auto channels() noexcept -> int;
+
+	private:
+		int m_previous;
+	};
+
 #ifdef LMMS_TESTING
 	friend class ::AudioPortsTest;
 #endif
@@ -322,6 +374,15 @@ protected:
 private:
 	auto setTrackChannelCountImpl(ch_cnt_t count) -> bool;
 	auto setProcessorChannelCountsImpl(ch_cnt_t inCount, ch_cnt_t outCount, bool silent) -> bool;
+
+	/**
+	 * BUG-PORTFIXED: whether the given port counts are ones this model can run with. Every
+	 * count is acceptable unless the processor declared its counts fixed at compile time
+	 * (m_countsAreFixed); then only the counts it was built with are, because its buffer
+	 * lays out one access-buffer slot per channel of the counts it is handed and the
+	 * interleaved router only exists for exactly 0 or 2 channels.
+	 */
+	auto acceptsChannelCounts(ch_cnt_t inCount, ch_cnt_t outCount) const -> bool;
 
 	void updateDirectRouting();
 
@@ -379,6 +440,11 @@ private:
 	 * inputs is different from effects, even though they may both have the same channel counts.
 	 */
 	const bool m_isInstrument = false;
+
+	//! BUG-PORTFIXED: true when the counts above are the owning processor's compile-time
+	//! counts (AudioPorts<settings> with a static AudioPortsSettings), so a project file
+	//! cannot replace them. See acceptsChannelCounts().
+	const bool m_countsAreFixed = false;
 
 	/*
 	 * The following are cached values primarily meant to improve `AudioPorts::Router` performance

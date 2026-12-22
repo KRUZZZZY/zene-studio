@@ -8,9 +8,11 @@ so it can also be read as the protocol's shape.
 
 Every call is bounded; a hang is a failure.
 """
+import atexit
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -66,9 +68,66 @@ env["XDG_CONFIG_HOME"] = os.path.join(RUN_DIR, "config")
 env["XDG_DATA_HOME"] = os.path.join(RUN_DIR, "data")
 os.makedirs(env["XDG_CONFIG_HOME"], exist_ok=True)
 os.makedirs(env["XDG_DATA_HOME"], exist_ok=True)
+
+
+# Run by a separate process, so it survives the SIGKILL that no Python cleanup in
+# this file can answer. Portable POSIX only (os.getppid, kill, killpg): no
+# prctl(PR_SET_PDEATHSIG), which exists on Linux alone. When this script dies for
+# any reason the watchdog's parent changes (reparenting happens at once, even
+# while the dead script is still an unreaped zombie), and it kills the instance's
+# whole process group. It leaves when the instance is gone.
+_WATCHDOG = """
+import os, signal, sys, time
+parent, child = int(sys.argv[1]), int(sys.argv[2])
+def gone(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False
+    return False
+while os.getppid() == parent and not gone(child):
+    time.sleep(0.1)
+if os.getppid() != parent:
+    try:
+        os.killpg(child, signal.SIGKILL)
+    except OSError:
+        try:
+            os.kill(child, signal.SIGKILL)
+        except OSError:
+            pass
+"""
+
 proc = subprocess.Popen(
     [BINARY, PROJECT, "--config", CONFIG, "--control-socket", SOCKET],
-    stdout=open(LOG, "w"), stderr=subprocess.STDOUT, env=env, cwd=RUN_DIR)
+    stdout=open(LOG, "w"), stderr=subprocess.STDOUT, env=env, cwd=RUN_DIR,
+    start_new_session=True)
+watchdog = subprocess.Popen(
+    [sys.executable, "-c", _WATCHDOG, str(os.getpid()), str(proc.pid)],
+    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    start_new_session=True)
+
+
+def _reap_instance():
+    """Never leave the instance running: every exit path of this file ends here."""
+    if proc.poll() is None:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)  # the instance and anything it spawned
+        except OSError:
+            proc.kill()
+    try:
+        proc.wait(timeout=15)
+    except subprocess.TimeoutExpired:
+        pass
+    if watchdog.poll() is None:
+        watchdog.kill()
+        watchdog.wait()
+
+
+atexit.register(_reap_instance)  # sys.exit, an uncaught exception, normal end
+for _sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+    signal.signal(_sig, lambda number, frame: sys.exit(128 + number))
 
 deadline = time.time() + 90
 while not os.path.exists(SOCKET) and time.time() < deadline:
@@ -284,6 +343,65 @@ bad = report("export.set_src_quality(bogus)",
 if bad.get("error", {}).get("kind") != "invalid_args":
     failures.append("a bad src_quality did not answer invalid_args: %r" % bad)
 
+
+# 6. A SET TO THE VALUE ALREADY IN FORCE IS A TRUE NO-OP (cluster new-p9-36): the
+#    dither, SRC-quality and loudness setters recorded an undo step and a
+#    reversible transaction even when the request matched the value they held, so
+#    re-sending a setting advanced the stack - and, because
+#    ProjectJournal::addJournalAction clears the redo stack on every step it
+#    pushes, it also threw away a redo the user had not used yet.
+def journal_state():
+    """(undo depth, redo depth, recorded transactions) - the engine's own view."""
+    depths = call("control.undo_depth").get("result") or {}
+    records = call("control.transactions").get("result") or {}
+    return (depths.get("depth"), depths.get("redo_depth"), records.get("count"))
+
+
+def no_op_records_nothing(label, command, args):
+    """Send `command` the value it already holds; the journal must not move."""
+    before = journal_state()
+    report(label, call(command, args))
+    after = journal_state()
+    if after != before:
+        failures.append("%s moved the journal for a value it already held: "
+                        "(depth, redo_depth, transactions) %r -> %r"
+                        % (command, before, after))
+    return after
+
+
+# 6a. each of the three setters, once with the value the run above left in force:
+#     src_quality is sinc_best (step 5), the dither mode is off (step 4b's last
+#     undo), and the loudness report is off (the default nothing changed).
+no_op_records_nothing("export.set_src_quality(sinc_best) again",
+                      "export.set_src_quality", {"src_quality": "sinc_best"})
+no_op_records_nothing("export.set_dither(mode=off) again",
+                      "export.set_dither", {"mode": "off"})
+no_op_records_nothing("export.set_loudness_report(false) again",
+                      "export.set_loudness_report", {"enabled": False})
+
+# 6b. a real change is still exactly ONE recorded step, and the no-op sent after
+#     its undo must leave that redo reachable.
+before_change = journal_state()
+loudness = report("export.set_loudness_report(true)",
+                  call("export.set_loudness_report", {"enabled": True})).get("result") or {}
+if loudness.get("loudness_report") is not True or loudness.get("previous") is not False:
+    failures.append("export.set_loudness_report(true) did not report the change: %r" % loudness)
+after_change = journal_state()
+if after_change[0] != (before_change[0] or 0) + 1:
+    failures.append("a real export.set_loudness_report change is not ONE undo step: depth %r -> %r"
+                    % (before_change[0], after_change[0]))
+if after_change[2] != (before_change[2] or 0) + 1:
+    failures.append("a real export.set_loudness_report change recorded no transaction: %r -> %r"
+                    % (before_change[2], after_change[2]))
+undone_loudness = report("control.undo", call("control.undo")).get("result") or {}
+if undone_loudness.get("undone") is not True:
+    failures.append("control.undo did not undo export.set_loudness_report: %r" % undone_loudness)
+no_op_records_nothing("export.set_loudness_report(false) again after the undo",
+                      "export.set_loudness_report", {"enabled": False})
+redone = report("control.redo", call("control.redo")).get("result") or {}
+if redone.get("redone") is not True:
+    failures.append("the redo a no-op must not drop is gone: %r" % redone)
+
 report("ai.accept(unknown command)", call("export.no_such_verb"))
 report("control.quit", call("control.quit"))
 
@@ -291,7 +409,7 @@ try:
     proc.wait(timeout=60)
 except subprocess.TimeoutExpired:
     failures.append("the instance did not exit after control.quit")
-    proc.kill()
+    _reap_instance()
 print()
 if failures:
     print("FAIL:")

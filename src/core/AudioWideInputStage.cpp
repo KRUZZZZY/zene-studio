@@ -84,6 +84,14 @@ std::size_t AudioWideInputStage::push(const float* interleaved, int channels, f_
 }
 
 
+void AudioWideInputStage::discardStaged() noexcept
+{
+	// InputChannelRing::reset also clears that ring's own overflow count, which nothing reads:
+	// droppedFrames() is this stage's counter, and it is kept.
+	if (m_stage != nullptr) { m_stage->reset(); }
+}
+
+
 void AudioWideInputStage::drain(f_cnt_t maxFrames) noexcept
 {
 	// The other half of the double buffer: whatever the consumer was reading is
@@ -110,7 +118,8 @@ void AudioWideInputStage::drain(f_cnt_t maxFrames) noexcept
 	}
 
 	int width = 0;
-	const auto read = m_stage->read(m_buffers[static_cast<std::size_t>(m_read)].data(), frames, &width);
+	auto& buffer = m_buffers[static_cast<std::size_t>(m_read)];
+	const auto read = m_stage->read(buffer.data(), buffer.size(), frames, &width);
 	m_frames[m_read] = static_cast<f_cnt_t>(read);
 	m_channels[m_read] = read > 0 ? width : 0;
 }

@@ -46,6 +46,7 @@ namespace lmms
 {
 
 class TimePos;
+class MixerChannel;
 class TrackContainer;
 class TrackFolder;
 class Clip;
@@ -108,6 +109,11 @@ public:
 		 *  element, resolved after the load walk (Song::resolveTrackFolders).
 		 */
 		Folder,
+		/*! A NEUTRAL ROW (0.5.0 Q050-283.1): an arrangement row that is not yet an audio or
+		 *  an instrument track. It goes after Folder and still before Count for the same reason
+		 *  Folder does: every earlier value keeps its persisted integer, and only Count moves.
+		 *  An older build reading type=8 drops the row like it would an unknown type. */
+		Neutral,
 		Count
 	} ;
 
@@ -136,6 +142,8 @@ public:
 
 	virtual void saveTrackSpecificSettings(QDomDocument& doc, QDomElement& parent, bool presetMode) = 0;
 	virtual void loadTrackSpecificSettings( const QDomElement & element ) = 0;
+	//! Mode-aware load hook; older track types keep their existing one-argument loader by default.
+	virtual void loadTrackSpecificSettings(const QDomElement& element, bool presetMode);
 
 	// Saving and loading of presets which do not necessarily contain all the track information
 	void savePreset(QDomDocument & doc, QDomElement & element);
@@ -245,6 +253,11 @@ public:
 	 *  first tick. Follows the tempo map exactly as BounceInPlace's range-to-frames mapping does. */
 	static qint64 frozenTakeSourceFrame(const class TempoMap& map, int globalTempo, tick_t takeStart,
 			tick_t position, int bufferRate, float constantFramesPerTick) noexcept;
+	/*! Narrows a pass's half-open source window [\a sourceIn, \a sourceOut) to the int frame indices Sample
+	 *  holds. A window end beyond INT_MAX is cut to INT_MAX (the playable part of a very long take); false when
+	 *  nothing playable is left (a start that is negative or at/after the cut end), so a pass never reaches
+	 *  Sample with a wrapped bound. Audio-thread safe: pure arithmetic. */
+	static bool frozenTakeSampleWindow(qint64 sourceIn, qint64 sourceOut, int& windowIn, int& windowOut) noexcept;
 
 	/*! SPEC-ARCH-4 1.6.1: the children of this track's own <track> element that
 	 *  the last load did not claim - not this track type's own element, not
@@ -263,9 +276,23 @@ public:
 	 *  file cannot be opened - in which case nothing is changed. */
 	bool freezeTo(const QString& path, tick_t startTicks, tick_t endTicks,
 			const std::vector<FrozenTake::MutedClip>& mutedClips, QString* error, bool region = false);
+	/*! Opens \a path as a take's audio, on the calling thread: nullptr, with \a error filled, when the path is
+	 *  empty or the file cannot be decoded. A caller that edits the arrangement before it installs the take
+	 *  (a region freeze cuts clips) opens the file FIRST, so an unreadable take is refused before any edit. */
+	static std::shared_ptr<const SampleBuffer> openFrozenTakeAudio(const QString& path, QString* error);
+	//! freezeTo() with the take's \a audio already opened by openFrozenTakeAudio(): refuses (false, nothing
+	//! changed) only a region window that does not end past its start, or no audio.
+	bool freezeToAudio(std::shared_ptr<const SampleBuffer> audio, const QString& path, tick_t startTicks,
+			tick_t endTicks, const std::vector<FrozenTake::MutedClip>& mutedClips, QString* error, bool region);
+	/*! A region take covers [startTicks, endTicks) and must end past its start: an inverted or empty window
+	 *  has no end boundary, so the source would stay silent from its start onward. freezeTo() refuses one,
+	 *  and so does the project load; the freeze verbs check it before they cut any clip. */
+	static bool isValidRegionWindow(tick_t startTicks, tick_t endTicks) noexcept { return endTicks > startTicks; }
 	//! Test seam called after any load work and immediately before the frozen-take render lock.
 #ifdef LMMS_TESTING
 	static void setFrozenTakeLockProbeForTest(void (*probe)());
+	//! Test seam: \a probe runs inside Track::create once the track exists; a probe that throws proves the failure path.
+	static void setCreateFaultProbeForTest(void (*probe)());
 #endif
 	//! Unmutes the clips this freeze muted and drops the take: the track plays
 	//! its own clips again.
@@ -477,6 +504,20 @@ public:
 public slots:
 	virtual void setName(const QString& newName);
 
+	/*! Q050-212: the stable id (MixerChannel::id) of the mixer channel that was made for this track, or -1. While the
+	 *  track plays into that channel the two share a name; a track routed elsewhere keeps the id but renames nothing,
+	 *  so taking its reroute back restores the link and the shared name (reconcileLinkedChannelName()). Saved as `mixlink` on the track's element, never in a preset or a
+	 *  copy of the track: a duplicate does not own the channel. */
+	int linkedChannelId() const { return m_linkedChannelId; }
+	void setLinkedChannelId(int id) { m_linkedChannelId = id; }
+	//! The channel the link names, while this track plays into it; nullptr otherwise.
+	MixerChannel* linkedChannel();
+	/*! Called when this track's route changes, by whichever control changed it. A track routed back to its linked
+	 *  channel gives the channel its name, which may have changed while it was routed away. That is part of the routing
+	 *  edit: its one undo puts the channel's old name back. Nothing during a load, an undo or a redo, which restore the
+	 *  names they recorded, nor off the track's own thread. */
+	void reconcileLinkedChannelName();
+
 	void setMutedBeforeSolo(const bool muted)
 	{
 		m_mutedBeforeSolo = muted;
@@ -604,6 +645,9 @@ private:
 	//! automation lanes; false unless the file says otherwise (reset on absence
 	//! in loadTrack, the same rule m_visible follows).
 	bool m_automationLanesCollapsed{false};
+	//! Q050-212: the stable id of the mixer channel made for this track, or -1 (see linkedChannelId()).
+	int m_linkedChannelId{-1};
+	void syncLinkedChannelName();
 
 	friend class gui::TrackView;
 	friend class TrackFolder;

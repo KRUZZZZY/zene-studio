@@ -44,6 +44,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 #include <QDataStream>
@@ -70,10 +71,12 @@ namespace
 
 //! The keys the routing slots' zones cover.
 constexpr int kRoutedLowKey = 100;
-constexpr int kWavFrames = 100;
+constexpr int kWavFrames = 1024;
 constexpr int kWavRate = 44100;
 
-//! A 16-bit stereo PCM WAV of kWavFrames frames: left = frame / 128, right = -left (exact in 16 bits).
+//! A 16-bit stereo PCM WAV of kWavFrames frames: left = frame / 1024, right = -left (exact in 16 bits).
+//! 1024 frames outlast one period at any supported buffer size, so a voice of it is still playing when the
+//! period ends (the pool frees a voice only in the period its sample runs out).
 bool writeRampWav(const QString& path)
 {
 	QFile file(path);
@@ -88,7 +91,7 @@ bool writeRampWav(const QString& path)
 		<< quint16(16);
 	out.writeRawData("data", 4);
 	out << dataBytes;
-	for (int frame = 0; frame < kWavFrames; ++frame) { out << qint16(frame * 256) << qint16(-frame * 256); }
+	for (int frame = 0; frame < kWavFrames; ++frame) { out << qint16(frame * 32) << qint16(-frame * 32); }
 	return out.status() == QDataStream::Ok;
 }
 
@@ -232,7 +235,7 @@ private slots:
 		QVERIFY(rack.zoneInputs().playVoice(note, *zone->loaded, out.data()));
 		for (f_cnt_t f = 0; f < std::min<f_cnt_t>(fpp, kWavFrames - 2); ++f)
 		{
-			QVERIFY2(std::abs(out[f][0] - f / 128.0f) < 1e-4f && std::abs(out[f][1] + f / 128.0f) < 1e-4f,
+			QVERIFY2(std::abs(out[f][0] - f / 1024.0f) < 1e-4f && std::abs(out[f][1] + f / 1024.0f) < 1e-4f,
 				qPrintable(QStringLiteral("frame %1: %2").arg(f).arg(out[f][0])));
 		}
 		QCOMPARE(rack.zoneInputs().busyVoices(), 1);
@@ -310,6 +313,56 @@ private slots:
 		const float expected[] = {1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.25f, 2.5f, 2.75f, 3.0f, 3.0f, 3.0f, 3.0f};
 		for (int i = 0; i < 12; ++i) { QCOMPARE(out[static_cast<std::size_t>(i)][0], expected[i]); }
 		QCOMPARE(out[12][0], 0.0f);
+	}
+
+	//! A note whose pitch gives no finite positive playback step is not voiced. Pitch 0 - the frequency of a
+	//! key an active session tuning table or the microtuner does not map, which NotePlayHandle::updateFrequency
+	//! sets to 0 - makes the step 0, so the voice would hold one source frame for the whole note and never end
+	//! (a stalled frame, and a voice the pool never gets back); a negative or non-finite step makes the frame
+	//! index the voice converts from its (double) position undefined. Such a note is silence: playVoice refuses
+	//! it, writes nothing and claims no voice of the pool.
+	void aNoteWithoutAPlayableStepIsNotVoiced()
+	{
+		const f_cnt_t fpp = Engine::audioEngine()->framesPerPeriod();
+		const sample_rate_t rate = Engine::audioEngine()->outputSampleRate();
+		// Four periods of sample: the voice is still playing when the period ends, so the pool holds it (the
+		// assertion below is the base one - a sample that ran out would legitimately free its voice).
+		const SampleBuffer sample(std::vector<SampleFrame>(static_cast<std::size_t>(4 * fpp), SampleFrame{0.75f, -0.75f}), kWavRate);
+		const int marker = 0;
+		const double pitches[] = {0.0, -1.0, std::numeric_limits<double>::quiet_NaN(),
+			std::numeric_limits<double>::infinity()};
+		for (const double pitch : pitches)
+		{
+			RackZoneInputs inputs;
+			inputs.prepare({kDrivenChain}, kDrivenChain + 1, fpp, rate);
+			std::vector<SampleFrame> out(static_cast<std::size_t>(fpp), SampleFrame{});
+			RackZoneNote note = noteAt(&marker, 110, 100);
+			note.generation = 1;
+			note.pitch = pitch;
+			QVERIFY2(!inputs.playVoice(note, sample, out.data()),
+				qPrintable(QStringLiteral("pitch %1 was voiced").arg(pitch)));
+			QCOMPARE(inputs.busyVoices(), 0);
+			for (const SampleFrame& frame : out) { QCOMPARE(frame[0], 0.0f); }
+
+			// A refused note holds no voice: the same note at a playable pitch still plays, from the sample start.
+			note.pitch = 1.0;
+			QVERIFY(inputs.playVoice(note, sample, out.data()));
+			QCOMPARE(out[0][0], 0.75f);
+			QCOMPARE(inputs.busyVoices(), 1);
+		}
+		// A sample that reports no rate gives the same zero step.
+		{
+			const SampleBuffer noRate(std::vector<SampleFrame>(64, SampleFrame{0.75f, -0.75f}), 0);
+			RackZoneInputs inputs;
+			inputs.prepare({kDrivenChain}, kDrivenChain + 1, fpp, rate);
+			std::vector<SampleFrame> out(static_cast<std::size_t>(fpp), SampleFrame{});
+			RackZoneNote note = noteAt(&marker, 110, 100);
+			note.generation = 1;
+			QVERIFY(!inputs.playVoice(note, noRate, out.data()));
+			QCOMPARE(inputs.busyVoices(), 0);
+			QCOMPARE(out[0][0], 0.0f);
+		}
+		printEvidence("zone-voice-step", QStringLiteral("pitch 0/-1/NaN/inf and a rate-0 sample are not voiced"));
 	}
 
 	//! E20/E38 on the audio path: delivering zoned notes, playing a zone's sample and rendering the rack

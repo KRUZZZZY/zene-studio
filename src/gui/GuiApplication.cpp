@@ -99,6 +99,10 @@ bool GuiApplication::isWayland()
 
 GuiApplication::GuiApplication()
 {
+	// Until the constructor assigns the main window (below, after s_instance is published), the event pumps it runs
+	// deliver control commands; they must read "no main window", not an indeterminate pointer.
+	m_mainWindow = nullptr;
+
 	// Immediately register our SIGINT handler
 	createSocketNotifier();
 	a11y::installAccessibility();  // 0.5.0: screen-reader roles and values, focus rings, accessible mode
@@ -363,7 +367,10 @@ void GuiApplication::createSocketNotifier()
 void GuiApplication::sigintOccurred()
 {
 	m_sigintNotifier->setEnabled(false);
-	qDebug() << "Shutting down...";
+	// This shutdown acknowledgement must reach the invoking process even when
+	// Qt debug messages are filtered or redirected by the platform.
+	std::fputs("Shutting down...\n", stderr);
+	std::fflush(stderr);
 	// cleanup, etc
 	qApp->exit(3);
 	m_sigintNotifier->setEnabled(true);

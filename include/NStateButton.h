@@ -43,10 +43,7 @@ public:
 	~NStateButton() override;
 	void addState( const QPixmap & _pixmap, const QString & _tooltip = "" );
 
-	inline void setGeneralToolTip( const QString & _tooltip )
-	{
-		m_generalToolTip = _tooltip;
-	}
+	void setGeneralToolTip( const QString & _tooltip );
 
 	inline int state() const
 	{
@@ -62,12 +59,18 @@ signals:
 
 protected:
 	void mousePressEvent(QMouseEvent* me) override;
+	void mouseReleaseEvent(QMouseEvent* me) override;
 
 private:
+	void advanceState();
+	void onClicked();
+	void applyStateToolTip();
+
 	QVector<QPair<QPixmap, QString>> m_states;
 	QString m_generalToolTip;
 
 	int m_curState;
+	bool m_suppressReleaseClick = false; //!< the base mouse-release handler emits the already-counted click
 };
 
 } // namespace lmms::gui

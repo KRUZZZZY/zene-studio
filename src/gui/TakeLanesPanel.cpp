@@ -28,8 +28,10 @@
 #include <QComboBox>
 #include <QHBoxLayout>
 #include <QJsonArray>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPushButton>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QToolButton>
@@ -41,6 +43,7 @@
 #include "ItemList.h"
 #include "Engine.h"
 #include "MusicalTime.h"
+#include "SampleTrack.h"
 #include "ShellChrome.h"
 #include "Song.h"
 #include "Track.h"
@@ -101,7 +104,9 @@ TakeLanesPanel::TakeLanesPanel(const QString& trackId, QWidget* parent) :
 	m_lanes = new QVBoxLayout;
 	outer->addLayout(m_lanes);
 	m_addLane = makeButton(QStringLiteral("comp.lane_add"), tr("Add lane"));
-	connect(m_addLane, &QToolButton::clicked, this, [this] { run(QStringLiteral("comp.lane_add"), {{QStringLiteral("track"), m_trackId}}); });
+	connect(m_addLane, &QToolButton::clicked, this, [this] {
+		run(tr("Add lane"), QStringLiteral("comp.lane_add"), {{QStringLiteral("track"), m_trackId}});
+	});
 	auto* head = new QHBoxLayout;
 	head->addWidget(m_addLane);
 	outer->addLayout(head);
@@ -125,7 +130,7 @@ TakeLanesPanel::TakeLanesPanel(const QString& trackId, QWidget* parent) :
 		const int lane = m_takeChoice->currentData(Qt::UserRole + 1).toInt();
 		if (!clip.isEmpty())
 		{
-			run(QStringLiteral("comp.take_select"), {{QStringLiteral("clip"), clip},
+			run(tr("Use take"), QStringLiteral("comp.take_select"), {{QStringLiteral("clip"), clip},
 				{QStringLiteral("lane"), lane}});
 		}
 	});
@@ -134,7 +139,7 @@ TakeLanesPanel::TakeLanesPanel(const QString& trackId, QWidget* parent) :
 	m_playAllTakes->setAccessibleName(tr("Play all takes"));
 	m_playAllTakes->setProperty("controlCommand", QStringLiteral("comp.play_all_takes"));
 	connect(m_playAllTakes, &QCheckBox::toggled, this, [this](bool enabled) {
-		run(QStringLiteral("comp.play_all_takes"), {{QStringLiteral("track"), m_trackId},
+		run(tr("Play all takes"), QStringLiteral("comp.play_all_takes"), {{QStringLiteral("track"), m_trackId},
 			{QStringLiteral("enabled"), enabled}});
 	});
 	takes->addWidget(m_playAllTakes);
@@ -187,7 +192,7 @@ TakeLanesPanel::TakeLanesPanel(const QString& trackId, QWidget* parent) :
 	m_lane->setAccessibleName(tr("Lane to comp in"));
 	m_comp = makeButton(QStringLiteral("comp.select"), tr("Comp"));
 	connect(m_comp, &QToolButton::clicked, this, [this] {
-		run(QStringLiteral("comp.select"), {{QStringLiteral("track"), m_trackId},
+		run(tr("Comp"), QStringLiteral("comp.select"), {{QStringLiteral("track"), m_trackId},
 			{QStringLiteral("begin"), m_begin->value()}, {QStringLiteral("end"), m_end->value()},
 			{QStringLiteral("lane"), m_lane->currentData().toInt()}});
 	});
@@ -198,24 +203,52 @@ TakeLanesPanel::TakeLanesPanel(const QString& trackId, QWidget* parent) :
 	outer->addLayout(comp);
 
 	m_consolidate = makeButton(QStringLiteral("clip.consolidate"), tr("Consolidate the comp"));
+	// clip.consolidate renders sample-track audio; MIDI comps are not supported by that command.
+	m_consolidate->setVisible(dynamic_cast<const SampleTrack*>(track) != nullptr);
 	connect(m_consolidate, &QToolButton::clicked, this, [this] {
-		QJsonObject args{{QStringLiteral("track"), m_trackId}};
-		if (m_spanEnd > m_spanBegin)
-		{
-			args.insert(QStringLiteral("start"), m_spanBegin);
-			args.insert(QStringLiteral("end"), m_spanEnd);
-		}
-		run(QStringLiteral("clip.consolidate"), args);
+		// The comp's own range, never the command's "no range = every unmuted clip" default: this
+		// button consolidates the comp, and it is offered only while there is a comp.
+		run(tr("Consolidate the comp"), QStringLiteral("clip.consolidate"), {{QStringLiteral("track"), m_trackId},
+			{QStringLiteral("start"), m_spanBegin}, {QStringLiteral("end"), m_spanEnd}});
 	});
 	outer->addWidget(m_consolidate);
 	m_status = new QLabel(this);
 	m_status->setAccessibleName(tr("Take lanes status"));
 	outer->addWidget(m_status);
+	// The single-window shell floats this panel as a bare top-level window whose frame (and its close
+	// button) belongs to a hidden wrapper, so the panel offers its own way out while it is a window.
+	m_close = new QPushButton(this);
+	m_close->setObjectName(QStringLiteral("takeLanesClose"));
+	m_close->setText(tr("Close"));
+	m_close->setAccessibleName(tr("Close take lanes"));
+	m_close->setFocusPolicy(Qt::StrongFocus);
+	m_close->setVisible(false);
+	connect(m_close, &QPushButton::clicked, this, &QWidget::close);
+	outer->addWidget(m_close, 0, Qt::AlignRight);
 	outer->addStretch();
 
 	connect(&m_timer, &QTimer::timeout, this, &TakeLanesPanel::refresh);
 	m_timer.start(RefreshMs);
 	refresh();
+}
+
+
+void TakeLanesPanel::showEvent(QShowEvent* event)
+{
+	QWidget::showEvent(event);
+	m_close->setVisible(isWindow());
+	layout()->activate();  // room for the button before the first paint
+}
+
+
+void TakeLanesPanel::keyPressEvent(QKeyEvent* event)
+{
+	if (event->key() == Qt::Key_Escape && event->modifiers() == Qt::NoModifier && isWindow())
+	{
+		close();
+		return;
+	}
+	QWidget::keyPressEvent(event);
 }
 
 
@@ -230,10 +263,10 @@ QToolButton* TakeLanesPanel::makeButton(const QString& command, const QString& t
 }
 
 
-void TakeLanesPanel::run(const QString& command, const QJsonObject& args)
+void TakeLanesPanel::run(const QString& label, const QString& command, const QJsonObject& args)
 {
 	const ControlResult result = ControlRegistry::instance()->invoke(command, args);
-	m_status->setText(result.ok ? tr("%1: done").arg(command) : result.errorMessage);
+	m_status->setText(result.ok ? tr("%1: done").arg(label) : result.errorMessage);
 	refresh();
 }
 
@@ -291,7 +324,7 @@ void TakeLanesPanel::refresh()
 		const QSignalBlocker blocker(m_playAllTakes);
 		m_playAllTakes->setChecked(state.result.value(QStringLiteral("play_all_takes")).toBool());
 	}
-	showComposite(state.result.value(QStringLiteral("composite")).toObject(), !lanes.isEmpty());
+	showComposite(state.result.value(QStringLiteral("composite")).toObject());
 }
 
 //! The lane buttons (rebuilt when the lane set changes) and their labels.
@@ -372,7 +405,11 @@ void TakeLanesPanel::showTakeChoices(const QJsonObject& group)
 		const QJsonObject take = value.toObject();
 		const QString clip = take.value(QStringLiteral("clip")).toString();
 		const int lane = take.value(QStringLiteral("lane")).toInt();
-		m_takeChoice->addItem(tr("Lane %1 (%2)").arg(lane).arg(clip), clip);
+		// The engine says whether the take is heard (the newest loop pass, or every take under
+		// Play all takes); a take with no such key is heard.
+		const bool audible = take.value(QStringLiteral("audible")).toBool(true);
+		const QString state = audible ? tr("audible") : tr("muted");
+		m_takeChoice->addItem(tr("Lane %1 (%2) - %3").arg(lane).arg(clip).arg(state), clip);
 		m_takeChoice->setItemData(m_takeChoice->count() - 1, lane, Qt::UserRole + 1);
 		if (lane == activeLane && selected < 0) { selected = m_takeChoice->count() - 1; }
 	}
@@ -382,7 +419,7 @@ void TakeLanesPanel::showTakeChoices(const QJsonObject& group)
 }
 
 
-void TakeLanesPanel::showComposite(const QJsonObject& composite, bool hasLanes)
+void TakeLanesPanel::showComposite(const QJsonObject& composite)
 {
 	m_spanBegin = composite.value(QStringLiteral("begin")).toInt();
 	m_spanEnd = composite.value(QStringLiteral("end")).toInt();
@@ -395,7 +432,9 @@ void TakeLanesPanel::showComposite(const QJsonObject& composite, bool hasLanes)
 	}
 	m_composite->setText(segments.isEmpty() ? tr("No comp yet: pick a range and a lane, then Comp.")
 		: tr("Comp: %1").arg(segments.join(QStringLiteral(", "))));
-	m_consolidate->setEnabled(!segments.isEmpty() || hasLanes);
+	// Offered only when there is a comp to consolidate: with lanes but no comp, clip.consolidate
+	// takes the whole track's clips, which is not what this button says it does.
+	m_consolidate->setEnabled(!segments.isEmpty());
 }
 
 } // namespace lmms::gui

@@ -251,9 +251,10 @@ const ReversibilityRow kSnapshotRows[] = {
 		"why a refused load changes nothing (the host compiles into a fresh "
 		"sandbox and commits only on success)",
 		"the recorded inverse is the paired COMMAND - wasm.load with the path "
-		"hosted before this call (`applies: command`), or wasm.unload when "
-		"nothing was hosted - which control.undo dispatches through the "
-		"registry; before.path holds that path. Re-hosting instantiates from a "
+		"hosted before this call and its fuel budget (`applies: command`), or "
+		"wasm.unload when nothing was hosted - which control.undo dispatches "
+		"through the registry; before.path holds that path and before.fuel its "
+		"budget. Re-hosting instantiates from a "
 		"COLD memory image, so the module's own memory and its parameter slots "
 		"are NOT restored (docs/WASM-EFFECT-ABI.md section 7)",
 		""),
@@ -262,8 +263,8 @@ const ReversibilityRow kSnapshotRows[] = {
 		"everything it held goes with it; nothing the project journal holds can "
 		"bring that instance back",
 		"the recorded inverse is the command wasm.load with the dropped module's "
-		"path (`applies: command`), dispatched by control.undo, and before.path "
-		"holds the same path",
+		"path and its fuel budget (`applies: command`), dispatched by "
+		"control.undo; before.path holds the path and before.fuel the budget",
 		""),
 	R("wasm.set_param", RC::Snapshot, true,
 		"a parameter slot lives in the host's sandbox, not in an AutomatableModel: "
@@ -283,17 +284,30 @@ const ReversibilityRow kSnapshotRows[] = {
 	// crash-recovery item). The journal is a side file beside a take and the
 	// project journal holds nothing for it, so each row's inverse is the PAIRED
 	// COMMAND (`applies: command`), which control.undo dispatches through the
-	// registry. See include/RecordingJournal.h for the bound each offer states.
+	// registry - except the one begin that writes OVER an existing side file,
+	// whose inverse has to carry that file's contents back and is therefore a
+	// recorded ACTION step. See include/RecordingJournal.h for the bound each
+	// offer states.
 	// =====================================================================
 	R("record.journal_begin", RC::Snapshot, true,
 		"the journal is a side file in the take's own directory: it is not "
 		"project state, no object in the project holds it and the ProjectJournal "
 		"cannot restore it",
-		"the recorded inverse is the paired COMMAND (`applies: command`): "
-		"record.recovery_discard when this call created the journal, or "
-		"record.journal_begin with the journal that was already there. before "
-		"records which of the two, so control.undo takes the write back either "
-		"way",
+		"with no journal there, the recorded inverse is the paired COMMAND "
+		"(`applies: command`): record.recovery_discard, which removes the journal "
+		"this call created. A journal that is already there and still protects an "
+		"interrupted capture is REFUSED rather than replaced (writing a fresh one "
+		"at frames_on_disk 0 dropped the offer to zero recoverable frames); "
+		"retiring it with record.journal_finish or record.recovery_discard first "
+		"is what a new capture of the same take costs. The one side file it still "
+		"writes over is the `restored` tombstone record.recovery_restore/place "
+		"leave behind, because this command IS that undo's inverse - and for that "
+		"write the recorded inverse is ONE recorded ACTION step "
+		"(control::addUndoStep), not a command: undoing it has to put the "
+		"tombstone's contents back (its state, its journalled frame count and the "
+		"take's own metadata), where the paired discard would delete a side file "
+		"that was there before the call. A step that cannot write reports it, so "
+		"control.undo refuses, typed, instead of claiming the journal was restored",
 		""),
 	R("record.journal_update", RC::Snapshot, true,
 		"the frame count is one number in the same side file; the project journal "
@@ -314,9 +328,11 @@ const ReversibilityRow kSnapshotRows[] = {
 		"taking the offer rewrites the journal's state to 'restored' - the same "
 		"side file again, not project state. The captured audio is NOT touched: "
 		"the command resolves an offer, it does not move material",
-		"the recorded inverse is record.journal_begin with the journal that was "
-		"restored (`applies: command`), which puts the offer back so control.undo "
-		"reverses a mistake rather than leaving the take unreachable",
+		"the recorded inverse is an action checkpoint holding the journal exactly as "
+		"it was (state, frame count, project, track, start position), which one "
+		"control.undo writes back so the offer returns with the frames it recovered "
+		"(record.journal_begin cannot carry the count), and one control.redo marks "
+		"restored again",
 		""),
 	// MIDI clock, the SLAVE half (0.3.0). The class is `snapshot` and not
 	// `true_inverse` on purpose, and the reason is the whole point of the row:

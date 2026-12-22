@@ -56,6 +56,7 @@
 
 #include <QByteArray>
 #include <QDir>
+#include <QFile>
 #include <QList>
 #include <QPair>
 #include <QJsonArray>
@@ -288,6 +289,32 @@ private slots:
 		QCOMPARE(dawProjectTicksFromBeats(lastTick / perBeat), static_cast<qint64>(lastTick));
 	}
 
+	/*! A read that gives back nothing is refused AS A READ by the strict reader the
+	 *  .mmpz container uses, so a recovery names the file it could not read. The
+	 *  same bytes read without the fault are refused as malformed. The fault is
+	 *  ZENE_TEST_CONTAINER_READ_FAULT. */
+	void aFailedReadOfTheStrictReaderIsNamedAsARead()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString path = dir.filePath(QStringLiteral("read-fault.dawproject"));
+		QFile file(path);
+		QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+		QVERIFY(file.write(QByteArray(64, 'x')) == 64);
+		file.close();
+
+		std::vector<DawProjectEntry> entries;
+		QString error;
+		qputenv("ZENE_TEST_CONTAINER_READ_FAULT", "1");
+		const bool ok = dawProjectZipRead(path, &entries, &error);
+		qunsetenv("ZENE_TEST_CONTAINER_READ_FAULT");
+		QVERIFY(!ok);
+		QVERIFY2(error.contains(QStringLiteral("cannot read")), qPrintable(error));
+
+		QVERIFY(!dawProjectZipRead(path, &entries, &error));
+		QVERIFY2(!error.contains(QStringLiteral("cannot read")), qPrintable(error));
+	}
+
 	void cleanupTestCase()
 	{
 		ControlRegistry::setReady(false);
@@ -470,7 +497,7 @@ private slots:
 		QString error;
 		Song* song = Engine::getSong();
 		QVERIFY2(applyDawProjectModel(song, model, &error), qPrintable(error));
-		QCOMPARE(song->tracks().size(), 1);
+		QCOMPARE(static_cast<int>(song->tracks().size()), 1);
 		auto* sampleTrack = dynamic_cast<SampleTrack*>(song->tracks().front());
 		QVERIFY(sampleTrack != nullptr);
 		QCOMPARE(sampleTrack->panningModel()->value(), 50.f);
@@ -784,6 +811,55 @@ private slots:
 		QVERIFY(!result.ok);
 	}
 
+	//! The tempo arm rounds a point's value and casts it to int. A value that is
+	//! not finite, or that rounds outside the engine's bounds, has no int to
+	//! become (a NaN or out-of-range cast is undefined), so applyDawProjectModel
+	//! refuses it before the cast - naming the value, as the beat refusal names
+	//! its time - and the session's tempo map is left as it was.
+	void tempoPointValuesOutsideTheEngineAreRefusedBeforeTheCast()
+	{
+		Song* song = Engine::getSong();
+		const double refused[] = {
+			std::numeric_limits<double>::quiet_NaN(),
+			std::numeric_limits<double>::infinity(),
+			-std::numeric_limits<double>::infinity(),
+			1e300,
+			-1e300,
+			5000.0,
+			9.4,
+			999.5,
+		};
+		for (const double value : refused)
+		{
+			DawProjectModel model;
+			DawProjectPoint point;
+			point.time = 1.0;
+			point.value = value;
+			model.tempoPoints.append(point);
+
+			QString error;
+			QVERIFY(!applyDawProjectModel(song, model, &error));
+			QVERIFY2(error.contains(QString::number(value, 'g', 17)), qPrintable(error));
+			QCOMPARE(song->tempoMap().map().size(), 0);
+		}
+
+		// The rounding itself is unchanged at both edges of the accepted interval.
+		DawProjectModel accepted;
+		DawProjectPoint minimum;
+		minimum.time = 1.0;
+		minimum.value = 9.5;
+		accepted.tempoPoints.append(minimum);
+		DawProjectPoint maximum;
+		maximum.time = 2.0;
+		maximum.value = 999.4;
+		accepted.tempoPoints.append(maximum);
+		QString error;
+		QVERIFY2(applyDawProjectModel(song, accepted, &error), qPrintable(error));
+		QCOMPARE(song->tempoMap().map().size(), 2);
+		QCOMPARE(song->tempoMap().map()[0].tempo, 10);
+		QCOMPARE(song->tempoMap().map()[1].tempo, 999);
+	}
+
 	//! Claim 5: typed refusals - a missing file, a file that is not a ZIP, a
 	//! file with no project.xml, and a relative path on export.
 	void refusalsAreTyped()
@@ -842,6 +918,49 @@ private slots:
 			"the fixture's widened strip must actually differ under channel equality");
 		QVERIFY2(dawProjectModelDigest(widened) != base,
 			"the digest ignored mixer audioChannels, which mixer equality compares");
+	}
+
+	//! Luna cluster new-p21-124: `splitEvents` is part of the model's identity.
+	//! The count is the ONLY record that a tempo-map event in the source carried
+	//! both a tempo and a metre (LOSSY #2): `lossReportForModel` reads it back
+	//! (DawProjectWrite.cpp:292) and `dawProjectModelJson` publishes it as
+	//! `split_events`, yet the model comparison did not read it, so two models
+	//! that agree on every other field and disagree on the count were the SAME
+	//! model. Both comparison surfaces are asserted, because the digest is what a
+	//! round trip compares and must separate what the comparison separates
+	//! (theDigestSeparatesEveryEqualityRelevantField above).
+	void theModelComparisonSeparatesSplitMapEvents()
+	{
+		const DawProjectModel authored = authoredModel();
+		DawProjectModel split = authored;
+		split.splitEvents = 3;
+
+		QVERIFY2(split != authored, "the model comparison ignored splitEvents: a model "
+			"with three split tempo-map events compared equal to one with none");
+		QVERIFY2(!(split == authored), "operator== and operator!= disagree about splitEvents");
+
+		// Two non-zero counts separate as well, including the count at the type's
+		// edge: the comparison reads the NUMBER rather than testing it for zero.
+		DawProjectModel more = authored;
+		more.splitEvents = std::numeric_limits<int>::max();
+		QVERIFY(split != more);
+
+		// The negative half: the new term did not make equality stricter. A copy
+		// of a model still equals it, whatever count the model carries, and the
+		// fixture's own fields still compare equal.
+		DawProjectModel equal = split;
+		QVERIFY(!(equal != split));
+		QVERIFY(DawProjectModel(authored) == authored);
+
+		// The digest must separate along the same axis, and a model that records
+		// no split event must keep the digest it had - the line is printed only
+		// when there is a count to print.
+		const QString base = dawProjectModelDigest(authored);
+		QVERIFY2(dawProjectModelDigest(split) != base,
+			"the digest ignored splitEvents, so a failed round trip would print two "
+			"identical digests");
+		QVERIFY2(dawProjectModelDigest(more) != dawProjectModelDigest(split),
+			"the digest printed the same lines for two different split counts");
 	}
 
 	//! Luna cluster 5070: the JSON model view is what `dawproject.read` returns
@@ -983,6 +1102,104 @@ private slots:
 			"<Project version=\"1.0\"><Application name=\"Probe\" version=\"1\"/></Project>"),
 			&model, &report, &error), qPrintable(error));
 		QCOMPARE(model.applicationName, QStringLiteral("Probe"));
+	}
+
+	//! new-p17-51: one report, several files. A caller that keeps its report across
+	//! reads used to be told a read failed while `report.ok` still said the PREVIOUS
+	//! file was read - with its counts, its title and its deviations. The container
+	//! path describes the read that was asked for, whatever happened to it.
+	void aRefusedContainerReplacesWhatTheReportDescribed()
+	{
+		// The first read: a container that points at a <File> it does not hold, so its
+		// report carries a deviation, a referenced-file count and a title as well.
+		const QString first = path(m_directory, QStringLiteral("report-reuse.dawproject"));
+		const std::vector<DawProjectEntry> entries = {
+			{QStringLiteral("project.xml"),
+				QByteArray("<Project version=\"1.0\"><Application name=\"Probe\" version=\"1\"/>"
+					"<Resources><File path=\"media/kick.wav\"/></Resources></Project>")},
+			{QStringLiteral("metadata.xml"),
+				QByteArray("<MetaData><Title>First</Title></MetaData>")}};
+		QString writeError;
+		QVERIFY2(dawProjectZipWrite(first, entries, &writeError), qPrintable(writeError));
+
+		DawProjectModel model;
+		DawProjectReadReport report;
+		QString error;
+		QVERIFY2(readDawProject(first, &model, &report, &error), qPrintable(error));
+		QVERIFY(report.ok);
+		QCOMPARE(report.entryCount, 2);
+		QCOMPARE(report.referencedFileCount, 1);
+		QCOMPARE(report.deviations.size(), static_cast<std::size_t>(1));
+		QCOMPARE(report.deviations.front().kind, QString::fromLatin1(DeviationMissingReferenced));
+		QCOMPARE(report.title, QStringLiteral("First"));
+
+		// The same report, now asked about a file that is not a container at all: the
+		// report describes THAT refusal, and none of the previous file survives in it.
+		const QString notAContainer =
+			path(m_directory, QStringLiteral("report-reuse-not-a-container.dawproject"));
+		const QByteArray plainBytes("this is not a zip container");
+		QFile plain(notAContainer);
+		QVERIFY(plain.open(QIODevice::WriteOnly | QIODevice::Truncate));
+		QCOMPARE(plain.write(plainBytes), static_cast<qint64>(plainBytes.size()));
+		plain.close();
+
+		DawProjectModel refusedModel;
+		QString refusal;
+		QVERIFY2(!readDawProject(notAContainer, &refusedModel, &report, &refusal),
+			"a file that is not a container was read");
+		QVERIFY2(!report.ok, "the report still says the previous container was read");
+		QCOMPARE(report.error, refusal);
+		QCOMPARE(report.entryCount, 0);
+		QCOMPARE(report.referencedFileCount, 0);
+		QVERIFY2(report.deviations.empty(),
+			"the report still lists the previous container's deviations");
+		QVERIFY2(report.title.isEmpty(), "the report still carries the previous file's title");
+		QVERIFY(!report.hasMetaData);
+
+		// Control: a container whose project.xml the reader REFUSES - a path that already
+		// filled the report - still does, and the earlier title is gone from it.
+		const QString refusedDocument =
+			path(m_directory, QStringLiteral("report-reuse-refused-document.dawproject"));
+		const std::vector<DawProjectEntry> refusedEntries = {
+			{QStringLiteral("project.xml"),
+				QByteArray("<Project version=\"1.0\"><Application name=\"Other\" version=\"1\"/>"
+					"<Transport><Tempo value=\"5000\"/></Transport></Project>")}};
+		QVERIFY2(dawProjectZipWrite(refusedDocument, refusedEntries, &writeError),
+			qPrintable(writeError));
+		QString documentRefusal;
+		QVERIFY(!readDawProject(refusedDocument, &refusedModel, &report, &documentRefusal));
+		QVERIFY(!report.ok);
+		QCOMPARE(report.error, documentRefusal);
+		QVERIFY(report.title.isEmpty());
+	}
+
+	//! new-p17-51, the parser half: `dawProjectModelFromXml` returned on a refusal without
+	//! assigning the report, so a caller that read two documents was left describing the
+	//! first one after the second was refused.
+	void aRefusedDocumentReplacesWhatTheReportDescribed()
+	{
+		DawProjectModel model;
+		DawProjectReadReport report;
+		QString error;
+		QVERIFY2(dawProjectModelFromXml(
+			QByteArray("<Project version=\"1.0\"><Application name=\"Probe\" version=\"1\"/></Project>"),
+			&model, &report, &error), qPrintable(error));
+		QVERIFY(report.ok);
+		QCOMPARE(report.applicationName, QStringLiteral("Probe"));
+
+		DawProjectModel refusedModel;
+		QString refusal;
+		QVERIFY2(!dawProjectModelFromXml(
+			QByteArray("<Project version=\"1.0\"><Application name=\"Other\" version=\"1\"/>"
+				"<Transport><Tempo value=\"5000\"/></Transport></Project>"),
+			&refusedModel, &report, &refusal),
+			"a tempo outside the engine's bounds was read");
+		QVERIFY2(!report.ok, "the report still says the earlier document was read");
+		QCOMPARE(report.error, refusal);
+		QVERIFY2(report.applicationName.isEmpty(),
+			"the report still carries the previous document's application name");
+		QVERIFY2(refusedModel.applicationName.isEmpty(),
+			"a refused document was applied to the caller's model anyway");
 	}
 
 	//! Luna cluster 3098: a numerator or denominator the engine cannot use (zero,
@@ -1464,6 +1681,59 @@ private slots:
 			"the automation refusal does not identify its unknown time unit");
 	}
 
+	//! Cluster new-p8-110: a `timeUnit` a top-level <Lanes> declares holds for the
+	//! timelines INSIDE that Lanes. It used to stay in state after the element
+	//! closed, so the sibling timeline that follows was read in a unit nobody
+	//! declared for it: a <TempoAutomation> declaring none, beside a seconds
+	//! <Lanes>, was refused as a seconds timeline and its points were dropped.
+	void aLanesTimeUnitDoesNotLeakIntoASiblingAutomation()
+	{
+		const QByteArray xml =
+			"<Project version=\"1.0\">"
+			"<Application name=\"Probe\" version=\"1\"/>"
+			"<Transport><Tempo value=\"120\"/></Transport>"
+			"<Arrangement><Lanes timeUnit=\"seconds\"/><TempoAutomation>"
+			"<RealPoint time=\"1.5\" value=\"120\"/></TempoAutomation></Arrangement></Project>";
+		DawProjectModel model;
+		DawProjectReadReport report;
+		QString error;
+		QVERIFY2(dawProjectModelFromXml(xml, &model, &report, &error),
+			qPrintable(QStringLiteral("the unit the sibling <Lanes> declared was applied to a "
+				"<TempoAutomation> that declares none: %1").arg(error)));
+		QCOMPARE(model.tempoPoints.size(), 1);
+		QVERIFY2(std::fabs(model.tempoPoints[0].time - 1.5) < 1e-9,
+			"the automation point's beat time did not survive the read");
+		QCOMPARE(model.tempoPoints[0].value, 120.0);
+	}
+
+	//! The same leak one element over: a second top-level <Lanes> that declares no
+	//! unit used to inherit the first one's, so the notes inside it were refused
+	//! for a unit the document never gave them.
+	void aLanesTimeUnitDoesNotLeakIntoASiblingLanes()
+	{
+		const QByteArray xml =
+			"<Project version=\"1.0\">"
+			"<Application name=\"Probe\" version=\"1\"/>"
+			"<Transport><Tempo value=\"120\"/></Transport>"
+			"<Structure><Track id=\"t1\" name=\"T\" contentType=\"notes\">"
+			"<Channel id=\"c1\"/></Track></Structure>"
+			"<Arrangement><Lanes timeUnit=\"milliseconds\"/>"
+			"<Lanes><Lanes track=\"t1\"><Clips>"
+			"<Clip time=\"0\" duration=\"4\"><Notes>"
+			"<Note time=\"0\" duration=\"1\" channel=\"0\" key=\"60\" vel=\"0.8\"/>"
+			"</Notes></Clip></Clips></Lanes></Lanes></Arrangement></Project>";
+		DawProjectModel model;
+		DawProjectReadReport report;
+		QString error;
+		QVERIFY2(dawProjectModelFromXml(xml, &model, &report, &error),
+			qPrintable(QStringLiteral("the unit the first <Lanes> declared was applied to the "
+				"second, which declares none: %1").arg(error)));
+		QCOMPARE(model.tracks.size(), 1);
+		QCOMPARE(model.tracks[0].clips.size(), 1);
+		QCOMPARE(model.tracks[0].clips[0].notes.size(), 1);
+		QCOMPARE(report.noteCount, 1);
+	}
+
 	//! Luna cluster 5064: an automation point's time is a beat like any other, so
 	//! it goes through the same bounded tick conversion - and is counted in
 	//! `rounded_times` when it is not on the 48-tick grid - instead of being kept
@@ -1650,6 +1920,150 @@ private slots:
 		QCOMPARE(loss.folderChildrenLost, 3);
 	}
 
+	//! Luna cluster new-p8-115: the reader keeps a Channel's audioChannels but the
+	//! engine's mixer strips are stereo only, so a non-stereo count cannot be
+	//! applied. It must be counted in the loss report rather than dropped
+	//! silently, for a mixer strip and for a track's own channel alike.
+	void nonStereoChannelCountsAreReportedAsLoss()
+	{
+		const QByteArray xml =
+			"<Project version=\"1.0\">"
+			"<Application name=\"Probe\" version=\"1\"/>"
+			"<Transport><Tempo value=\"120\"/></Transport>"
+			"<Structure>"
+			"<Track id=\"t1\" name=\"T\" contentType=\"notes\">"
+			"<Channel id=\"c1\" audioChannels=\"1\"/></Track>"
+			"<Track id=\"t2\" name=\"U\" contentType=\"notes\">"
+			"<Channel id=\"c2\" audioChannels=\"2\"/></Track>"
+			"<Channel id=\"m0\" role=\"master\" audioChannels=\"6\"/>"
+			"<Channel id=\"m1\" role=\"regular\" audioChannels=\"2\"/>"
+			"</Structure></Project>";
+
+		DawProjectModel model;
+		DawProjectReadReport report;
+		QString error;
+		QVERIFY2(dawProjectModelFromXml(xml, &model, &report, &error), qPrintable(error));
+		QCOMPARE(report.loss.audioChannelsNotApplied, 2);
+		QVERIFY2(!report.loss.clean(), "a dropped channel count left the loss report clean");
+		QCOMPARE(report.loss.toJson().value(QStringLiteral("audio_channels_not_applied")).toInt(), 2);
+
+		// A stereo-only file loses nothing on this axis.
+		const QByteArray stereo =
+			"<Project version=\"1.0\">"
+			"<Application name=\"Probe\" version=\"1\"/>"
+			"<Transport><Tempo value=\"120\"/></Transport>"
+			"<Structure><Channel id=\"m0\" role=\"master\" audioChannels=\"2\"/></Structure></Project>";
+		DawProjectModel stereoModel;
+		DawProjectReadReport stereoReport;
+		QVERIFY2(dawProjectModelFromXml(stereo, &stereoModel, &stereoReport, &error), qPrintable(error));
+		QCOMPARE(stereoReport.loss.audioChannelsNotApplied, 0);
+	}
+
+	//! Luna cluster new-p10-102: the format carries a per-note MIDI channel and
+	//! LMMS' Note has none - a note plays on its TRACK's channel, which
+	//! NotePlayHandle takes from the track's MIDI port (src/core/NotePlayHandle.cpp:83).
+	//! The reader keeps the value in the model; the session cannot apply it, so
+	//! the import must COUNT it rather than drop it in silence.
+	void noteChannelsAreReportedAsLoss()
+	{
+		const QByteArray xml =
+			"<Project version=\"1.0\">"
+			"<Application name=\"Probe\" version=\"1\"/>"
+			"<Transport><Tempo value=\"120\"/></Transport>"
+			"<Structure><Track id=\"t1\" name=\"T\" contentType=\"notes\">"
+			"<Channel id=\"c1\"/></Track></Structure>"
+			"<Arrangement><Lanes><Lanes track=\"t1\"><Clips>"
+			"<Clip time=\"0\" duration=\"2\"><Notes>"
+			"<Note time=\"0\" duration=\"1\" channel=\"3\" key=\"60\" vel=\"0.8\"/>"
+			"<Note time=\"1\" duration=\"1\" channel=\"0\" key=\"62\" vel=\"0.8\"/>"
+			"</Notes></Clip>"
+			"<Clip time=\"2\" duration=\"2\"><Notes>"
+			"<Note time=\"0\" duration=\"1\" channel=\"15\" key=\"64\" vel=\"0.8\"/>"
+			"</Notes></Clip>"
+			"</Clips></Lanes></Lanes></Arrangement></Project>";
+
+		DawProjectModel model;
+		DawProjectReadReport report;
+		QString error;
+		QVERIFY2(dawProjectModelFromXml(xml, &model, &report, &error), qPrintable(error));
+		// The model keeps carrying the channel itself: nothing about it changed.
+		QCOMPARE(model.tracks.size(), 1);
+		QCOMPARE(model.tracks[0].clips.size(), 2);
+		QCOMPARE(model.tracks[0].clips[0].notes.size(), 2);
+		QCOMPARE(model.tracks[0].clips[0].notes[0].channel, 3);
+		QCOMPARE(model.tracks[0].clips[1].notes[0].channel, 15);
+		// Two of the three notes are on a channel the session cannot represent.
+		QCOMPARE(report.loss.toJson().value(QStringLiteral("note_channels_not_applied")).toInt(), 2);
+		QVERIFY2(!report.loss.clean(),
+			"a note channel the session cannot apply left the loss report clean");
+
+		// The command surface: `dawproject.read` returns this report's `loss`, and
+		// `dawproject.import` returns the same object, so the count reaches a client.
+		const QString file = path(m_directory, QStringLiteral("note-channels.dawproject"));
+		const std::vector<DawProjectEntry> entries = {
+			{QStringLiteral("project.xml"), xml},
+		};
+		QVERIFY2(dawProjectZipWrite(file, entries, &error), qPrintable(error));
+		const ControlResult readBack = run(QStringLiteral("dawproject.read"),
+			{{QStringLiteral("path"), file}});
+		QVERIFY2(readBack.ok, qPrintable(readBack.errorMessage));
+		QCOMPARE(readBack.result.value(QStringLiteral("loss")).toObject()
+			.value(QStringLiteral("note_channels_not_applied")).toInt(), 2);
+
+		// The session half: the notes themselves still import, on the track's
+		// channel - counting the loss must not turn the import into a refusal.
+		Song* song = Engine::getSong();
+		song->clearProject();
+		QString applyError;
+		QVERIFY2(applyDawProjectModel(song, model, &applyError), qPrintable(applyError));
+		QCOMPARE(static_cast<int>(song->tracks().size()), 1);
+		const auto& clips = song->tracks().front()->getClips();
+		QCOMPARE(clips.size(), 2);
+		const auto* midi = dynamic_cast<const MidiClip*>(clips.front());
+		QVERIFY(midi != nullptr);
+		QCOMPARE(static_cast<int>(midi->notes().size()), 2);
+		QCOMPARE(midi->notes().front()->key(), 60);
+
+		// A document whose notes carry no channel at all is the engine's own
+		// case and loses nothing.
+		const QByteArray defaultChannel =
+			"<Project version=\"1.0\">"
+			"<Application name=\"Probe\" version=\"1\"/>"
+			"<Transport><Tempo value=\"120\"/></Transport>"
+			"<Structure><Track id=\"t1\" name=\"T\" contentType=\"notes\">"
+			"<Channel id=\"c1\"/></Track></Structure>"
+			"<Arrangement><Lanes><Lanes track=\"t1\"><Clips>"
+			"<Clip time=\"0\" duration=\"2\"><Notes>"
+			"<Note time=\"0\" duration=\"1\" key=\"60\" vel=\"0.8\"/>"
+			"</Notes></Clip></Clips></Lanes></Lanes></Arrangement></Project>";
+		DawProjectModel defaultModel;
+		DawProjectReadReport defaultReport;
+		QVERIFY2(dawProjectModelFromXml(defaultChannel, &defaultModel, &defaultReport, &error),
+			qPrintable(error));
+		QCOMPARE(defaultReport.loss.toJson()
+			.value(QStringLiteral("note_channels_not_applied")).toInt(), 0);
+		QVERIFY2(defaultReport.loss.clean(),
+			"a document whose notes carry no channel reported a loss");
+
+		// The refusal the reader already had is untouched: a channel outside the
+		// engine's 0..15 domain refuses the document, so nothing is counted for it.
+		const QByteArray outOfRange =
+			"<Project version=\"1.0\">"
+			"<Application name=\"Probe\" version=\"1\"/>"
+			"<Transport><Tempo value=\"120\"/></Transport>"
+			"<Structure><Track id=\"t1\" name=\"T\" contentType=\"notes\">"
+			"<Channel id=\"c1\"/></Track></Structure>"
+			"<Arrangement><Lanes><Lanes track=\"t1\"><Clips>"
+			"<Clip time=\"0\" duration=\"2\"><Notes>"
+			"<Note time=\"0\" duration=\"1\" channel=\"16\" key=\"60\" vel=\"0.8\"/>"
+			"</Notes></Clip></Clips></Lanes></Lanes></Arrangement></Project>";
+		DawProjectModel refusedModel;
+		DawProjectReadReport refusedReport;
+		QVERIFY2(!dawProjectModelFromXml(outOfRange, &refusedModel, &refusedReport, &error),
+			"a note channel outside the engine's 0..15 domain was accepted");
+		QVERIFY2(error.contains(QStringLiteral("channel")), qPrintable(error));
+	}
+
 	//! Luna cluster new-p11-88: a folder has no mixer channel by design, so it
 	//! must not be reported as sharing the instrument track's mixer strip.
 	void aFolderDoesNotCountAsMixerSharing()
@@ -1738,6 +2152,90 @@ private slots:
 		QVERIFY(song->tempoMap().map() == beforeMap);
 	}
 
+	//! Luna cluster new-p11-85: a <Clip> that carries <Notes> is kept by the
+	//! reader for whichever track its lane names, and a FOLDER cannot create a
+	//! clip at all (TrackFolder::createClip() returns null,
+	//! src/tracks/TrackFolder.cpp:209). importClip() threw that null away and
+	//! returned, and applyDawProjectModel() still answered true - so an import
+	//! reported success with the clip gone. The clip is not dropped silently
+	//! any more, and the whole document is refused BEFORE the session is
+	//! touched, the same way an uncreatable track type is.
+	void aClipOnATrackThatCannotHoldOneIsRefusedBeforeAnyMutation()
+	{
+		Song* song = Engine::getSong();
+		Engine::mixer()->clear();
+		QString error;
+		const DawProjectModel original = previousSessionModel();
+		QVERIFY2(applyDawProjectModel(song, original, &error), qPrintable(error));
+
+		const int beforeTrackCount = static_cast<int>(song->tracks().size());
+		const int beforeTempo = song->getTempo();
+		const int beforeNumerator = song->getTimeSigModel().numeratorModel().value();
+		const int beforeDenominator = song->getTimeSigModel().denominatorModel().value();
+		const TempoMap beforeMap = song->tempoMap().map();
+		QVERIFY(beforeTrackCount > 0);
+
+		DawProjectModel refused = original;
+		refused.applicationName = QStringLiteral("Zene Studio");
+		refused.applicationVersion = QStringLiteral("0.3.0-alpha");
+		DawProjectTrack folder;
+		folder.id = QStringLiteral("folder1");
+		folder.name = QStringLiteral("Drums Folder");
+		folder.contentType = QStringLiteral("tracks");
+		folder.typeName = QStringLiteral("folder");
+		DawProjectClip dropped;
+		dropped.duration = 4.0;
+		dropped.name = QStringLiteral("Lost");
+		DawProjectNote note;
+		note.key = 60;
+		dropped.notes.append(note);
+		folder.clips.append(dropped);
+		refused.tracks.append(folder);
+		refused.tempo = 90.0;
+
+		// The document KEEPS the clip - that half of the finding is the premise,
+		// not the defect: the reader retains it and the applier loses it.
+		QByteArray xml;
+		QVERIFY2(dawProjectXmlFromModel(refused, &xml, &error), qPrintable(error));
+		DawProjectModel reread;
+		DawProjectReadReport report;
+		QVERIFY2(dawProjectModelFromXml(xml, &reread, &report, &error), qPrintable(error));
+		QCOMPARE(reread.tracks.size(), refused.tracks.size());
+		QCOMPARE(reread.tracks.last().clipCount(), 1);
+		QCOMPARE(reread.tracks.last().noteCount(), 1);
+
+		QString refusedError;
+		QVERIFY2(!applyDawProjectModel(song, reread, &refusedError),
+			"a clip on a track whose createClip() returns null must be refused, not dropped");
+		QVERIFY2(refusedError.contains(QStringLiteral("folder")),
+			"the refusal must name the track type that cannot hold the clip");
+		QVERIFY2(refusedError.contains(QStringLiteral("Drums Folder")),
+			"the refusal must name the track it is about");
+
+		QCOMPARE(static_cast<int>(song->tracks().size()), beforeTrackCount);
+		QCOMPARE(song->getTempo(), beforeTempo);
+		QCOMPARE(song->getTimeSigModel().numeratorModel().value(), beforeNumerator);
+		QCOMPARE(song->getTimeSigModel().denominatorModel().value(), beforeDenominator);
+		QVERIFY(song->tempoMap().map() == beforeMap);
+
+		// The caller that shows this to a user is `dawproject.import`: it must
+		// refuse too, with the applier's own words, and it must not have replaced
+		// the session on the way (the command writes the refusal before it
+		// records an undo step).
+		const QString file = m_directory.filePath(QStringLiteral("clip-on-a-folder.dawproject"));
+		DawProjectWriteReport written;
+		QVERIFY2(writeDawProject(file, refused, &written, &error), qPrintable(error));
+		const ControlResult imported = run(QStringLiteral("dawproject.import"),
+			{{QStringLiteral("path"), file}});
+		QVERIFY2(!imported.ok, "dawproject.import must refuse a clip on a track that cannot hold it");
+		QVERIFY(imported.errorKind == ControlErrorKind::Refused);
+		QVERIFY2(imported.errorMessage.contains(QStringLiteral("Drums Folder")),
+			qPrintable(imported.errorMessage));
+		QCOMPARE(static_cast<int>(song->tracks().size()), beforeTrackCount);
+		QCOMPARE(song->getTempo(), beforeTempo);
+		QVERIFY(song->tempoMap().map() == beforeMap);
+	}
+
 //! Luna cluster 2216: the engine HAS a release velocity - Note::releaseVelocity
 	//! is written to the file as `relvel` - so the model's `rel` is carried into
 	//! the session and back out. Applying ignored it and exporting set rel=vel,
@@ -1788,6 +2286,51 @@ private slots:
 				.arg(roundTripped.rel)));
 	}
 
+	//! A note's time is its position and its duration its length. The import
+	//! passes Note's length first and its position second (Note.h), so a swap
+	//! would move the note to its duration and stretch it to its start. The
+	//! other notes in this file start at 0, which is why they cannot see one.
+	void noteTimeIsPositionAndDurationIsLength()
+	{
+		Song* song = Engine::getSong();
+		song->clearProject();
+		Track* track = Track::create(Track::Type::Instrument, song);
+		QVERIFY(track != nullptr);
+		Clip* clip = track->createClip(TimePos(0));
+		QVERIFY(dynamic_cast<MidiClip*>(clip) != nullptr);
+
+		DawProjectModel model = previousSessionModel();
+		model.tracks.clear();
+		DawProjectTrack entry;
+		entry.typeName = QStringLiteral("instrument");
+		entry.contentType = QStringLiteral("notes");
+		entry.name = QStringLiteral("Pos");
+		DawProjectClip clipEntry;
+		clipEntry.time = 0.0;
+		clipEntry.duration = 4.0;
+		DawProjectNote noteEntry;
+		noteEntry.time = 1.0;
+		noteEntry.duration = 2.0;
+		noteEntry.key = 60;
+		noteEntry.vel = 0.8;
+		noteEntry.rel = 0.8;
+		clipEntry.notes.append(noteEntry);
+		entry.clips.append(clipEntry);
+		model.tracks.append(entry);
+
+		QString error;
+		QVERIFY2(applyDawProjectModel(song, model, &error), qPrintable(error));
+
+		DawProjectLossReport loss;
+		const DawProjectModel back = dawProjectModelFromSong(song, &loss);
+		QCOMPARE(back.tracks.size(), 1);
+		QCOMPARE(back.tracks[0].clips.size(), 1);
+		QCOMPARE(back.tracks[0].clips[0].notes.size(), 1);
+		const DawProjectNote& roundTripped = back.tracks[0].clips[0].notes[0];
+		QCOMPARE(roundTripped.time, 1.0);
+		QCOMPARE(roundTripped.duration, 2.0);
+	}
+
 //! Luna cluster 3137: a clip far past the engine's 32-bit tick grid cannot
 	//! enter the model as an out-of-range tick. The reader converts every beat
 	//! through ticksFromBeats(), which clamps into the signed 32-bit tick domain
@@ -1803,8 +2346,8 @@ private slots:
 			"<Structure><Track id=\"t1\" name=\"T\" contentType=\"notes\">"
 			"<Channel id=\"c1\"/></Track></Structure>"
 			"<Arrangement><Lanes><Lanes track=\"t1\"><Clips>"
-			"<Clip time=\"50000000\" duration=\"4\"><Notes>"
-			"<Note time=\"50000000\" duration=\"1\" channel=\"0\" key=\"60\" vel=\"0.8\"/>"
+			"<Clip time=\"50000000\" duration=\"0\"><Notes>"
+			"<Note time=\"50000000\" duration=\"0\" channel=\"0\" key=\"60\" vel=\"0.8\"/>"
 			"</Notes></Clip></Clips></Lanes></Lanes></Arrangement>"
 			"</Project>";
 
@@ -1824,6 +2367,83 @@ private slots:
 			"a note past the 32-bit tick grid reached the model as an out-of-range tick");
 		QVERIFY2(report.loss.roundedTimes >= 1,
 			"a clamped position was not counted in rounded_times");
+	}
+
+	//! A finite beat whose 48-tick product overflows the double range is not a
+	//! position the reader can place: it must be refused with the 48-tick-per-beat
+	//! cause, not kept at tick zero or clamped to the tick maximum. Each fixture
+	//! reaches the converter through a different field (note time, note duration,
+	//! clip time, clip duration, clip playStart). The two controls keep the clamp
+	//! for a finite value past the 32-bit grid and the exact path for a small value.
+	void finiteBeatValuesThatOverflowTheTickProductAreRefusedByReader()
+	{
+		const QByteArray prefix =
+			"<Project version=\"1.0\">"
+			"<Application name=\"Probe\" version=\"1\"/>"
+			"<Transport><Tempo value=\"120\"/></Transport>"
+			"<Structure><Track id=\"t1\" name=\"T\" contentType=\"notes\">"
+			"<Channel id=\"c1\"/></Track></Structure>"
+			"<Arrangement><Lanes><Lanes track=\"t1\"><Clips>";
+		const QByteArray suffix = "</Clips></Lanes></Lanes></Arrangement></Project>";
+		const QByteArray normalNote =
+			"<Note time=\"0\" duration=\"1\" channel=\"0\" key=\"60\" vel=\"0.8\"/>";
+		const auto documentWithClip = [&](const QByteArray& clipAttributes, const QByteArray& notes) {
+			return prefix + "<Clip " + clipAttributes + "><Notes>" + notes + "</Notes></Clip>" + suffix;
+		};
+
+		struct Fixture { QByteArray name; QByteArray xml; };
+		const QList<Fixture> overflowing = {
+			{"F1 note time=1e308", documentWithClip("time=\"0\" duration=\"4\"",
+				"<Note time=\"1e308\" duration=\"1\" channel=\"0\" key=\"60\" vel=\"0.8\"/>")},
+			{"F2 note duration=1e308", documentWithClip("time=\"0\" duration=\"4\"",
+				"<Note time=\"0\" duration=\"1e308\" channel=\"0\" key=\"60\" vel=\"0.8\"/>")},
+			{"F3 clip time=1e308", documentWithClip("time=\"1e308\" duration=\"1\"", normalNote)},
+			{"F4 clip duration=1e308", documentWithClip("time=\"0\" duration=\"1e308\"", normalNote)},
+			{"F5 clip playStart=1e308", documentWithClip(
+				"time=\"0\" duration=\"1\" playStart=\"1e308\"", normalNote)},
+		};
+
+		QStringList accepted;
+		QStringList refusedWithOtherError;
+		for (const Fixture& fixture : overflowing)
+		{
+			DawProjectModel model;
+			DawProjectReadReport report;
+			QString error;
+			if (dawProjectModelFromXml(fixture.xml, &model, &report, &error))
+			{
+				accepted << QString::fromLatin1(fixture.name);
+			}
+			else if (!error.contains(QStringLiteral("48-tick-per-beat")))
+			{
+				refusedWithOtherError << QStringLiteral("%1 refused with \"%2\"")
+					.arg(QString::fromLatin1(fixture.name), error);
+			}
+		}
+
+		DawProjectModel clampModel;
+		DawProjectReadReport clampReport;
+		QString clampError;
+		QVERIFY2(dawProjectModelFromXml(documentWithClip("time=\"50000000\" duration=\"0\"",
+			"<Note time=\"50000000\" duration=\"0\" channel=\"0\" key=\"60\" vel=\"0.8\"/>"),
+			&clampModel, &clampReport, &clampError), qPrintable(clampError));
+		QVERIFY2(clampReport.loss.roundedTimes >= 1,
+			"a finite position past the 32-bit tick grid was not counted in rounded_times");
+
+		DawProjectModel plainModel;
+		DawProjectReadReport plainReport;
+		QString plainError;
+		QVERIFY2(dawProjectModelFromXml(documentWithClip("time=\"1\" duration=\"4\"", normalNote),
+			&plainModel, &plainReport, &plainError), qPrintable(plainError));
+		QVERIFY2(plainError.isEmpty(), qPrintable(plainError));
+		QCOMPARE(plainModel.tracks.size(), 1);
+		QCOMPARE(plainModel.tracks[0].clips.size(), 1);
+		QCOMPARE(plainModel.tracks[0].clips[0].time, 1.0);
+
+		QVERIFY2(accepted.isEmpty() && refusedWithOtherError.isEmpty(),
+			qPrintable(QStringLiteral("overflowing finite beats were not refused with the 48-tick-per-beat cause; "
+				"accepted: [%1]; other errors: [%2]")
+				.arg(accepted.join(QStringLiteral(", ")), refusedWithOtherError.join(QStringLiteral("; ")))));
 	}
 
 //! Luna cluster new-p8-114: note fields beyond the format's MIDI and velocity
@@ -1903,7 +2523,45 @@ void outOfRangeNoteFieldsAreRefused()
 				QByteArrayLiteral("<Project version=\"1.0\"><Application name=\"Probe\" version=\"1\"/>"
 				"<Transport><Tempo value=\"120\"/></Transport>"
 				"<Arrangement><TempoAutomation timeUnit=\"beats\"><RealPoint time=\"-1\" value=\"130\"/>"
-				"</TempoAutomation></Arrangement></Project>")}
+				"</TempoAutomation></Arrangement></Project>")},
+			{QStringLiteral("negative clip duration"),
+				QByteArrayLiteral("<Project version=\"1.0\"><Application name=\"Probe\" version=\"1\"/>"
+				"<Transport><Tempo value=\"120\"/></Transport>"
+				"<Structure><Track id=\"t1\" name=\"T\" contentType=\"notes\"><Channel id=\"c1\"/>"
+				"</Track></Structure><Arrangement><Lanes><Lanes track=\"t1\"><Clips>"
+				"<Clip time=\"0\" duration=\"-1\"><Notes>"
+				"<Note time=\"0\" duration=\"1\" channel=\"0\" key=\"60\" vel=\"0.8\"/>"
+				"</Notes></Clip></Clips></Lanes></Lanes></Arrangement></Project>")},
+			{QStringLiteral("negative clip playStart"),
+				QByteArrayLiteral("<Project version=\"1.0\"><Application name=\"Probe\" version=\"1\"/>"
+				"<Transport><Tempo value=\"120\"/></Transport>"
+				"<Structure><Track id=\"t1\" name=\"T\" contentType=\"notes\"><Channel id=\"c1\"/>"
+				"</Track></Structure><Arrangement><Lanes><Lanes track=\"t1\"><Clips>"
+				"<Clip time=\"0\" duration=\"4\" playStart=\"-1\"><Notes>"
+				"<Note time=\"0\" duration=\"1\" channel=\"0\" key=\"60\" vel=\"0.8\"/>"
+				"</Notes></Clip></Clips></Lanes></Lanes></Arrangement></Project>")},
+			{QStringLiteral("negative note duration"),
+				QByteArrayLiteral("<Project version=\"1.0\"><Application name=\"Probe\" version=\"1\"/>"
+				"<Transport><Tempo value=\"120\"/></Transport>"
+				"<Structure><Track id=\"t1\" name=\"T\" contentType=\"notes\"><Channel id=\"c1\"/>"
+				"</Track></Structure><Arrangement><Lanes><Lanes track=\"t1\"><Clips>"
+				"<Clip time=\"0\" duration=\"4\"><Notes>"
+				"<Note time=\"0\" duration=\"-1\" channel=\"0\" key=\"60\" vel=\"0.8\"/>"
+				"</Notes></Clip></Clips></Lanes></Lanes></Arrangement></Project>")},
+			{QStringLiteral("negative metre map-point time"),
+				QByteArrayLiteral("<Project version=\"1.0\"><Application name=\"Probe\" version=\"1\"/>"
+				"<Transport><Tempo value=\"120\"/></Transport>"
+				"<Arrangement><TimeSignatureAutomation timeUnit=\"beats\">"
+				"<TimeSignaturePoint time=\"-1\" numerator=\"3\" denominator=\"4\"/>"
+				"</TimeSignatureAutomation></Arrangement></Project>")},
+			{QStringLiteral("tiny negative clip time"),
+				QByteArrayLiteral("<Project version=\"1.0\"><Application name=\"Probe\" version=\"1\"/>"
+				"<Transport><Tempo value=\"120\"/></Transport>"
+				"<Structure><Track id=\"t1\" name=\"T\" contentType=\"notes\"><Channel id=\"c1\"/>"
+				"</Track></Structure><Arrangement><Lanes><Lanes track=\"t1\"><Clips>"
+				"<Clip time=\"-0.001\" duration=\"4\"><Notes>"
+				"<Note time=\"0\" duration=\"1\" channel=\"0\" key=\"60\" vel=\"0.8\"/>"
+				"</Notes></Clip></Clips></Lanes></Lanes></Arrangement></Project>")}
 		};
 
 		for (const auto& [description, xml] : fixtures)
@@ -2011,6 +2669,81 @@ void unsupportedTimeSignatureNumeratorsAreRefusedByTheWriter()
 	}
 }
 
+//! Cluster new-p14-86: the reader's metre rule is the ENGINE's meter
+//! (isSupportedTempoMapDenominator: a power of two up to
+//! TempoMapLargestDenominator), and the writer checked only "a power of two".
+//! A power-of-two denominator past that limit was therefore written into a
+//! document this module then refused - the writer accepted a file its own
+//! reader rejects. Both halves are asserted: the values above the limit are
+//! refused for the global signature and for a metre point, and every value the
+//! engine's meter offers still writes AND reads back.
+void unsupportedTimeSignatureDenominatorsAreRefusedByTheWriter()
+{
+	const QList<int> unsupported = {TempoMapLargestDenominator * 2, TempoMapLargestDenominator * 4};
+	const QList<int> supported = {1, 2, 4, 8, 16, TempoMapLargestDenominator};
+	QByteArray xml;
+	QString error;
+
+	for (const int denominator : unsupported)
+	{
+		DawProjectModel global = authoredModel();
+		global.denominator = denominator;
+		QVERIFY2(!dawProjectXmlFromModel(global, &xml, &error),
+			qPrintable(QStringLiteral("global time-signature denominator %1 was written, "
+				"and this module's reader refuses the document it produced").arg(denominator)));
+		QVERIFY2(error.contains(QStringLiteral("denominator")),
+			"the refusal does not identify the invalid global denominator");
+
+		DawProjectModel point = authoredModel();
+		point.meterPoints[0].denominator = denominator;
+		QVERIFY2(!dawProjectXmlFromModel(point, &xml, &error),
+			qPrintable(QStringLiteral("meter-point denominator %1 was written, "
+				"and this module's reader refuses the document it produced").arg(denominator)));
+		QVERIFY2(error.contains(QStringLiteral("denominator")),
+			"the refusal does not identify the invalid meter-point denominator");
+	}
+
+	for (const int denominator : supported)
+	{
+		DawProjectModel global = authoredModel();
+		global.denominator = denominator;
+		QVERIFY2(dawProjectXmlFromModel(global, &xml, &error), qPrintable(error));
+		DawProjectModel globalBack;
+		DawProjectReadReport globalReport;
+		QString readError;
+		QVERIFY2(dawProjectModelFromXml(xml, &globalBack, &globalReport, &readError),
+			qPrintable(readError));
+		QCOMPARE(globalBack.denominator, denominator);
+
+		DawProjectModel point = authoredModel();
+		point.meterPoints[0].denominator = denominator;
+		QVERIFY2(dawProjectXmlFromModel(point, &xml, &error), qPrintable(error));
+		DawProjectModel pointBack;
+		DawProjectReadReport pointReport;
+		readError.clear();
+		QVERIFY2(dawProjectModelFromXml(xml, &pointBack, &pointReport, &readError),
+			qPrintable(readError));
+		QCOMPARE(pointBack.meterPoints.size(), 1);
+		QCOMPARE(pointBack.meterPoints[0].denominator, denominator);
+	}
+
+	// The reader's half of the same rule, on the same value: a document that
+	// carries a power-of-two denominator past the engine's meter is refused on
+	// the way back in, which is why the writer may not produce one.
+	const QByteArray oversized =
+		"<Project version=\"1.0\">"
+		"<Application name=\"Probe\" version=\"1\"/>"
+		"<Transport><Tempo value=\"120\"/><TimeSignature numerator=\"4\" denominator=\"64\"/>"
+		"</Transport></Project>";
+	DawProjectModel readModel;
+	DawProjectReadReport readReport;
+	QString readError;
+	QVERIFY2(!dawProjectModelFromXml(oversized, &readModel, &readReport, &readError),
+		"the reader accepted a denominator past the engine's meter limit");
+	QVERIFY2(readError.contains(QStringLiteral("denominator")),
+		"the reader's refusal does not identify the oversized denominator");
+}
+
 //! Luna cluster new-p8-97: the writer must refuse beats whose serialized
 //! value rounds beyond the signed tick_t range when this reader imports it.
 void writerRefusesBeatTimesOutsideTheTickRange()
@@ -2068,6 +2801,267 @@ void writerRefusesANoteEndpointPastTheTickRange()
 	model.tracks[0].clips[0].notes[0].duration = 1.0 / DawProjectTicksPerQuarterNote;
 	QVERIFY2(!writeDawProject(file, model, &report, &error),
 		"a note endpoint beyond the engine's tick range was written");
+}
+
+//! Cluster new-p14-89: a clip or note whose start plus duration passes tick_t is refused.
+//! An endpoint that fits exactly is kept, and positions outside the domain retain the
+//! reader's existing clamp-and-count behavior.
+void readerRefusesATimelineEndpointPastTheTickRange()
+{
+	// 44739241 beats is exactly 2147483568 ticks, 79 ticks below tick_t's maximum.
+	const auto documentWith = [](const QByteArray& clipAttributes, const QByteArray& clipBody) {
+		return QByteArray("<Project version=\"1.0\"><Application name=\"Probe\" version=\"1\"/>"
+			"<Transport><Tempo value=\"120\"/></Transport>"
+			"<Structure><Track id=\"t1\" name=\"T\" contentType=\"notes\"><Channel id=\"c1\"/>"
+			"</Track></Structure><Arrangement><Lanes><Lanes track=\"t1\"><Clips>"
+			"<Clip ") + clipAttributes + ">" + clipBody + "</Clip>"
+			"</Clips></Lanes></Lanes></Arrangement></Project>";
+	};
+	const QByteArray unitNotes = "<Notes><Note time=\"0\" duration=\"1\" channel=\"0\" key=\"60\" vel=\"0.8\"/></Notes>";
+	const QByteArray notePastMax = "<Notes><Note time=\"44739241\" duration=\"2\" channel=\"0\" key=\"60\" vel=\"0.8\"/></Notes>";
+	const QByteArray noteAtMax = "<Notes><Note time=\"44739241\" duration=\"1.6458333333\" channel=\"0\" key=\"60\" vel=\"0.8\"/></Notes>";
+
+	DawProjectModel rejectedModel;
+	DawProjectReadReport rejectedReport;
+	QString error;
+	QVERIFY(!dawProjectModelFromXml(documentWith("time=\"44739241\" duration=\"2\"", unitNotes),
+		&rejectedModel, &rejectedReport, &error));
+	QVERIFY(error.contains(QStringLiteral("start plus duration")));
+	QVERIFY(!dawProjectModelFromXml(documentWith("time=\"0\" duration=\"4\"", notePastMax),
+		&rejectedModel, &rejectedReport, &error));
+	QVERIFY(error.contains(QStringLiteral("start plus duration")));
+
+	DawProjectModel fitModel;
+	DawProjectReadReport fitReport;
+	QVERIFY2(dawProjectModelFromXml(documentWith("time=\"44739241\" duration=\"1.6458333333\"", unitNotes),
+		&fitModel, &fitReport, &error), qPrintable(error));
+	QCOMPARE(qRound(fitModel.tracks[0].clips[0].duration * DawProjectTicksPerQuarterNote), 79);
+	DawProjectModel noteFitModel;
+	DawProjectReadReport noteFitReport;
+	QVERIFY2(dawProjectModelFromXml(documentWith("time=\"0\" duration=\"4\"", noteAtMax),
+		&noteFitModel, &noteFitReport, &error), qPrintable(error));
+	QCOMPARE(qRound(noteFitModel.tracks[0].clips[0].notes[0].duration * DawProjectTicksPerQuarterNote), 79);
+	QCOMPARE(fitReport.loss.roundedTimes + noteFitReport.loss.roundedTimes, 0);
+
+	// A clip the model does not carry (no <Notes>) is counted as skipped.
+	DawProjectModel uncarriedModel;
+	DawProjectReadReport uncarriedReport;
+	QVERIFY2(dawProjectModelFromXml(documentWith("time=\"0\" duration=\"2\"", ""),
+		&uncarriedModel, &uncarriedReport, &error), qPrintable(error));
+	QCOMPARE(uncarriedModel.tracks[0].clips.size(), 0);
+	QCOMPARE(uncarriedReport.loss.automationClipsSkipped, 1);
+}
+
+//! Cluster new-p8-116: a skipped clip is counted once, classified by its content
+//! elements (<Audio> vs <Points>), never by whether its name is empty and never
+//! once per unsupported child element.
+void skippedClipsAreCountedOnceByContentNotName()
+{
+	struct SkippedClipCase
+	{
+		const char* label;
+		const char* trackContentType;
+		QByteArray clipAttributes;
+		QByteArray clipBody;
+		int audio;
+		int automation;
+		int clips;
+	};
+	const QByteArray notes = "<Notes><Note time=\"0\" duration=\"1\" channel=\"0\" "
+		"key=\"60\" vel=\"0.8\"/></Notes>";
+	const QByteArray named = "time=\"0\" duration=\"2\" name=\"loop\"";
+	const QByteArray unnamed = "time=\"0\" duration=\"2\"";
+	const QList<SkippedClipCase> cases = {
+		{ "named audio clip", "notes", named, "<Audio></Audio>", 1, 0, 0 },
+		{ "unnamed audio clip", "notes", unnamed, "<Audio></Audio>", 1, 0, 0 },
+		{ "audio clip with two media children", "notes", named,
+			"<Audio></Audio><Warps></Warps>", 1, 0, 0 },
+		{ "named points clip", "notes", named, "<Points></Points>", 0, 1, 0 },
+		{ "unnamed points clip", "notes", unnamed, "<Points></Points>", 0, 1, 0 },
+		{ "named empty clip on a notes track", "notes", named, "", 0, 1, 0 },
+		{ "unnamed empty clip on an audio track", "audio", unnamed, "", 1, 0, 0 },
+		{ "notes clip carrying audio", "notes", named, notes + "<Audio></Audio>", 1, 0, 1 },
+	};
+	for (const SkippedClipCase& testCase : cases)
+	{
+		const QByteArray document = QByteArray("<Project version=\"1.0\">"
+			"<Application name=\"Probe\" version=\"1\"/>"
+			"<Transport><Tempo value=\"120\"/></Transport>"
+			"<Structure><Track id=\"t1\" name=\"T\" contentType=\"") + testCase.trackContentType
+			+ "\"><Channel id=\"c1\"/></Track></Structure><Arrangement><Lanes>"
+			"<Lanes track=\"t1\"><Clips><Clip " + testCase.clipAttributes + ">"
+			+ testCase.clipBody
+			+ "</Clip></Clips></Lanes></Lanes></Arrangement></Project>";
+		DawProjectModel model;
+		DawProjectReadReport report;
+		QString error;
+		QVERIFY2(dawProjectModelFromXml(document, &model, &report, &error),
+			qPrintable(QStringLiteral("%1: %2").arg(QLatin1String(testCase.label), error)));
+		QCOMPARE(model.tracks.size(), 1);
+		QCOMPARE(model.tracks[0].clips.size(), testCase.clips);
+		QCOMPARE(report.loss.audioClipsSkipped, testCase.audio);
+		QCOMPARE(report.loss.automationClipsSkipped, testCase.automation);
+	}
+}
+
+/*! Cluster new-p16-51: the reader holds a clip's or note's start and duration to tick_t one value
+ *  at a time, so a piece that STARTS at the last representable tick and lasts one tick further ends
+ *  past the signed range - the sum the writer already refuses (DawProjectWrite.cpp endFitsTickRange).
+ *  The boundary that fits must still be read: a zero-length piece starting at the last tick ends ON
+ *  the limit, so a check that rejects the top of the range instead of the past-it would refuse a
+ *  document the engine can hold. */
+void readerRefusesAnEndpointStartingAtTheLastTick()
+{
+	const double lastTickBeats = static_cast<double>(std::numeric_limits<tick_t>::max())
+		/ DawProjectTicksPerQuarterNote;
+	const QString lastTick = QString::number(lastTickBeats, 'g', 17);
+	const QString oneTick = QString::number(1.0 / DawProjectTicksPerQuarterNote, 'g', 17);
+	const auto documentWith = [](const QByteArray& clipAttributes, const QByteArray& clipBody) {
+		return QByteArray("<Project version=\"1.0\"><Application name=\"Probe\" version=\"1\"/>"
+			"<Transport><Tempo value=\"120\"/></Transport>"
+			"<Structure><Track id=\"t1\" name=\"T\" contentType=\"notes\"><Channel id=\"c1\"/>"
+			"</Track></Structure><Arrangement><Lanes><Lanes track=\"t1\"><Clips>"
+			"<Clip ") + clipAttributes + ">" + clipBody + "</Clip>"
+			"</Clips></Lanes></Lanes></Arrangement></Project>";
+	};
+	const QByteArray unitNote = "<Notes><Note time=\"0\" duration=\"" + oneTick.toLatin1()
+		+ "\" channel=\"0\" key=\"60\" vel=\"0.8\"/></Notes>";
+	const QByteArray lastTickNote = "<Notes><Note time=\"" + lastTick.toLatin1() + "\" duration=\""
+		+ oneTick.toLatin1() + "\" channel=\"0\" key=\"60\" vel=\"0.8\"/></Notes>";
+	const QByteArray silentNote = "<Notes><Note time=\"0\" duration=\"0\" channel=\"0\" key=\"60\" "
+		"vel=\"0.8\"/></Notes>";
+
+	DawProjectModel rejectedModel;
+	DawProjectReadReport rejectedReport;
+	QString error;
+	QVERIFY2(!dawProjectModelFromXml(documentWith("time=\"" + lastTick.toLatin1() + "\" duration=\""
+		+ oneTick.toLatin1() + "\"", unitNote), &rejectedModel, &rejectedReport, &error),
+		"a clip starting at the last tick and lasting one tick more was read");
+	QVERIFY(error.contains(QStringLiteral("start plus duration")));
+	QVERIFY2(!dawProjectModelFromXml(documentWith("time=\"0\" duration=\"4\"", lastTickNote),
+		&rejectedModel, &rejectedReport, &error),
+		"a note starting at the last tick and lasting one tick more was read");
+	QVERIFY(error.contains(QStringLiteral("start plus duration")));
+
+	DawProjectModel model;
+	DawProjectReadReport report;
+	QVERIFY2(dawProjectModelFromXml(documentWith("time=\"" + lastTick.toLatin1() + "\" duration=\"0\"",
+		silentNote), &model, &report, &error), qPrintable(error));
+	QCOMPARE(model.tracks.size(), 1);
+	QCOMPARE(model.tracks[0].clips.size(), 1);
+	const DawProjectClip& clip = model.tracks[0].clips[0];
+	const qint64 startTicks = qRound64(clip.time * DawProjectTicksPerQuarterNote);
+	const qint64 durationTicks = qRound64(clip.duration * DawProjectTicksPerQuarterNote);
+	QCOMPARE(startTicks + durationTicks, static_cast<qint64>(std::numeric_limits<tick_t>::max()));
+}
+
+//! Cluster new-p14-89, rework: applying an imported boundary clip or note must not overflow tick_t
+//! inside the engine's own sums. Song::lengthChanged runs after every engine length update, so each
+//! clip is checked while the import runs, and a transient overflow is caught even when the final
+//! values look right.
+void appliedBoundaryEndpointsStayInTheTickRange()
+{
+	const qint64 lastTick = std::numeric_limits<tick_t>::max();
+	Song* song = Engine::getSong();
+	QString error;
+	QVERIFY2(applyDawProjectModel(song, previousSessionModel(), &error), qPrintable(error));
+	Track* preservedTrack = song->tracks().front();
+	const auto modelWithClip = [](const DawProjectClip& clip) {
+		DawProjectModel model;
+		DawProjectTrack track;
+		track.typeName = QStringLiteral("instrument");
+		track.contentType = QStringLiteral("notes");
+		track.clips.append(clip);
+		model.tracks.append(track);
+		return model;
+	};
+	DawProjectClip overflowingClip;
+	overflowingClip.time = dawProjectBeatsFromTicks(lastTick - 79);
+	overflowingClip.duration = dawProjectBeatsFromTicks(80);
+	QVERIFY(!applyDawProjectModel(song, modelWithClip(overflowingClip), &error));
+	QVERIFY(error.contains(QStringLiteral("start plus duration")));
+	QVERIFY(song->tracks().size() == 1 && song->tracks().front() == preservedTrack);
+	DawProjectClip overflowingNoteClip;
+	overflowingNoteClip.duration = 4.0;
+	DawProjectNote overflowingNote;
+	overflowingNote.time = dawProjectBeatsFromTicks(lastTick - 79);
+	overflowingNote.duration = dawProjectBeatsFromTicks(80);
+	overflowingNoteClip.notes.append(overflowingNote);
+	QVERIFY(!applyDawProjectModel(song, modelWithClip(overflowingNoteClip), &error));
+	QVERIFY(error.contains(QStringLiteral("start plus duration")));
+	QVERIFY(song->tracks().size() == 1 && song->tracks().front() == preservedTrack);
+	const auto documentWith = [](const QByteArray& clipAttributes, const QByteArray& clipBody) {
+		return QByteArray("<Project version=\"1.0\"><Application name=\"Probe\" version=\"1\"/>"
+			"<Transport><Tempo value=\"120\"/></Transport>"
+			"<Structure><Track id=\"t1\" name=\"T\" contentType=\"notes\"><Channel id=\"c1\"/>"
+			"</Track></Structure><Arrangement><Lanes><Lanes track=\"t1\"><Clips>"
+			"<Clip ") + clipAttributes + ">" + clipBody + "</Clip>"
+			"</Clips></Lanes></Lanes></Arrangement></Project>";
+	};
+	struct Fixture
+	{
+		const char* what;
+		QByteArray xml;
+		qint64 clipStart;
+		qint64 clipLength;
+		qint64 noteStart;
+		qint64 noteLength;
+	};
+	const QByteArray oneBeatNote = "<Notes><Note time=\"0\" duration=\"1\" channel=\"0\" key=\"60\" vel=\"0.8\"/></Notes>";
+	const QList<Fixture> fixtures = {
+		{"a clip starting 79 ticks short of the end",
+			documentWith("time=\"44739241\" duration=\"1.6458333333\"", oneBeatNote), 2147483568, 79, 0, 48},
+		{"a note ending on the last tick",
+			documentWith("time=\"0\" duration=\"44739242.6458333333\"",
+				"<Notes><Note time=\"44739241\" duration=\"1.6458333333\" channel=\"0\" key=\"60\" vel=\"0.8\"/></Notes>"),
+			0, lastTick, 2147483568, 79},
+		{"a clip with no duration, 79 ticks short of the end",
+			documentWith("time=\"44739241\" duration=\"0\"", oneBeatNote), 2147483568, 79, 0, 48},
+	};
+
+	for (const Fixture& fixture : fixtures)
+	{
+		DawProjectModel model;
+		DawProjectReadReport report;
+		QString error;
+		QVERIFY2(dawProjectModelFromXml(fixture.xml, &model, &report, &error), qPrintable(error));
+
+		song->clearProject();
+		int outsideStates = 0;
+		const auto clipsOutsideTickRange = [song, lastTick]() {
+			int outside = 0;
+			for (const Track* track : song->tracks())
+			{
+				for (const Clip* clip : track->getClips())
+				{
+					const qint64 start = clip->startPosition().getTicks();
+					const qint64 length = clip->length().getTicks();
+					if (start < 0 || length < 0 || start + length > lastTick) { ++outside; }
+				}
+			}
+			return outside;
+		};
+		const auto link = QObject::connect(song, &Song::lengthChanged,
+			[&outsideStates, &clipsOutsideTickRange]() { outsideStates += clipsOutsideTickRange(); });
+		const bool applied = applyDawProjectModel(song, model, &error);
+		QObject::disconnect(link);
+		QVERIFY2(applied, qPrintable(error));
+		QVERIFY2(outsideStates == 0, qPrintable(QStringLiteral("%1: %2 engine length states left the tick range")
+			.arg(QString::fromLatin1(fixture.what)).arg(outsideStates)));
+
+		QCOMPARE(static_cast<int>(song->tracks().size()), 1);
+		const auto& clips = song->tracks().front()->getClips();
+		QCOMPARE(clips.size(), 1);
+		const Clip* clip = clips.front();
+		QCOMPARE(static_cast<qint64>(clip->startPosition().getTicks()), fixture.clipStart);
+		QCOMPARE(static_cast<qint64>(clip->length().getTicks()), fixture.clipLength);
+		const auto* midi = dynamic_cast<const MidiClip*>(clip);
+		QVERIFY(midi != nullptr);
+		QCOMPARE(static_cast<int>(midi->notes().size()), 1);
+		const Note* note = midi->notes().front();
+		QCOMPARE(static_cast<qint64>(note->pos().getTicks()), fixture.noteStart);
+		QCOMPARE(static_cast<qint64>(note->length().getTicks()), fixture.noteLength);
+	}
 }
 
 //! Luna cluster 5067: dawProjectXmlFromModel(DawProjectModel{}) SUCCEEDED and
@@ -2253,6 +3247,57 @@ void theWriteReportHashesTheFileItWrote()
 				"the report still hashes only the project.xml entry rather than the file");
 		}
 	}
+}
+
+//! Cluster new-p15-53: the report's file identity comes from a read-back of the
+//! written file, and a read that gave back less than the file holds still
+//! populated `bytes` and `sha256` and returned SUCCESS - a report describing a
+//! partial object as if it were the file. The container's own reader refuses a
+//! file that gave back less than it holds (DawProjectZipRead.cpp), so the report
+//! must refuse it too: a report that cannot describe the written file is a
+//! failed write, not a successful one.
+void aReadBackThatGivesBackNothingIsNotReportedAsSuccess()
+{
+	const QString file = path(m_directory, QStringLiteral("read-back-fault.dawproject"));
+	DawProjectWriteReport report;
+	QString error;
+	// The seam the strict reader's test uses: the file opens, then closes before
+	// the read, so the read gives back nothing while the open succeeded.
+	qputenv("ZENE_TEST_CONTAINER_READ_FAULT", "1");
+	const bool ok = writeDawProject(file, authoredModel(), &report, &error);
+	qunsetenv("ZENE_TEST_CONTAINER_READ_FAULT");
+
+	QVERIFY2(!ok, "a write whose read-back gave back nothing was reported as success");
+	QVERIFY2(error.contains(QStringLiteral("cannot be read back")), qPrintable(error));
+	// The report describes no file at all rather than a partial one.
+	QCOMPARE(report.bytes, qint64(0));
+	QVERIFY2(report.sha256.isEmpty(), "the report hashed the bytes of a failed read");
+
+	// The WRITE succeeded: the container is on disk, and reading it without the
+	// fault gives the two entries the writer put there.
+	std::vector<DawProjectEntry> entries;
+	QVERIFY2(dawProjectZipRead(file, &entries, &error), qPrintable(error));
+	QCOMPARE(entries.size(), static_cast<std::size_t>(2));
+
+	// Reconfiguration: with no report requested there is no read-back to fault,
+	// so the same write still succeeds.
+	const QString withoutReport = path(m_directory,
+		QStringLiteral("read-back-fault-no-report.dawproject"));
+	qputenv("ZENE_TEST_CONTAINER_READ_FAULT", "1");
+	const bool okWithoutReport = writeDawProject(withoutReport, authoredModel(), nullptr, &error);
+	qunsetenv("ZENE_TEST_CONTAINER_READ_FAULT");
+	QVERIFY2(okWithoutReport, qPrintable(error));
+
+	// And the caller that ships this: dawproject.export reports the same failure
+	// as a typed refusal instead of a success carrying a partial identity.
+	const QString exported = path(m_directory, QStringLiteral("read-back-fault-export.dawproject"));
+	qputenv("ZENE_TEST_CONTAINER_READ_FAULT", "1");
+	const ControlResult refusal = run(QStringLiteral("dawproject.export"),
+		{{QStringLiteral("path"), exported}, {QStringLiteral("overwrite"), true}});
+	qunsetenv("ZENE_TEST_CONTAINER_READ_FAULT");
+	QCOMPARE(refusal.errorKind, ControlErrorKind::Refused);
+	QVERIFY2(refusal.errorMessage.contains(QStringLiteral("cannot be read back")),
+		qPrintable(refusal.errorMessage));
 }
 
 //! Luna cluster 4133: a successful write handed back an EMPTY loss report even

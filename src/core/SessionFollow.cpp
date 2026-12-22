@@ -41,6 +41,7 @@
  */
 
 #include <cstddef>
+#include <cstdint>
 
 #include "SessionArrangementRecorder.h"
 #include "SessionFollow.h"
@@ -59,9 +60,11 @@ namespace
  *  EARLY - 0 instead of 192 for the first fire on a one-bar chain - which
  *  SessionArrangementRecordTest::followStopEndsTheClip caught by measuring the
  *  tick the stop was recorded at.) */
-tick_t actionTime( tick_t nextActionTick ) noexcept
+tick_t actionTime( std::int64_t nextActionTick ) noexcept
 {
-	return nextActionTick;
+	//! Only a due deadline is reported, and due means the tick_t clock has
+	//! reached it, so it lies inside tick_t's range and the cast is exact.
+	return static_cast<tick_t>( nextActionTick );
 }
 
 } // namespace
@@ -258,11 +261,48 @@ bool SessionScheduler::followActionDue( ActiveSlot& slot, tick_t step, tick_t po
 		// The first evaluation only SCHEDULES: the action time is one step after
 		// the start, never the period that first noticed the slot.
 		slot.followScheduled = true;
-		slot.followNextTick = slot.state.startedTick + step;
+		slot.followNextTick = followDeadlineTick( slot.state.startedTick, step );
 		return false;
 	}
-	return positionTicks >= slot.followNextTick;
+	return static_cast<std::int64_t>( positionTicks ) >= slot.followNextTick;
 }
+
+void SessionScheduler::applyCellFollowSwitch( ActiveSlot& slot, const FollowFire& fire, tick_t firedAt,
+	const FollowPlan& plan, const SessionClockContext& ctx ) noexcept
+{
+	// Moving into an empty target would report a silent cell as playing,
+	// so the column stops instead (switchTargetHasContent, SessionSceneFollow.cpp).
+	if( !switchTargetHasContent( slot, fire.targetScene ) )
+	{
+		m_recorder.recordStop( slot.track, slot.scene, firedAt );
+		slot.state.phase = SlotPhase::Idle;
+		slot.state.held = false;
+		slot.phaseOriginFor = -1;
+		return;
+	}
+	// Previous / Next / First / Last / Any / Other / Jump: the track
+	// COLUMN moves to another cell, which is what a Follow Action means
+	// in a grid (SPEC A1: session and arrangement content are mutually
+	// exclusive per track, so a column plays one cell at a time).
+	m_recorder.recordStop( slot.track, slot.scene, firedAt );
+	slot.scene = fire.targetScene;
+	slot.state = SlotLaunchState{};
+	slot.state.phase = SlotPhase::Playing;
+	slot.state.startedTick = firedAt;
+	slot.state.startCount = 1;
+	slot.followScheduled = false;
+	slot.followNextTick = 0;
+	// The mode and quantisation the target cell is played with are the
+	// plan's own (filled from the cell the plan was armed on), so a
+	// column that follows from one clip to the next keeps the behaviour
+	// the client set up rather than a default it never chose.
+	slot.mode = plan.launchMode;
+	slot.quantisation = plan.quantisation;
+	m_launches.fetch_add( 1, std::memory_order_relaxed );
+	publishStart( firedAt, ctx.positionTicks );
+	recordArrangementStart( slot.track, fire.targetScene, firedAt );
+}
+
 
 void SessionScheduler::evaluateFollow( ActiveSlot& slot, const SessionClockContext& ctx ) noexcept
 {
@@ -346,27 +386,7 @@ void SessionScheduler::evaluateFollow( ActiveSlot& slot, const SessionClockConte
 		}
 		case FollowOutcome::SwitchScene:
 		{
-			// Previous / Next / First / Last / Any / Other / Jump: the track
-			// COLUMN moves to another cell, which is what a Follow Action means
-			// in a grid (SPEC A1: session and arrangement content are mutually
-			// exclusive per track, so a column plays one cell at a time).
-			m_recorder.recordStop( slot.track, slot.scene, firedAt );
-			slot.scene = fire.targetScene;
-			slot.state = SlotLaunchState{};
-			slot.state.phase = SlotPhase::Playing;
-			slot.state.startedTick = firedAt;
-			slot.state.startCount = 1;
-			slot.followScheduled = false;
-			slot.followNextTick = 0;
-			// The mode and quantisation the target cell is played with are the
-			// plan's own (filled from the cell the plan was armed on), so a
-			// column that follows from one clip to the next keeps the behaviour
-			// the client set up rather than a default it never chose.
-			slot.mode = plan->launchMode;
-			slot.quantisation = plan->quantisation;
-			m_launches.fetch_add( 1, std::memory_order_relaxed );
-			publishStart( firedAt, ctx.positionTicks );
-			recordArrangementStart( slot.track, fire.targetScene, firedAt );
+			applyCellFollowSwitch( slot, fire, firedAt, *plan, ctx );
 			return;
 		}
 		case FollowOutcome::Refused:

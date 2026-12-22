@@ -25,6 +25,7 @@
 #include "VideoDecoder.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 #include <QObject>
@@ -47,6 +48,9 @@ namespace
 
 constexpr double MaxDecodeAhead = 2.0;  //!< seconds: further ahead than this, a seek is cheaper than decoding forward
 constexpr double Epsilon = 1e-4;
+//! pixels: the widest a frame is displayed at - beyond any real frame (an 8K picture stretched 2:1 is 15360), and
+//! inside what an image of it can hold in memory, so a sample aspect that asks for more is malformed metadata.
+constexpr int MaxDisplayWidth = 32768;
 
 VideoProbe probeOf(const video::MediaStream& media)
 {
@@ -98,6 +102,19 @@ struct VideoDecoder::Impl
 		shownAt = -1.0;
 	}
 
+	//! The time inside the video that @a seconds asks for, clamped into it; false when it asks for no time at all -
+	//! not a number, or infinite. A NaN must not reach the clamp: it hands the NaN straight back, every comparison the
+	//! decode makes with it is false, so no seek is asked for and advanceTo's "past the time asked for" test never
+	//! holds - the decode would run to the end of the file. Where the duration is unknown the request is the only
+	//! bound the clamp has, so an infinite one goes the same way.
+	bool timeInside(double seconds, double duration, double* at) const
+	{
+		if (!std::isfinite(seconds)) { return false; }
+		const double last = duration > 0.0 ? duration - frameLength / 2 : seconds;  // unknown length: no clamp
+		*at = std::clamp(seconds, 0.0, std::max(0.0, last));
+		return true;
+	}
+
 	//! Seek the stream to @a seconds; false when the demuxer refused it, so the caller must not decode on.
 	bool seek(double seconds)
 	{
@@ -126,12 +143,20 @@ struct VideoDecoder::Impl
 		}
 	}
 
+	//! The shown frame's width on screen: its pixels stretched by their sample aspect. The product is computed in
+	//! 64 bits (the ratio reaches INT_MAX, so `width * num` overflows an int) and capped at MaxDisplayWidth.
+	int displayWidth() const
+	{
+		const AVRational aspect = av_guess_sample_aspect_ratio(media.format, media.stream(), shown);
+		const int64_t stretched = aspect.num > 0 && aspect.den > 0
+			? static_cast<int64_t>(shown->width) * aspect.num / aspect.den : shown->width;
+		return static_cast<int>(std::clamp<int64_t>(stretched, 1, MaxDisplayWidth));
+	}
+
 	//! The shown frame's size on screen: its pixels stretched by their aspect ratio.
 	QSize displaySize()
 	{
-		const AVRational aspect = av_guess_sample_aspect_ratio(media.format, media.stream(), shown);
-		const int width = aspect.num > 0 && aspect.den > 0 ? shown->width * aspect.num / aspect.den : shown->width;
-		return QSize(std::max(1, width), std::max(1, shown->height));
+		return QSize(displayWidth(), std::max(1, shown->height));
 	}
 
 	QImage scaled(const QSize& box)
@@ -157,6 +182,12 @@ bool VideoDecoder::open(const QString& path, QString* error)
 {
 	close();
 	auto made = std::make_unique<Impl>();
+	// Out of memory: the decode never starts.
+	if (made->shown == nullptr || made->pending == nullptr || made->packet == nullptr)
+	{
+		if (error) { *error = QObject::tr("the video cannot be decoded: out of memory"); }
+		return false;
+	}
 	if (!made->media.open(path, AVMEDIA_TYPE_VIDEO, error)) { return false; }
 	m_info = probeOf(made->media);
 	made->frameLength = m_info.fps > 0.0 ? 1.0 / m_info.fps : made->frameLength;
@@ -168,8 +199,8 @@ QImage VideoDecoder::frameAt(double seconds, const QSize& box)
 {
 	if (!isOpen()) { return QImage(); }
 	Impl& d = *m_impl;
-	const double last = m_info.duration > 0.0 ? m_info.duration - d.frameLength / 2 : seconds;  // unknown length: no clamp
-	const double at = std::clamp(seconds, 0.0, std::max(0.0, last));
+	double at = 0.0;
+	if (!d.timeInside(seconds, m_info.duration, &at)) { return QImage(); }  // no frame answers a request that is no time
 	const bool behind = d.seekFailed || (!d.hasShown ? at > Epsilon : at < d.shownAt - Epsilon);
 	const bool farAhead = d.hasShown && at > d.shownAt + MaxDecodeAhead;
 	if ((behind || farAhead) && !d.seek(at)) { return QImage(); }  // the demuxer refused the seek: no frame is the right one

@@ -41,6 +41,7 @@ ClapEffectControls::ClapEffectControls(ClapEffect* effect) :
 	m_params(effect->plugin(), this)
 {
 	m_params.sync();
+	m_announcedPrepareError = effect->prepareError();
 
 	m_pollTimer = new QTimer(this);
 	m_pollTimer->setInterval(100);
@@ -51,6 +52,18 @@ ClapEffectControls::ClapEffectControls(ClapEffect* effect) :
 auto ClapEffectControls::modelForParam(std::uint32_t id) -> ClapParamModel*
 {
 	return m_params.modelFor(id);
+}
+
+auto ClapEffectControls::prepareError() const -> QString
+{
+	return m_effect->prepareError();
+}
+
+void ClapEffectControls::announcePrepareStatus()
+{
+	if (m_effect->prepareError() == m_announcedPrepareError) { return; }
+	m_announcedPrepareError = m_effect->prepareError();
+	emit prepareStatusChanged();
 }
 
 void ClapEffectControls::poll()
@@ -66,6 +79,10 @@ void ClapEffectControls::poll()
 		plugin->clearNeedsReprepare();
 		m_effect->reprepare();
 	}
+	// A latency change the plug-in reported (clap_host_latency.changed) may have been made on its own
+	// thread; this is the control thread that re-reads it and lets the chain re-align.
+	m_effect->refreshLatencyIfChanged();
+	announcePrepareStatus();
 	if (m_params.sync())
 	{
 		emit parametersChanged();
@@ -79,19 +96,44 @@ void ClapEffectControls::saveSettings(QDomDocument& doc, QDomElement& element)
 {
 	QByteArray state;
 	m_effect->plugin()->saveState(&state);
-	if (state.isEmpty()) { return; }
-
-	auto stateElement = doc.createElement(QStringLiteral("state"));
-	stateElement.appendChild(doc.createTextNode(QString::fromLatin1(state.toBase64())));
-	element.appendChild(stateElement);
+	if (!state.isEmpty())
+	{
+		auto stateElement = doc.createElement(QStringLiteral("state"));
+		stateElement.appendChild(doc.createTextNode(QString::fromLatin1(state.toBase64())));
+		element.appendChild(stateElement);
+	}
+	m_params.saveValues(doc, element);
 }
 
 void ClapEffectControls::loadSettings(const QDomElement& element)
 {
 	const auto stateElement = element.firstChildElement(QStringLiteral("state"));
-	if (stateElement.isNull()) { return; }
-
-	m_effect->plugin()->loadState(QByteArray::fromBase64(stateElement.text().toLatin1()));
+	if (!stateElement.isNull())
+	{
+		const bool restoredState =
+			m_effect->plugin()->loadState(QByteArray::fromBase64(stateElement.text().toLatin1()));
+		// cluster new-p8-281: a state the plug-in rejects leaves it at its default state, so the
+		// failure is reported through the project load's error path (Song::collectError, the
+		// LV2 lane's channel since cluster new-p17-83) instead of pulling the models as though
+		// the restore had succeeded. An empty element carries no bytes, so nothing can be lost
+		// and nothing is reported for it; the host's saved values below still apply either way.
+		if (!restoredState && !stateElement.text().isEmpty())
+		{
+			if (auto* song = Engine::getSong())
+			{
+				auto* plugin = m_effect->plugin();
+				const QString pluginName = plugin->classInfo().id.isEmpty()
+					? plugin->className() : plugin->classInfo().id;
+				song->collectError(tr("CLAP plug-in %1: its saved state could not be restored, so "
+					"any settings it carried are lost; the host's saved parameter values were "
+					"applied where possible.").arg(pluginName));
+			}
+		}
+	}
+	// stress-4: the host's saved values of what the plug-in's state did not bring back (none in a document
+	// written before they were saved).
+	const bool restored = m_params.restoreValues(element);
+	if (stateElement.isNull() && !restored) { return; }
 
 	// reflect the restored state in the models
 	m_params.pullValues(0.f);

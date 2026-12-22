@@ -138,16 +138,36 @@ int AutomationClip::latencyFrames() const
 }
 
 
+/*! The copy constructor's target list (cluster new-p15-272): read while holding
+ *  @a source's clip mutex, because addObject() and removeObject() change that
+ *  vector under the same mutex - an unlocked copy can copy the vector in the
+ *  middle of one of those changes. The mutex is recursive, so the constructor's
+ *  own locked block for the time map still takes it as its owner.
+ */
+AutomationClip::objectVector AutomationClip::targetListForCopy( const AutomationClip & source )
+{
+	QMutexLocker m( &source.m_clipMutex );
+	objectVector targets = source.m_objects;
+#ifdef LMMS_TESTING
+	if( s_copyTargetsProbe != nullptr ) { s_copyTargetsProbe( &source ); }
+#endif
+	return targets;
+}
+
+
 AutomationClip::AutomationClip( const AutomationClip & _clip_to_copy ) :
 	Clip(_clip_to_copy),
 	m_autoTrack( _clip_to_copy.m_autoTrack ),
-	m_objects( _clip_to_copy.m_objects ),
+	m_objects( targetListForCopy( _clip_to_copy ) ),
+	// Published from the list taken above, so the copy never reports a live
+	// target that is not one of its own.
+	m_liveTarget( nullptr ),
 	m_tension( _clip_to_copy.m_tension ),
 	m_progressionType(_clip_to_copy.m_progressionType.load(std::memory_order_relaxed)),
 	m_relative(_clip_to_copy.isRelative()),
 	m_rampSetting(_clip_to_copy.m_rampSetting.load(std::memory_order_relaxed)),
 	m_dragging(false),
-	m_isRecording(_clip_to_copy.m_isRecording),
+	m_isRecording(_clip_to_copy.isRecording()),
 	m_lastRecordedValue(0)
 {
 	// Locks the mutex of the copied AutomationClip to make sure it
@@ -164,9 +184,15 @@ AutomationClip::AutomationClip( const AutomationClip & _clip_to_copy ) :
 			m_timeMap[POS(it)].setClip(this);
 		}
 	}
+	// The live target comes from the same list the copy took under the lock.
+	publishLiveTarget();
 	// The copy carries the original's targets. Told with no clip mutex held: growing the audio thread's
 	// scratch takes the engine change lock, which the render holds while it takes this mutex.
 	if( Song* song = Engine::getSong() ) { song->noteAutomationGrowth( 0, m_objects.size() ); }
+	// The copy's upstream latency is its source's, and the copy is already in its track (Clip's copy
+	// constructor added it there): publish it now, so a clone is read compensated from its first block
+	// instead of reading uncompensated until the next latency poll.
+	AutomationLatency::instance().refreshAfterClipEdit();
 }
 
 bool AutomationClip::addObject( AutomatableModel * _obj, bool _search_dup )
@@ -195,7 +221,15 @@ bool AutomationClip::addObject( AutomatableModel * _obj, bool _search_dup )
 	struct TellSong
 	{
 		const bool& added;
-		~TellSong() { if( added ) { if( Song* song = Engine::getSong() ) { song->noteAutomationGrowth( 0, 1 ); } } }
+		~TellSong()
+		{
+			if( !added ) { return; }
+			if( Song* song = Engine::getSong() ) { song->noteAutomationGrowth( 0, 1 ); }
+			// How far upstream the clip's target is read changed with its target list: publish it now, so a
+			// clip that is created and then given its target is compensated from its first block instead of
+			// reading uncompensated until the next latency poll.
+			AutomationLatency::instance().refreshAfterClipEdit();
+		}
 	} tellSong{ added };
 	QMutexLocker m(&m_clipMutex);
 
@@ -212,6 +246,7 @@ bool AutomationClip::addObject( AutomatableModel * _obj, bool _search_dup )
 	}
 
 	m_objects.push_back(_obj);
+	publishLiveTarget();
 
 	connect( _obj, SIGNAL(destroyed(lmms::jo_id_t)),
 			this, SLOT(objectDestroyed(lmms::jo_id_t)),
@@ -234,12 +269,30 @@ bool AutomationClip::removeObject( AutomatableModel * _obj )
 #endif
 	AudioEngine* const engine = Engine::audioEngine();
 	const auto changes = targetChangeGuard( engine );
-	QMutexLocker m(&m_clipMutex);
+	bool willRemove = false;
+	{
+		QMutexLocker m(&m_clipMutex);
+		willRemove = std::find(m_objects.begin(), m_objects.end(), _obj) != m_objects.end();
+	}
+	if (!willRemove) { return false; }
 
+	// One journal checkpoint on the clip itself, before the erase, so
+	// detachTrackAutomation (ControlTrackRoleLinks.cpp) and the GUI
+	// disconnect are undoable too. addJournalCheckPoint serialises the clip,
+	// which takes m_clipMutex again (recursive), so release it first:
+	// serialising while holding it would still work but would leave the
+	// clip locked for the whole XML build. During a command dispatch the
+	// registry folds this checkpoint into the command's single step
+	// (mergeCheckpointsSince), and during a restore journalling is off,
+	// so this adds no dishonest second step there.
+	if (isJournalling()) { addJournalCheckPoint(); }
+
+	QMutexLocker m(&m_clipMutex);
 	auto it = std::find(m_objects.begin(), m_objects.end(), _obj);
 	if (it == m_objects.end()) { return false; }
 
 	m_objects.erase(it);
+	publishLiveTarget();
 	emit dataChanged();
 	return true;
 }
@@ -324,11 +377,25 @@ float AutomationClip::preFirstValueLocked( const AutomatableModel * target ) con
 
 const AutomationClip::objectVector& AutomationClip::objects() const
 {
-	QMutexLocker m(&m_clipMutex);
+	{
+		QMutexLocker m(&m_clipMutex);
+	}
+#ifdef LMMS_TESTING
+	// Probe the exact unlocked interval before the legacy reference is consumed.
+	if (s_objectsReadProbe != nullptr) { s_objectsReadProbe(this); }
+#endif
 
 	return m_objects;
 }
 
+
+
+
+AutomationClip::objectVector AutomationClip::objectsSnapshot() const
+{
+	QMutexLocker m(&m_clipMutex);
+	return m_objects;
+}
 
 
 
@@ -902,57 +969,143 @@ float AutomationClip::valueAt( timeMap::const_iterator v, std::int64_t offset ) 
 {
 	QMutexLocker m(&m_clipMutex);
 
-	// We never use it with offset 0, but doesn't hurt to return a correct
-	// value if we do
-	if (offset == 0) { return INVAL(v); }
+	return sampleSegment(v, offset).value;
+}
 
-	// 0.5.0 ED-185: a point may carry its own curve to the next point.
-	const AutomationNode::Curve curve = v.value().curve();
-	if (curve == AutomationNode::Curve::Bend) { return bendValueAt(v, offset); }
-	const ProgressionType type = curve == AutomationNode::Curve::Clip
-		? m_progressionType.load(std::memory_order_relaxed)
-		: curve == AutomationNode::Curve::Hold ? ProgressionType::Discrete
-		: curve == AutomationNode::Curve::Linear ? ProgressionType::Linear : ProgressionType::CubicHermite;
+
+
+/*! cluster new-p15-21: the value and the slope of one segment, in ONE place, so a caller that has to
+ *  re-anchor a curve at a tick (Note::splitDetuning) reads exactly the shape valueAt() plays - the two
+ *  can never drift apart. @a v is the segment's start and @a offset is a tick from it.
+ *
+ *  The slope is the rate the segment's value changes at, in curve units per tick. A held segment
+ *  (Discrete, a Hold point, before the first node, after the last) reports 0, which is the truth: its
+ *  value does not move. Caller holds m_clipMutex. */
+AutomationClip::CurveSample AutomationClip::sampleSegment( timeMap::const_iterator v, std::int64_t offset ) const
+{
+	CurveSample out{ OUTVAL(v), 0.f };
+	auto const nv = std::next(v);
+	const std::int64_t tickSpan = nv == m_timeMap.end()
+		? 0 : static_cast<std::int64_t>(POS(nv)) - POS(v);
+	if( tickSpan > 0 )
+	{
+		// 0.5.0 ED-185: a point may carry its own curve to the next point.
+		const AutomationNode::Curve curve = v.value().curve();
+		if (curve == AutomationNode::Curve::Bend)
+		{
+			out.value = bendValueAt(v, offset);
+			out.slope = bendSlopeAt(v, offset);
+		}
+		else
+		{
+			const ProgressionType type = curve == AutomationNode::Curve::Clip
+				? m_progressionType.load(std::memory_order_relaxed)
+				: curve == AutomationNode::Curve::Hold ? ProgressionType::Discrete
+				: curve == AutomationNode::Curve::Linear ? ProgressionType::Linear : ProgressionType::CubicHermite;
+			out = progressionSample(v, nv, offset, tickSpan, type);
+		}
+	}
+	// When the time is exactly the node's time, the value is its inValue (as valueAt() has always
+	// answered); the slope stays the one of the segment that starts there.
+	if (offset == 0) { out.value = INVAL(v); }
+	return out;
+}
+
+
+
+/*! The value @a v -> @a nv holds at @a offset, and its slope. The value expressions are valueAt()'s
+ *  own, term for term, so this refactor cannot move a single sample. */
+AutomationClip::CurveSample AutomationClip::progressionSample( timeMap::const_iterator v,
+	timeMap::const_iterator nv, std::int64_t offset, std::int64_t tickSpan, ProgressionType type ) const
+{
 	if (type == ProgressionType::Discrete)
 	{
-		return OUTVAL(v);
+		return { OUTVAL(v), 0.f };
 	}
-	else if( type == ProgressionType::Linear )
+	if( type == ProgressionType::Linear )
 	{
-		auto const nv = std::next(v);
-		const std::int64_t tickSpan = static_cast<std::int64_t>(POS(nv)) - POS(v);
-		if (tickSpan <= 0) { return OUTVAL(v); }
 		float slope =
 			(INVAL(nv) - OUTVAL(v))
 			/ static_cast<float>(tickSpan);
 
-		return OUTVAL(v) + offset * slope;
+		return { OUTVAL(v) + offset * slope, slope };
 	}
-	else /* ProgressionType::CubicHermite */
+
+	// Implements a Cubic Hermite spline as explained at:
+	// http://en.wikipedia.org/wiki/Cubic_Hermite_spline#Unit_interval_.280.2C_1.29
+	//
+	// Note that we are not interpolating a 2 dimensional point over
+	// time as the article describes.  We are interpolating a single
+	// value: y.  To make this work we map the values of x that this
+	// segment spans to values of t for t = 0.0 -> 1.0 and scale the
+	// tangents _m1 and _m2
+	const float numValues = static_cast<float>(tickSpan);
+	float t = static_cast<float>(static_cast<double>(offset) / static_cast<double>(tickSpan));
+	float m1 = OUTTAN(v) * numValues * m_tension;
+	float m2 = INTAN(nv) * numValues * m_tension;
+
+	auto t2 = t * t, t3 = t2 * t;
+	const float value =
+		  (2 * t3 - 3 * t2 + 1) * OUTVAL(v)
+		+ (t3 - 2 * t2 + t) * m1
+		+ (-2 * t3 + 3 * t2) * INVAL(nv)
+		+ (t3 - t2) * m2;
+	// The spline's slope in ticks: d value/d t over the segment's span.
+	const float rise =
+		  (6 * t2 - 6 * t) * OUTVAL(v)
+		+ (3 * t2 - 4 * t + 1) * m1
+		+ (-6 * t2 + 6 * t) * INVAL(nv)
+		+ (3 * t2 - 2 * t) * m2;
+	return { value, rise / numValues };
+}
+
+
+
+AutomationClip::CurveSample AutomationClip::sampleAt( const TimePos & _time ) const
+{
+	QMutexLocker m(&m_clipMutex);
+
+	return sampleAtLocked(_time);
+}
+
+
+
+AutomationClip::CurveSample AutomationClip::sampleAtLocked( const TimePos & _time ) const
+{
+	if( m_timeMap.isEmpty() ) { return { 0.f, 0.f }; }
+	auto v = m_timeMap.lowerBound(_time);
+	if( v == m_timeMap.end() )
 	{
-		// Implements a Cubic Hermite spline as explained at:
-		// http://en.wikipedia.org/wiki/Cubic_Hermite_spline#Unit_interval_.280.2C_1.29
-		//
-		// Note that we are not interpolating a 2 dimensional point over
-		// time as the article describes.  We are interpolating a single
-		// value: y.  To make this work we map the values of x that this
-		// segment spans to values of t for t = 0.0 -> 1.0 and scale the
-		// tangents _m1 and _m2
-		auto const nv = std::next(v);
-
-		const std::int64_t tickSpan = static_cast<std::int64_t>(POS(nv)) - POS(v);
-		if (tickSpan <= 0) { return OUTVAL(v); }
-		const float numValues = static_cast<float>(tickSpan);
-		float t = static_cast<float>(static_cast<double>(offset) / static_cast<double>(tickSpan));
-		float m1 = OUTTAN(v) * numValues * m_tension;
-		float m2 = INTAN(nv) * numValues * m_tension;
-
-		auto t2 = t * t, t3 = t2 * t;
-		return (2 * t3 - 3 * t2 + 1) * OUTVAL(v)
-			+ (t3 - 2 * t2 + t) * m1
-			+ (-2 * t3 + 3 * t2) * INVAL(nv)
-			+ (t3 - t2) * m2;
+		// Past the last node the curve holds its outValue (valueAt()).
+		return { OUTVAL(std::prev(v)), 0.f };
 	}
+	if( POS(v) == _time.getTicks() ) { return sampleSegment(v, 0); }
+	if( v == m_timeMap.begin() )
+	{
+		// Before the first node the curve has not begun: it holds the initial value (Q050-037).
+		return { preFirstValueLocked(nullptr), 0.f };
+	}
+	return sampleSegment(std::prev(v), static_cast<std::int64_t>(_time.getTicks()) - POS(std::prev(v)));
+}
+
+
+
+AutomationClip::CurveSample AutomationClip::sampleBefore( const TimePos & _time ) const
+{
+	QMutexLocker m(&m_clipMutex);
+
+	auto next = m_timeMap.lowerBound(_time);
+	if( next == m_timeMap.end() || POS(next) != _time.getTicks() )
+	{
+		// No point on the time: the segment that contains it is the one valueAt() reads.
+		return sampleAtLocked(_time);
+	}
+	if( next == m_timeMap.begin() )
+	{
+		// A point on the very first node: nothing precedes it, so the curve held its initial value.
+		return { preFirstValueLocked(nullptr), 0.f };
+	}
+	return sampleSegment(std::prev(next), static_cast<std::int64_t>(_time.getTicks()) - POS(std::prev(next)));
 }
 
 
@@ -1061,7 +1214,9 @@ void AutomationClip::writeBlockRamp( AutomationRamp & ramp, const TimePos & bloc
 
 	if( firstNodeFrame != nullptr ) { *firstNodeFrame = 0; }
 	ramp.reset( frames );
-	if( m_timeMap.isEmpty() || frames == 0 || framesPerTick <= 0.0 )
+	// BUG 19 (new-p10-510): a NaN passes "<= 0.0" and then never ends the tick
+	// loop below, so the framesPerTick must be finite as well as positive.
+	if( m_timeMap.isEmpty() || frames == 0 || !std::isfinite( framesPerTick ) || framesPerTick <= 0.0 )
 	{
 		return;
 	}
@@ -1255,6 +1410,10 @@ void AutomationClip::loadSettings( const QDomElement & _this )
 	// we will generate the tangents
 	bool shouldGenerateTangents = false;
 
+	// The saved <object> list is authoritative: replace the live targets and stale
+	// resolve ids instead of appending to them (undo/redo restore path).
+	clearObjects();
+	m_idsToResolve.clear();
 	clear();
 
 	movePosition( _this.attribute( "pos" ).toInt() );
@@ -1540,6 +1699,7 @@ void AutomationClip::objectDestroyed( jo_id_t _id )
 			break;
 		}
 	}
+	publishLiveTarget();
 
 	emit dataChanged();
 }
@@ -1562,6 +1722,7 @@ void AutomationClip::cleanObjects()
 			it = m_objects.erase( it );
 		}
 	}
+	publishLiveTarget();
 }
 
 

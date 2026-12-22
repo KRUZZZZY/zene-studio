@@ -73,8 +73,9 @@ ControlResult automationAddPoint(const QJsonObject& args)
 	if (!resolveParameter(args, &target, &parameter, &error)) { return error; }
 
 	const double value = args.value(QStringLiteral("value")).toDouble();
-	if (value < static_cast<double>(parameter.model->minValue<float>()) ||
-		value > static_cast<double>(parameter.model->maxValue<float>()))
+	// Written as "inside the range", not "outside it": NaN fails both comparisons, so it is refused with the rest.
+	if (!(value >= static_cast<double>(parameter.model->minValue<float>()) &&
+		value <= static_cast<double>(parameter.model->maxValue<float>())))
 	{
 		return control::automatableRangeRefusal(parameter.model, value);
 	}
@@ -113,6 +114,7 @@ ControlResult automationRemovePoint(const QJsonObject& args)
 
 	const tick_t ticks = ticksArg(args);
 	AutomationClip* clip = control::existingAutomationClip(parameter.model);
+	if (control::automationClipIsUnsaved(clip)) { return control::unsavedAutomationClipRefusal(parameter.id()); }
 	if (clip == nullptr || !clip->getTimeMap().contains(static_cast<int>(ticks)))
 	{
 		return ControlResult::failure(ControlErrorKind::NotFound,
@@ -142,6 +144,7 @@ ControlResult automationClear(const QJsonObject& args)
 	if (!resolveParameter(args, &target, &parameter, &error)) { return error; }
 
 	AutomationClip* clip = control::existingAutomationClip(parameter.model);
+	if (control::automationClipIsUnsaved(clip)) { return control::unsavedAutomationClipRefusal(parameter.id()); }
 	if (clip == nullptr || !clip->hasAutomation())
 	{
 		return ControlResult::failure(ControlErrorKind::NotFound,

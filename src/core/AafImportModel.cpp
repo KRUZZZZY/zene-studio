@@ -27,6 +27,7 @@
 
 #include "AafImport.h"
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -117,7 +118,13 @@ qint64 aafTicksFromFrames(qint64 frames, int sampleRate, double tempo)
 {
 	if (sampleRate <= 0 || tempo <= 0.0) { return 0; }
 	const long double beats = static_cast<long double>(frames) / sampleRate * tempo / 60.0L;
-	return static_cast<qint64>(std::llround(beats * AafTicksPerQuarterNote));
+	// A count int64 cannot hold saturates: llround's result for it is unspecified (INT64_MIN on x86), which
+	// would turn an enormous span into a tiny or negative one.
+	const long double ticks = std::round(beats * AafTicksPerQuarterNote);
+	constexpr auto limit = static_cast<long double>(std::numeric_limits<qint64>::max());
+	if (ticks >= limit) { return std::numeric_limits<qint64>::max(); }
+	if (ticks <= -limit) { return std::numeric_limits<qint64>::min(); }
+	return static_cast<qint64>(ticks);
 }
 
 QString aafDefaultMediaDir(const QString& aafPath, const QString& projectFile)
@@ -127,9 +134,13 @@ QString aafDefaultMediaDir(const QString& aafPath, const QString& projectFile)
 	{
 		return QFileInfo(aafPath).dir().filePath(aafName + QStringLiteral("-aaf-media"));
 	}
+	// Every AAF in a project shares this folder, so alike names must not collide: the folder name carries a hash
+	// of the AAF's full path (SHA-256, stable across runs, unlike qHash).
+	const QByteArray identity = QCryptographicHash::hash(QFileInfo(aafPath).absoluteFilePath().toUtf8(),
+		QCryptographicHash::Sha256);
 	const QFileInfo project(projectFile);
 	const QDir media(project.dir().filePath(project.completeBaseName() + QStringLiteral("-aaf-media")));
-	return media.filePath(aafName);
+	return media.filePath(aafName + QLatin1Char('-') + QString::fromLatin1(identity.toHex().left(12)));
 }
 
 namespace

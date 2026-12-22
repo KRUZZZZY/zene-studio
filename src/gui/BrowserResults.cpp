@@ -34,7 +34,6 @@
 #include <QMenu>
 #include <QTreeWidgetItem>
 
-#include "BrowserSearchView.h"
 #include "ControlRegistry.h"
 #include "DeprecationHelper.h"
 #include "embed.h"
@@ -55,6 +54,11 @@ ControlResult run(const QString& id, const QJsonObject& args = {})
 
 QString pathOf(const QModelIndex& row) { return row.siblingAtColumn(0).data(browserresults::PathRole).toString(); }
 QString kindOf(const QModelIndex& row) { return row.siblingAtColumn(0).data(browserresults::KindRole).toString(); }
+
+//! Whether @a kind is the kind Project Media gives a reference whose file is not on disk. It is a
+//! stable wire value, not a word the interface shows, so it is never compared through tr(): in a
+//! translated interface tr("missing") is another word and would turn every guard below off.
+bool isMissing(const QString& kind) { return kind == QLatin1String("missing"); }
 
 //! The command Enter runs on a result of @a kind.
 QString loadCommand(const QString& kind)
@@ -111,6 +115,14 @@ QTreeWidgetItem* rowOf(const QJsonObject& item)
 	QStringList tags;
 	for (const QJsonValue& tag : item.value(QStringLiteral("tags")).toArray()) { tags << tag.toString(); }
 	row->setText(Tags, tags.join(QStringLiteral(", ")));
+
+	// Q050-121: Project Media's usage count and the explicit state that keeps a
+	// missing, external or unresolved reference visibly out of the unused set.
+	if (item.contains(QStringLiteral("usage_count")))
+	{
+		row->setData(Usage, Qt::DisplayRole, item.value(QStringLiteral("usage_count")).toInt());
+	}
+	if (item.contains(QStringLiteral("state"))) { row->setText(State, item.value(QStringLiteral("state")).toString()); }
 	row->setData(Name, PathRole, item.value(QStringLiteral("path")).toString());
 	row->setData(Name, KindRole, item.value(QStringLiteral("kind")).toString());
 	row->setToolTip(Name, item.value(QStringLiteral("path")).toString());
@@ -132,7 +144,7 @@ QListWidgetItem* tileOf(const QJsonObject& item, bool thumbnail)
 
 void dragOut(QWidget* from, const QString& kind, const QString& path, const QPixmap& icon)
 {
-	if (!(QGuiApplication::mouseButtons() & Qt::LeftButton) || kind == BrowserSearchView::tr("missing")) { return; }
+	if (!(QGuiApplication::mouseButtons() & Qt::LeftButton) || isMissing(kind)) { return; }
 	new StringPairDrag(dragKey(kind), path, icon, from);
 }
 
@@ -177,7 +189,7 @@ bool BrowserResultActions::load(const QModelIndex& row, bool sampleTrack)
 
 bool BrowserResultActions::loadPath(const QString& path, const QString& kind, bool sampleTrack)
 {
-	if (kind == BrowserSearchView::tr("missing")) { return false; }  // a project's missing file: nothing on disk to load, so no command
+	if (isMissing(kind)) { return false; }  // a project's missing file: nothing on disk to load, so no command
 	stopPreview();  // nothing keeps playing over what was just loaded
 	const ControlResult loaded = loadFile(path, kind, sampleTrack);
 	if (!loaded.ok && !loaded.errorMessage.isEmpty()) { emit failed(loaded.errorMessage); }
@@ -186,7 +198,7 @@ bool BrowserResultActions::loadPath(const QString& path, const QString& kind, bo
 
 void BrowserResultActions::addLoadEntry(QMenu* menu, const QString& path, const QString& kind)
 {
-	if (kind == BrowserSearchView::tr("missing")) { return; }  // a project's missing file: nothing on disk to load
+	if (isMissing(kind)) { return; }  // a project's missing file: nothing on disk to load
 	QAction* load = menu->addAction(tr("Load\tEnter"));
 	load->setProperty("controlCommand", loadCommand(kind));
 	connect(load, &QAction::triggered, this, [this, path, kind] { loadPath(path, kind, false); });

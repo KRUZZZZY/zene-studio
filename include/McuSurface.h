@@ -84,13 +84,18 @@ public:
 	//! Apply one decoded input (the UI thread's half; public so a test can drive it).
 	void apply(const mcu::Input& input);
 
+	//! The feedback pass the timer runs on each tick - drain the inbox, then send every strip's motor
+	//! fader and LEDs - on the caller's thread. A harness calls it instead of waiting for a tick, so a
+	//! count of what changed is exact and not a race (the same seam MidiSurfaceInput::drainPending()
+	//! gives the remote-control surfaces).
+	void sendFeedback();
+
 	void processInEvent(const MidiEvent& event, const TimePos& time = TimePos(), f_cnt_t offset = 0) override;
 	void processOutEvent(const MidiEvent& event, const TimePos& time = TimePos(), f_cnt_t offset = 0) override;
 
 private:
 	//! m_bank clamped to the bankable tracks that exist now (the list can shrink under it).
 	int bankedFirst() const;
-	void sendFeedback();
 	void sendStrip(int strip);
 	void sendLed(mcu::Kind kind, int strip, bool lit);
 	void send(const MidiEvent& event);

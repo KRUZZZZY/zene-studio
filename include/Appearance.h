@@ -24,6 +24,8 @@
 #ifndef LMMS_APPEARANCE_H
 #define LMMS_APPEARANCE_H
 
+#include <functional>
+
 #include <QJsonObject>
 #include <QString>
 #include <QStringList>
@@ -42,16 +44,18 @@ namespace lmms::appearance
  *    ZENE_UI_SCALE_FILE names another) is used. QT_SCALE_FACTOR, when set, still wins;
  *  - 'palette': dark (the default), high_contrast (text 7:1 on every surface, a bright focus ring) or
  *    light (dark text on light surfaces, every pair held to AA - 0.5.0 W3 WF-118);
- *  - 'accessible' (0.5.0 UX decision, themes 17 and 23): accessible mode - larger click targets (accessibleTargetFactor),
- *    strong focus rings on every control, the high-contrast palette whatever 'palette' says, and reduced motion
- *    (no animated menus, tooltips, docks or scrolling). It replaces the W3 layout-density presets: the config
- *    keeps it in ui/density, where "accessible" is on and "standard" off, and the old values comfortable and
- *    touch still read as on.
+ *  - 'accessible' (0.5.0 UX decision, themes 17 and 23): accessible mode - the touch-first layout, with
+ *    targets at least accessibleTargetPixels square and accessibleTargetSpacing between adjacent ones
+ *    (accessibleTargetFactor), strong focus rings on every control, the high-contrast palette whatever
+ *    'palette' says, and reduced motion (no animated menus, tooltips, docks or scrolling). It replaces the W3
+ *    layout-density presets: the config keeps it in ui/density, where "accessible" is on and "standard" off,
+ *    and the old values comfortable and touch still read as on.
  *  - 'workspace' (0.5.0 L14, Q050-235): standard, or touch - the touch workspace holds the launcher's cells,
  *    scene buttons and stop buttons to at least touchTargetSide (44) Qt logical pixels at 100% zoom. It is a
  *    preference of its own: it changes no palette, motion or density, so the old 'density: "touch"' keeps meaning
- *    accessible mode exactly as before. It is kept in ui/workspace and, like the rest, applies from the next start.
- *  Each applies from the next start. */
+ *    accessible mode exactly as before. It is kept in ui/workspace. Unlike the rest it applies AT ONCE: the open
+ *    launcher is re-sized when it changes (addWorkspaceListener), and a restart reads the same saved choice.
+ *  The others apply from the next start. */
 struct Options
 {
 	double scale = 1.0;
@@ -62,8 +66,12 @@ struct Options
 	bool operator==(const Options&) const = default;
 };
 
-//! How much larger accessible mode's click targets and control paddings are than standard's (24 -> 32 px).
-constexpr double accessibleTargetFactor = 1.35;
+//! 0.5.0 Q050-141: the touch minimum accessible mode holds its controls to - a 44 x 44 logical-pixel
+//! target (WCAG 2.5.5's target size) with at least 8 logical pixels between adjacent targets.
+constexpr int accessibleTargetPixels = 44;
+constexpr int accessibleTargetSpacing = 8;
+//! How much larger accessible mode's click targets and control paddings are than standard's (24 -> 44 px).
+constexpr double accessibleTargetFactor = static_cast<double>(accessibleTargetPixels) / 24.0;
 
 //! The side a touch workspace's named tap targets are held to, in Qt logical pixels (WCAG 2.5.5's 44 x 44).
 constexpr int touchTargetSide = 44;
@@ -83,8 +91,10 @@ LMMS_EXPORT QString effectivePalette(const Options& options);
 LMMS_EXPORT Options options();
 //! False when the scale file main() reads could not be written (the config values are set either way).
 LMMS_EXPORT bool setOptions(const Options& next);
-//! {scale, palette, accessible, workspace, applies, restart_required, applies_note, restart_pending}, plus the two
-//! old fields: font_scale (always 1 - text follows the zoom) and density (comfortable in accessible mode, standard
+//! {scale, palette, accessible, workspace, workspace_applies ("now"), applies, restart_required, applies_note,
+//! restart_pending}. applies, restart_required and applies_note speak for the other options (the zoom, palette and
+//! accessible mode); restart_pending is true when one of THOSE differs from what this run started with - a workspace
+//! change needs no restart. Plus the two old fields: font_scale (always 1 - text follows the zoom) and density (comfortable in accessible mode, standard
 //! otherwise).
 LMMS_EXPORT QJsonObject toJson(const Options& options);
 
@@ -93,6 +103,12 @@ LMMS_EXPORT QJsonObject toJson(const Options& options);
  *  start (a live switch would leave controls that cached the old colours mixed with new ones), so this is
  *  {applies: "next_start", restart_required: true, applies_note: the sentence a person reads}. */
 LMMS_EXPORT QJsonObject applyTiming();
+/*! The workspace applies at once, so the controls that sized themselves from it must size themselves again: @a listener
+ *  is called, on the thread that called setOptions (the interface's), after setOptions - from window.appearance, its
+ *  undo or its redo - changed the workspace. @a owner keys it for removeWorkspaceListener. */
+LMMS_EXPORT void addWorkspaceListener(const void* owner, std::function<void()> listener);
+//! Drop every listener @a owner added (call it before @a owner is destroyed).
+LMMS_EXPORT void removeWorkspaceListener(const void* owner);
 //! The options this run of the interface draws with: captured the first time anything asks - the palette's first read,
 //! before any change this session can be made - and unchanged after.
 LMMS_EXPORT const Options& startedWith();

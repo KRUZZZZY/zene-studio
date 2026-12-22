@@ -33,6 +33,11 @@
  *     header carries the preset's rate and bit depth, the chosen format's extension and stereo
  *     channels.
  *
+ *  aSilentRenderKeepsTheNotMeasuredReportOnScreen drives the same Start button over a silent
+ *  project with the loudness report requested: the meter's "NOT MEASURED" report must stay on
+ *  screen instead of the dialog closing down the "no report was asked for" path (cluster
+ *  new-p17-56).
+ *
  *  aSavedPresetIsOneUndoStep is the regression for (1): one control.undo reverses the whole Save
  *  Preset action, which it could not if saving also applied the preset (that would be a second
  *  checkpoint, and the first undo would leave the document behind).
@@ -47,6 +52,7 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QLabel>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -77,6 +83,26 @@ QComboBox* combo(QWidget* dialog, const char* name)
 QPushButton* button(QWidget* dialog, const QString& objectName)
 {
 	return dialog->findChild<QPushButton*>(QString::fromLatin1(objectName.toUtf8()));
+}
+
+//! The dialog's Start button, found by its text the way a user sees it.
+QPushButton* startButton(QWidget& dialog)
+{
+	for (QPushButton* candidate : dialog.findChildren<QPushButton*>())
+	{
+		if (candidate->text() == QStringLiteral("Start")) { return candidate; }
+	}
+	return nullptr;
+}
+
+//! The loudness result label, once it shows the meter's silence verdict; null before that.
+QLabel* notMeasuredLabel(QWidget& dialog)
+{
+	for (QLabel* label : dialog.findChildren<QLabel*>())
+	{
+		if (label->text().contains(QStringLiteral("NOT MEASURED"))) { return label; }
+	}
+	return nullptr;
 }
 
 //! The master channel's wire id (ids are stable, not positional).
@@ -160,10 +186,14 @@ private slots:
 		const ControlResult clip = ControlRegistry::instance()->invoke(QStringLiteral("clip.add"),
 			{{QStringLiteral("track"), trackId}, {QStringLiteral("position"), 0}, {QStringLiteral("length"), 768}});
 		QVERIFY2(clip.ok, qPrintable(clip.errorMessage));
-		ControlRegistry::instance()->invoke(QStringLiteral("note.add"),
-			{{QStringLiteral("clip"), clip.result.value(QStringLiteral("clip")).toString()},
+		m_clipId = clip.result.value(QStringLiteral("clip")).toString();
+		const ControlResult note = ControlRegistry::instance()->invoke(QStringLiteral("note.add"),
+			{{QStringLiteral("clip"), m_clipId},
 				{QStringLiteral("key"), 60}, {QStringLiteral("position"), 0},
 				{QStringLiteral("length"), 384}, {QStringLiteral("velocity"), 100}});
+		QVERIFY2(note.ok, qPrintable(note.errorMessage));
+		m_noteId = note.result.value(QStringLiteral("note")).toString();
+		QVERIFY2(!m_clipId.isEmpty() && !m_noteId.isEmpty(), "the test project has no clip or note id");
 	}
 
 	void cleanupTestCase()
@@ -176,6 +206,21 @@ private slots:
 		setExportPresetNamePrompt({});
 		ControlRegistry::setReady(false);
 		Engine::destroy();
+	}
+
+	//! The dialog opens on the default render rate: 44100 Hz, the rate the picker's
+	//! "Default Settings" item names. The rate row is filled from SUPPORTED_SAMPLERATES, so this
+	//! also pins the order it is filled in - a reordered SUPPORTED_SAMPLERATES would otherwise
+	//! move the default of a dialog that never names a default rate of its own.
+	void aDefaultSampleRateIs44100Hz()
+	{
+		ControlRegistry::instance()->invoke(QStringLiteral("export.preset_apply"), QJsonObject{});
+		ExportProjectDialog dialog(m_world.path() + QStringLiteral("/dialog-default.wav"),
+			ExportProjectDialog::Mode::ExportProject);
+		QComboBox* rate = combo(&dialog, "exportSampleRateCombo");
+		QVERIFY2(rate != nullptr, "the dialog has no sample-rate row");
+		QCOMPARE(rate->currentData().toInt(), 44100);
+		QCOMPARE(int(dialog.exportSettings().getSampleRate()), 44100);
 	}
 
 	//! REWORK r2: one Save Preset click is ONE undoable action. Saving writes a document and does
@@ -345,8 +390,123 @@ private slots:
 			{{QStringLiteral("channel"), masterId()}, {QStringLiteral("format"), QStringLiteral("stereo")}});
 	}
 
+	//! Cluster new-p17-56: a silent render with the report REQUESTED must not take the "no report
+	//! was asked for" path. The meter answers silence with its sentinel and the verdict
+	//! "NOT MEASURED", so the dialog has a report to keep on screen and must not close on it.
+	void aSilentRenderKeepsTheNotMeasuredReportOnScreen()
+	{
+		// Silence, with a length: the clip stays so the export writes frames, but its only note
+		// is gone, so the unmuted instrument track renders zeros.
+		const ControlResult removed = ControlRegistry::instance()->invoke(QStringLiteral("note.remove"),
+			{{QStringLiteral("clip"), m_clipId}, {QStringLiteral("note"), m_noteId}});
+		QVERIFY2(removed.ok, qPrintable(removed.errorMessage));
+
+		const QString outPath = m_world.path() + QStringLiteral("/dialog-silence.wav");
+		ExportProjectDialog dialog(outPath, ExportProjectDialog::Mode::ExportProject);
+		QCheckBox* report = dialog.findChild<QCheckBox*>(QStringLiteral("exportLoudnessReport"));
+		QVERIFY2(report != nullptr, "the dialog has no loudness report checkbox");
+		QVERIFY2(report->isChecked(), "the loudness report is not requested");
+		QPushButton* start = startButton(dialog);
+		QVERIFY2(start != nullptr, "the dialog has no Start button");
+
+		QSignalSpy finished(&dialog, &QDialog::finished);
+		start->click();
+
+		// Two stable outcomes: the dialog closes (the finding's path) or it shows the report and
+		// stays open. QTRY_VERIFY processes the event loop between polls - it waits for the
+		// outcome, it is not a fixed delay.
+		QTRY_VERIFY_WITH_TIMEOUT(finished.count() > 0 || notMeasuredLabel(dialog) != nullptr, 180000);
+
+		QVERIFY2(finished.isEmpty(),
+			"the dialog closed on a silent render, as if no loudness report had been requested");
+		QLabel* shown = notMeasuredLabel(dialog);
+		QVERIFY2(shown != nullptr, "the dialog shows no loudness result for the silent render");
+		QVERIFY2(shown->isVisibleTo(&dialog), "the loudness result is not shown in the dialog");
+		QVERIFY2(shown->text().contains(QStringLiteral("integrated_lufs")) && shown->text().contains(QStringLiteral("-inf")),
+			qPrintable(shown->text()));
+
+		// The report the render wrote represents the silence rather than a plausible number.
+		QFile sidecar(outPath + QStringLiteral(".loudness.txt"));
+		QVERIFY2(sidecar.open(QIODevice::ReadOnly), "the silent render wrote no loudness sidecar");
+		const QString saved = QString::fromUtf8(sidecar.readAll());
+		QVERIFY2(saved.contains(QStringLiteral("NOT MEASURED")), qPrintable(saved));
+
+		// A real render, not a zero-frame no-op: the clip gave it a length and the file has frames.
+		QVERIFY2(readWavHeader(outPath).frames > 0, "the silent render wrote no frames");
+
+		// Put the note back for anything that runs after this slot.
+		const ControlResult added = ControlRegistry::instance()->invoke(QStringLiteral("note.add"),
+			{{QStringLiteral("clip"), m_clipId}, {QStringLiteral("key"), 60},
+				{QStringLiteral("position"), 0}, {QStringLiteral("length"), 384},
+				{QStringLiteral("velocity"), 100}});
+		QVERIFY2(added.ok, qPrintable(added.errorMessage));
+	}
+
+	//! Cluster new-p14-102-port: choosing Surround on the WAV page disables the loudness report
+	//! (a surround export carries none), but switching the FILE FORMAT away from WAV exports
+	//! stereo, so the report must become available again - and switching back to WAV while
+	//! Surround is still the channels choice must disable (and clear) it again. Drives the
+	//! dialog's own combos, the widgets a user reaches. ZENE_EXPORT_SURROUND_FORMAT_PROOF_PNG
+	//! also writes a PNG of the re-enabled state, for evidence.
+	void switchingAwayFromSurroundWavReenablesTheLoudnessReport()
+	{
+		const ControlResult master = ControlRegistry::instance()->invoke(QStringLiteral("mixer.channel_format"),
+			{{QStringLiteral("channel"), masterId()}, {QStringLiteral("format"), QStringLiteral("5.1")}});
+		QVERIFY2(master.ok, qPrintable(master.errorMessage));
+		{
+			ExportProjectDialog dialog(m_world.path() + QStringLiteral("/dialog-surround-format.wav"),
+				ExportProjectDialog::Mode::ExportProject);
+			dialog.show();
+			QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+			QCheckBox* report = dialog.findChild<QCheckBox*>(QStringLiteral("exportLoudnessReport"));
+			QComboBox* channels = combo(&dialog, "exportChannelsCombo");
+			QComboBox* format = combo(&dialog, "exportFileFormatCombo");
+			QVERIFY2(report != nullptr && channels != nullptr && format != nullptr,
+				"the dialog lost its loudness, channels or file-format row");
+			const int surroundIndex = channels->findData(static_cast<int>(OutputSettings::ChannelMode::Surround));
+			const int stereoIndex = channels->findData(static_cast<int>(OutputSettings::ChannelMode::Stereo));
+			const int flacIndex = format->findData(static_cast<int>(ProjectRenderer::ExportFileFormat::Flac));
+			const int waveIndex = format->findData(static_cast<int>(ProjectRenderer::ExportFileFormat::Wave));
+			QVERIFY2(surroundIndex >= 0 && stereoIndex >= 0 && flacIndex >= 0 && waveIndex >= 0,
+				"a Surround, Stereo, FLAC or WAV choice is missing from the dialog");
+			QVERIFY2(report->isEnabled() && report->isChecked(), "stereo WAV does not offer the report");
+
+			// Surround WAV: no report is possible, so it is cleared and disabled.
+			channels->setCurrentIndex(surroundIndex);
+			QVERIFY2(!report->isChecked() && !report->isEnabled(),
+				"surround WAV did not clear and disable the loudness report");
+
+			// Away from WAV the export is stereo again: the option must be usable again.
+			format->setCurrentIndex(flacIndex);
+			QCOMPARE(dialog.exportSettings().channelMode(), OutputSettings::ChannelMode::Stereo);
+			QVERIFY2(report->isEnabled(),
+				"switching the format away from surround WAV left the loudness report disabled");
+			report->setChecked(true);
+			QVERIFY2(dialog.exportSettings().loudnessReport(), "the re-enabled report does not reach the render");
+			if (qEnvironmentVariableIsSet("ZENE_EXPORT_SURROUND_FORMAT_PROOF_PNG"))
+			{
+				const QString shot = qEnvironmentVariable("ZENE_EXPORT_SURROUND_FORMAT_PROOF_PNG");
+				QVERIFY2(dialog.grab().save(shot, "PNG"), qPrintable(shot));
+			}
+
+			// Back to WAV with Surround still chosen: cleared and disabled again.
+			format->setCurrentIndex(waveIndex);
+			QVERIFY2(!report->isEnabled() && !report->isChecked(),
+				"switching back to surround WAV left the loudness report enabled");
+			QVERIFY2(!dialog.exportSettings().loudnessReport(), "a surround WAV render asks for a report");
+
+			// And the channels row itself still re-enables it on the way back to Stereo.
+			channels->setCurrentIndex(stereoIndex);
+			QVERIFY2(report->isEnabled(), "switching the channels back to Stereo left the report disabled");
+		}
+		ControlRegistry::instance()->invoke(QStringLiteral("mixer.channel_format"),
+			{{QStringLiteral("channel"), masterId()}, {QStringLiteral("format"), QStringLiteral("stereo")}});
+	}
+
 private:
 	QTemporaryDir m_world;
+	QString m_clipId;
+	QString m_noteId;
 };
 
 QTEST_MAIN(ExportProjectDialogPresetTest)

@@ -105,9 +105,15 @@ const ReversibilityRow kActionRows[] = {
 
 	R("transport.seek", RC::TrueInverse, true,
 		"the play head is engine state, not project state, and is not a "
-		"JournallingObject - so no object checkpoint exists for it",
+		"JournallingObject - so no object checkpoint exists for it. A stopped "
+		"seek moves the stopped timeline AND the Song timeline, which may hold "
+		"different ticks before the seek",
 		"action checkpoint: the recorded undo step calls Song::setPlayPos with "
-		"the tick the transaction's before-state holds",
+		"each previous tick the transaction's before-state holds (the stopped "
+		"and Song positions together for a stopped seek, the play mode's own "
+		"position otherwise). The reported inverse is control.undo - a single "
+		"transport.seek replay would set both timelines to one tick and lose "
+		"the other prior position (cluster new-p14-60)",
 		""),
 	// Rows restored from ControlReversibilityTableTrueInverse.cpp, which this
 	// structure retires: 030/w15-tempo-map branched before that split and wrote
@@ -414,6 +420,13 @@ const ReversibilityRow kActionRows[] = {
 		"back through ModulationLayer::setDepth. The transaction's before-state "
 		"holds the previous depth",
 		""),
+	R("modulator.per_sample_set", RC::TrueInverse, true,
+		"the switch is a flag in the layer, not a model value: nothing the journal "
+		"could checkpoint changes, and the route's depth and captured base are kept",
+		"action checkpoint: the recorded undo step writes the previous switch back "
+		"through ModulationLayer::setPerSample and republishes the route. The "
+		"transaction's before-state holds the previous switch",
+		""),
 	R("modulator.target_remove", RC::TrueInverse, true,
 		"a removed route has no live object behind it",
 		"action checkpoint: the recorded undo step re-inserts the captured "
@@ -446,7 +459,9 @@ const ReversibilityRow kActionRows[] = {
 		"a deleted template has no live object behind it; the pool element is "
 		"the only copy of it",
 		"action checkpoint: the recorded step writes the captured pool back, so "
-		"the removed groove returns at its own position in the pool",
+		"the removed groove returns at its own position in the pool. The "
+		"advertised inverse is control.undo, not a groove.set replay, which "
+		"would append the groove at the end and change the pool order",
 		""),
 	R("groove.rename", RC::TrueInverse, true,
 		"the name is the key, so a rename rewrites a template's identity - the "

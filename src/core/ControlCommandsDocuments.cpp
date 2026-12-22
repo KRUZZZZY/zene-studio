@@ -132,9 +132,16 @@ QStringList addMasterDevices(const Recipe& recipe)
 }
 
 //! The session rebuilt as @a recipe's document - outside the journal: it becomes a template next.
+//! new-p8-16 BUG 20: the recipe is built on a fresh project.new (the default template), so the
+//! mixer's baseline is reset with its tracks - extra channels deleted, the master's chain cleared -
+//! before the recipe's own devices land, or a polluted user default template's mixer would ride
+//! into every built-in document (and the appended devices would stack on its master FX).
 QStringList buildRecipe(const Recipe& recipe)
 {
 	Engine::projectJournal()->setJournalling(false);
+	Mixer& mixer = *Engine::mixer();
+	for (int i = mixer.numChannels() - 1; i > 0; --i) { mixer.deleteChannel(i); }
+	Engine::mixer()->mixerChannel(0)->m_fxChain.clear();
 	const std::vector<Track*> defaults = Engine::getSong()->tracks();
 	for (Track* track : defaults) { removeTrack(track); }
 	for (const RecipeTrack& spec : recipe.tracks) { addTrack(spec); }
@@ -172,13 +179,15 @@ bool recipeTemplateWritable(const QString& path)
 //! because the restore is an undo-snapshot restore (Song::restoreUndoSnapshot), the undo/redo steps around it
 //! and the append-only provenance log. The content and the history are one document again, not just the file.
 ControlResult restoreSession(Song& song, const QByteArray& snapshot, const QString& previousFile,
-	const QStringList& skippedSections, bool previousModified)
+	const QStringList& skippedSections, bool previousModified, bool previousContainerV2)
 {
 	if (!song.restoreUndoSnapshot(snapshot, previousFile, skippedSections))
 	{
 		return ControlResult::failure(ControlErrorKind::Refused,
 			QStringLiteral("the original session could not be restored"));
 	}
+	// The restore keeps the format of the session it replaces; the original session's own format goes back.
+	song.setContainerV2Project(previousContainerV2);
 	// The restore marks the session modified; put the flag back the way it was (the same two-step
 	// Song::noteProjectSaved performs for a save, here for a rollback).
 	song.noteProjectSaved(previousFile);
@@ -210,6 +219,7 @@ ControlResult newFromRecipe(const Recipe& recipe, QStringList* missing)
 	const QString previousType = ProjectInfo::instance().documentType();
 	QStringList skippedSections;
 	const std::shared_ptr<const QByteArray> snapshot = song->captureUndoSnapshot(&skippedSections);
+	const bool previousContainerV2 = song->isContainerV2Project();
 	if (!snapshot)
 	{
 		return ControlResult::failure(ControlErrorKind::Refused,
@@ -234,7 +244,7 @@ ControlResult newFromRecipe(const Recipe& recipe, QStringList* missing)
 	}
 	const auto restorePrevious = [&]()
 	{
-		const ControlResult restored = restoreSession(*song, *snapshot, previousFile, skippedSections, previousModified);
+		const ControlResult restored = restoreSession(*song, *snapshot, previousFile, skippedSections, previousModified, previousContainerV2);
 		if (restored.ok)
 		{
 			ProjectInfo::instance().setDocumentType(previousType);

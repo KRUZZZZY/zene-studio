@@ -242,6 +242,15 @@ void AutomationEditor::updateAfterClipChange()
 
 void AutomationEditor::update()
 {
+	// ED-194 (new-p9-582): a clip change can take the chosen point out of the map and put it back
+	// within the same edit - a Draw click or drag removes it and applyDragValue reinserts it
+	// (AutomationClip.cpp:809/827), a value nudge removes and reinserts it (AutomationPointEdit.h,
+	// moveInPlace), and a journal restore clears the map before rebuilding it
+	// (AutomationClip.cpp:1281/1540). Clearing here would drop the choice on the way through, so the
+	// check waits for the change to settle (scheduleKeyPointCheck) and drops the tick only when no
+	// point came back at it.
+	if (m_keyTick >= 0 && keyPoint() < 0) { scheduleKeyPointCheck(); }
+
 	QWidget::update();
 
 	// Note detuning?
@@ -714,6 +723,11 @@ void AutomationEditor::mouseReleaseEvent(QMouseEvent * mouseEvent )
 	}
 
 	m_action = Action::None;
+
+	// ED-194 (new-p9-582): the gesture that can take the chosen point away has ended -
+	// applyDragValue above has put a dragged point back, so ask now whether it is still at the
+	// stored tick.
+	revalidateKeyPoint();
 
 	if (mustRepaint) { repaint(); }
 }
@@ -2268,6 +2282,14 @@ void AutomationEditorWindow::dropEvent( QDropEvent *_de )
 		auto mod = dynamic_cast<AutomatableModel*>(Engine::projectJournal()->journallingObject(val.toInt()));
 		if (mod != nullptr)
 		{
+			// Symmetric with AutomationClipView::dropEvent: one journal
+			// checkpoint before the connect, only for a new target.
+			bool isTarget = false;
+			for (const auto& target : m_editor->m_clip->objectsSnapshot())
+			{
+				if (target.data() == mod) { isTarget = true; break; }
+			}
+			if (!isTarget) { m_editor->m_clip->addJournalCheckPoint(); }
 			bool added = m_editor->m_clip->addObject( mod );
 			if ( !added )
 			{
@@ -2349,6 +2371,39 @@ void AutomationEditorWindow::updateEditTanButton()
 	auto progType = currentClip()->progressionType();
 	m_editTanAction->setEnabled(AutomationClip::supportsTangentEditing(progType));
 	if (!m_editTanAction->isEnabled() && m_editTanAction->isChecked()) { m_drawAction->trigger(); }
+}
+
+
+QString AutomationEditorWindow::editorModeName() const
+{
+	// One spelling per mode, the same words automation.editor_mode takes (ControlCommandsAutomationMode.cpp).
+	switch (m_editor->m_editMode)
+	{
+		case AutomationEditor::EditMode::Draw: return QStringLiteral("draw");
+		case AutomationEditor::EditMode::Erase: return QStringLiteral("erase");
+		case AutomationEditor::EditMode::DrawOutValues: return QStringLiteral("draw_out_values");
+		case AutomationEditor::EditMode::EditTangents: return QStringLiteral("edit_tangents");
+	}
+	return QString();
+}
+
+
+bool AutomationEditorWindow::setEditorMode(AutomationEditor::EditMode mode)
+{
+	QAction* action = nullptr;
+	switch (mode)
+	{
+		case AutomationEditor::EditMode::Draw: action = m_drawAction; break;
+		case AutomationEditor::EditMode::Erase: action = m_eraseAction; break;
+		case AutomationEditor::EditMode::DrawOutValues: action = m_drawOutAction; break;
+		case AutomationEditor::EditMode::EditTangents: action = m_editTanAction; break;
+	}
+	// A mode the toolbar has disabled (Edit Tangents on a discrete or linear curve) cannot be
+	// entered, and saying so is better than entering a mode the window cannot draw.
+	if (action == nullptr || !action->isEnabled()) { return false; }
+	// Through the toolbar's own action: that is what checks the button and reaches setEditMode.
+	action->trigger();
+	return m_editor->m_editMode == mode;
 }
 
 } // namespace lmms::gui

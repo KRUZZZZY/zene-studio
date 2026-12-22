@@ -23,10 +23,12 @@
  */
 
 #include "SessionGridMenus.h"
+#include "SessionGridView.h"
 
 #include <algorithm>
 
 #include <QMenu>
+#include <QToolButton>
 
 #include <QJsonArray>
 
@@ -104,13 +106,22 @@ void addRecordEntries(QMenu* menu, const QJsonObject& where, const QString& titl
 		.value(QStringLiteral("state")).toString() == QLatin1String("idle");
 	QAction* record = addCommandAction(menu, QObject::tr("Record Audio Into Cell"), QStringLiteral("session.record_slot"),
 		[where, title] { return call(QStringLiteral("session.record_slot"), where, title, false); });
-	QAction* bars = addCommandAction(menu, QObject::tr("Record Audio for Bars..."), QStringLiteral("session.record_slot"),
-		[where, title] {
-			CommandCall timed = call(QStringLiteral("session.record_slot"), where, title);
-			timed.defaults.insert(QStringLiteral("bars"), 1);
-			return timed;
+	//! One timed entry: a form for session.record_slot with @a defaults filled (the length, and the MIDI clock when synced).
+	const auto timed = [&](const QString& label, const QJsonObject& defaults) {
+		return addCommandAction(menu, label, QStringLiteral("session.record_slot"), [where, title, defaults] {
+			CommandCall form = call(QStringLiteral("session.record_slot"), where, title);
+			form.defaults = defaults;
+			return form;
 		});
-	for (QAction* action : {record, bars})
+	};
+	QAction* bars = timed(QObject::tr("Record Audio for Bars..."), {{QStringLiteral("bars"), 1}});
+	QAction* steps = timed(QObject::tr("Record Audio for Steps..."), {{QStringLiteral("steps"), 16}});
+	// Q050-277: the MIDI clock master starts and stops an external synth at the take's own boundaries.
+	QAction* clockBars = timed(QObject::tr("Record Bars with MIDI Clock Start/Stop..."),
+		{{QStringLiteral("bars"), 1}, {QStringLiteral("clock_sync"), true}});
+	QAction* clockSteps = timed(QObject::tr("Record Steps with MIDI Clock Start/Stop..."),
+		{{QStringLiteral("steps"), 16}, {QStringLiteral("clock_sync"), true}});
+	for (QAction* action : {record, bars, steps, clockBars, clockSteps})
 	{
 		action->setProperty("recordTake", true);
 		action->setEnabled(action->isEnabled() && empty && idle);
@@ -121,6 +132,58 @@ void addRecordEntries(QMenu* menu, const QJsonObject& where, const QString& titl
 		return call(QStringLiteral("session.record_slot"), args, title, false);
 	});
 	cancel->setEnabled(cancel->isEnabled() && !idle);
+}
+
+//! Q050-493: an audio cell's playback - gain, transpose, detune, loop region, tempo warp and RAM mode, every one of
+//! session.set_slot's playback fields - from its menu, through session.set_slot as an agent sets them (one undo step
+//! each). The form starts at the cell's current values, so Run with one field changed changes that field alone.
+void addPlaybackEntries(QMenu* menu, const QJsonObject& where, const QJsonObject& slot, const QString& title)
+{
+	static const char* const keys[] = {"gain_db", "transpose", "detune", "loop_start", "loop_length", "warp", "warp_bpm", "ram"};
+	const QString id = QStringLiteral("session.set_slot");
+	QMenu* playback = menu->addMenu(QObject::tr("Playback and Warp"));
+	addCommandAction(playback, QObject::tr("Gain, Pitch, Loop and Warp..."), id, [id, where, slot, title] {
+		CommandCall edit = call(id, where, title);
+		for (const char* key : keys)
+		{
+			const QString name = QLatin1String(key);
+			if (slot.contains(name)) { edit.defaults.insert(name, slot.value(name)); }
+		}
+		return edit;
+	});
+	const auto set = [id, where, title] { return call(id, where, title); };
+	addCommandChoices(playback, QObject::tr("Warp to Song Tempo"), id, QStringLiteral("warp"), set);
+	addCommandChoices(playback, QObject::tr("RAM Mode"), id, QStringLiteral("ram"), set);
+	playback->addSeparator();
+	addCommandAction(playback, QObject::tr("Reset Gain, Pitch, Loop and Warp"), id, [id, where, title] {
+		QJsonObject reset = where;
+		reset.insert(QStringLiteral("gain_db"), 0.0);
+		reset.insert(QStringLiteral("transpose"), 0);
+		reset.insert(QStringLiteral("detune"), 0);
+		reset.insert(QStringLiteral("loop_start"), 0);
+		reset.insert(QStringLiteral("loop_length"), 0);
+		reset.insert(QStringLiteral("warp"), false);
+		return call(id, reset, title, false);
+	});
+}
+
+/*! gui-1203: the arguments "Edit Cell..." starts a cell's form at - what the cell holds now, so Run with
+ *  one field changed changes that field alone. A cell's state always reports `pattern` (session.get_state),
+ *  and an audio or empty cell reports -1 for "no pattern"; session.set_slot takes a pattern id of 0 or
+ *  more, so carrying that -1 into the form refused every unrelated edit (the finding's -6 dB gain) before
+ *  the command was dispatched. A field the form does not carry is not sent, which is what "no pattern" is. */
+QJsonObject cellEditDefaults(const QJsonObject& slot)
+{
+	QJsonObject defaults;
+	for (const char* key : {"type", "name", "mode", "quantisation", "pattern", "source", "legato"})
+	{
+		const QString name = QLatin1String(key);
+		if (!slot.contains(name)) { continue; }
+		const QJsonValue value = slot.value(name);
+		if (name == QLatin1String("pattern") && value.toInt() < 0) { continue; }
+		defaults.insert(name, value);
+	}
+	return defaults;
 }
 
 } // namespace
@@ -141,11 +204,7 @@ void populateCell(QMenu* menu, int track, int scene, const QJsonObject& slot)
 	const QString title = QObject::tr("Track %1, scene %2").arg(track + 1).arg(scene + 1);
 	addCommandAction(menu, QObject::tr("Edit Cell..."), QStringLiteral("session.set_slot"), [where, slot, title] {
 		CommandCall edit = call(QStringLiteral("session.set_slot"), where, title);
-		for (const char* key : {"type", "name", "mode", "quantisation", "pattern", "source", "legato"})
-		{
-			const QString name = QLatin1String(key);
-			if (slot.contains(name)) { edit.defaults.insert(name, slot.value(name)); }
-		}
+		edit.defaults = cellEditDefaults(slot);
 		return edit;
 	});
 	addPatternPicker(menu, where, title);
@@ -154,6 +213,20 @@ void populateCell(QMenu* menu, int track, int scene, const QJsonObject& slot)
 		audio.insert(QStringLiteral("type"), QStringLiteral("audio"));
 		return call(QStringLiteral("session.set_slot"), audio, title);
 	});
+	if (slot.value(QStringLiteral("type")).toString() == QLatin1String("audio")) { addPlaybackEntries(menu, where, slot, title); }
+	// Q050-273.1: the cell's audio into the shared library, through the same browser.save_clip an arrangement
+	// clip's Save to Library uses - the command form comes up with the cell's own name filled in. Only a
+	// populated AUDIO cell gets the entry: an empty cell has nothing to save, and a MIDI cell's pattern notes
+	// are stage 2 (the command refuses one by name, so a menu entry that always refused would be a dead item).
+	if (slot.value(QStringLiteral("type")).toString() == QLatin1String("audio") && !slot.isEmpty())
+	{
+		addCommandAction(menu, QObject::tr("Save to Library..."), QStringLiteral("browser.save_clip"), [where, slot, title] {
+			CommandCall save = call(QStringLiteral("browser.save_clip"), where, title);
+			const QString name = slot.value(QStringLiteral("name")).toString();
+			if (!name.isEmpty()) { save.defaults.insert(QStringLiteral("name"), name); }
+			return save;
+		});
+	}
 	addRecordEntries(menu, where, title, slot.isEmpty());  // WF-055
 	const auto set = [where, title] { return call(QStringLiteral("session.set_slot"), where, title); };
 	addCommandChoices(menu, QObject::tr("Launch Mode"), QStringLiteral("session.set_slot"), QStringLiteral("mode"), set);
@@ -253,6 +326,8 @@ void populateGrid(QMenu* menu, int tracks, int scenes)
 	addCommandAction(menu, QObject::tr("Grid Size..."), QStringLiteral("session.set_grid"), [tracks, scenes] {
 		CommandCall size = call(QStringLiteral("session.set_grid"), {}, QObject::tr("Grid Size"));
 		size.defaults = {{QStringLiteral("tracks"), std::max(tracks, 1)}, {QStringLiteral("scenes"), std::max(scenes, 1)}};
+		// gui-1129: a person's dialog, titled Grid Size - its id is a wire detail, not a name to read.
+		size.showCommandId = false;
 		return size;
 	});
 	addCommandChoices(menu, QObject::tr("Launch Quantisation"), QStringLiteral("session.set_quantisation"),
@@ -270,3 +345,43 @@ void populateGrid(QMenu* menu, int tracks, int scenes)
 }
 
 } // namespace lmms::gui::SessionGridMenus
+
+namespace lmms::gui
+{
+
+void SessionGridView::showMenu(QToolButton* button, const QPoint& global)
+{
+	QMenu menu(this);
+	populateMenu(&menu, button);
+	if (!menu.isEmpty()) { menu.exec(global); }
+	refresh();
+}
+
+
+void SessionGridView::populateMenu(QMenu* menu, QToolButton* button) const
+{
+	const auto cell = std::find(m_cells.begin(), m_cells.end(), button);
+	const auto scene = std::find(m_sceneButtons.begin(), m_sceneButtons.end(), button);
+	if (button != nullptr && cell != m_cells.end())
+	{
+		const int index = static_cast<int>(cell - m_cells.begin());
+		const int track = index / m_scenes;
+		const int row = index % m_scenes;
+		SessionGridMenus::populateCell(menu, track, row, slotAt(track, row));
+		for (QAction* action : menu->actions())  // WF-055: a take this grid starts, it lands
+		{
+			if (action->property("recordTake").toBool()) { connect(action, &QAction::triggered, this, [this] { m_landTake = true; }); }
+		}
+		SessionGridMenus::populateSubScenes(menu, -1, m_subScenes, selection());  // WF-064
+	}
+	else if (button != nullptr && scene != m_sceneButtons.end())
+	{
+		const int row = static_cast<int>(scene - m_sceneButtons.begin());
+		SessionGridMenus::populateScene(menu, row, m_sceneStates.at(row).toObject());
+		SessionGridMenus::populateSubScenes(menu, row, m_subScenes, selection());  // WF-064
+	}
+	else { SessionGridMenus::populateGrid(menu, m_gridTracks, m_gridScenes); }
+}
+
+
+} // namespace lmms::gui

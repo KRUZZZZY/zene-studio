@@ -35,10 +35,12 @@
 #include "Effect.h"
 #include "AudioEngine.h"
 #include "Engine.h"
+#include "LatencyCompensation.h"
 #include "Mixer.h"
 #include "MixerOptions.h"
 #include "PhaseScopeTap.h"
 #include "SampleFrame.h"
+#include "StripMeters.h"
 #include "ValueBuffer.h"
 
 namespace lmms::mixerstrip
@@ -120,12 +122,17 @@ void runBand(MixerChannel& channel, const Biquad& q, float* state, f_cnt_t frame
 void applyChannelEq(MixerChannel& channel, f_cnt_t frames)
 {
 	const float gains[3] = {channel.m_eqLowModel.value(), channel.m_eqMidModel.value(), channel.m_eqHighModel.value()};
-	if (gains[0] == 0.f && gains[1] == 0.f && gains[2] == 0.f) { return; }
 	const double rate = Engine::audioEngine()->outputSampleRate();
 	const double freqs[3] = {100.0, channel.m_eqMidFreqModel.value(), 8000.0};
 	for (int b = 0; b < 3; ++b)
 	{
-		if (gains[b] == 0.f) { continue; }
+		if (gains[b] == 0.f)
+		{
+			// A bypassed band sees no audio, so its memories go stale: clear them, or re-enabling the band
+			// would replay old history through the new coefficients as a burst.
+			std::fill_n(channel.m_eqState.data() + b * 8, 8, 0.f);
+			continue;
+		}
 		runBand(channel, band(freqs[b], gains[b], rate, b == 1, b == 2), channel.m_eqState.data() + b * 8, frames);
 	}
 }
@@ -151,7 +158,8 @@ std::array<float, 2> sendLevel(MixerRoute& route)
 {
 	const MixerChannel* from = route.sender();
 	if (!route.enabled() || from->m_muted.load(std::memory_order_relaxed)) { return {0.f, 0.f}; }
-	if (!route.preFader() && !route.feedback() && from->m_livePostInsertsBaked.load(std::memory_order_relaxed))
+	// A feedback send carries the baked signal too (postinserts::writeFeedback).
+	if (!route.preFader() && from->m_livePostInsertsBaked.load(std::memory_order_relaxed))
 	{
 		const float amount = route.amount()->value();
 		return {from->m_liveBakedPeakLeft.get() * amount, from->m_liveBakedPeakRight.get() * amount};
@@ -161,7 +169,9 @@ std::array<float, 2> sendLevel(MixerRoute& route)
 }
 
 //! MX-172: a channel on the crossfader takes its side's gain (MixerOptions' balance gains of the position); skipped
-//! while it is on neither side, or at full gain.
+//! while it is on neither side, or at full gain. Luna cluster new-p10-256: the speakers beyond the pair are the
+//! same channel output and take the gain too (the side planes, read after this stage by the panner's receivers,
+//! by the direct out and by the master mix).
 void applyCrossfade(MixerChannel& channel, f_cnt_t frames)
 {
 	const int side = channel.m_crossfadeSideModel.value();
@@ -175,6 +185,14 @@ void applyCrossfade(MixerChannel& channel, f_cnt_t frames)
 	{
 		channel.m_buffer[f][0] *= gain;
 		channel.m_buffer[f][1] *= gain;
+	}
+	ChannelSurround& s = channel.m_surround;
+	if (!s.isSurround() || !s.written()) { return; }
+	const f_cnt_t n = std::min(frames, s.frames());
+	for (int c = 2; c < surround::channelCount(s.format()); ++c)
+	{
+		float* plane = s.plane(c);
+		for (f_cnt_t f = 0; f < n; ++f) { plane[f] *= gain; }
 	}
 }
 
@@ -323,10 +341,22 @@ void updateMeters(MixerChannel& channel, const SampleFrame* buffer, float volume
 	channel.m_rmsRight.set(std::sqrt(static_cast<float>(sumR) / n) * volume);
 	if (peakL * volume >= 1.f || peakR * volume >= 1.f) { channel.m_clipped.store(true, std::memory_order_relaxed); }
 	channel.m_gainReduction.set(reductionDb(channel));
+	stripmeters::measure(channel, buffer, volume, frames);  // Q050-108: the VU or the loudness meter, when the strip shows one
 }
 
 void silenceMeters(MixerChannel& channel)
 {
+	// The post-fader peak the GUI consumes each tick (MixerView::updateFaders) and its speech
+	// twin: an unmuted silent period republishes 0 every period (updateChannelMeters), so the
+	// GUI's -1 (consumed) decay path can fall. A muted worker never republishes, so silence
+	// here must - otherwise the bars freeze at the last unmuted level (gui-1211). The held
+	// pre-fader peak and the clip latch stay: detectors, cleared by mixer.clear_clips.
+	channel.m_peakLeft = 0.f;
+	channel.m_peakRight = 0.f;
+	channel.m_speechPeakLeft.set(0.f);
+	channel.m_speechPeakRight.set(0.f);
+	channel.m_preMeterLeft.set(0.f);
+	channel.m_preMeterRight.set(0.f);
 	channel.m_rmsLeft.set(0.f);
 	channel.m_rmsRight.set(0.f);
 	channel.m_livePeakLeft.set(0.f);
@@ -336,7 +366,20 @@ void silenceMeters(MixerChannel& channel)
 	channel.m_livePostInsertsBaked.store(false, std::memory_order_relaxed);
 	channel.m_correlation.set(1.f);  // what silence reads (updateMeters)
 	channel.m_gainReduction.set(0.f);
+	stripmeters::measureSilence(channel, Engine::audioEngine()->framesPerPeriod());  // Q050-108
 }
+
+namespace
+{
+
+//! Q050-108 / Q050-339: the strip's own meter mode and its manual delay, each only off its default.
+void saveStripModes(const MixerChannel& c, QDomElement& e)
+{
+	if (c.offsetFrames() != 0) { e.setAttribute(QStringLiteral("offset"), c.offsetFrames()); }  // Q050-339
+	if (stripmeters::mode(c) != 0) { e.setAttribute(QStringLiteral("metermode"), stripmeters::modeNames().value(stripmeters::mode(c))); }
+}
+
+} // namespace
 
 void save(const MixerChannel& c, QDomElement& e)
 {
@@ -359,6 +402,7 @@ void save(const MixerChannel& c, QDomElement& e)
 	if (c.m_panRightModel.value() != 0.f) { e.setAttribute(QStringLiteral("panright"), static_cast<double>(c.m_panRightModel.value())); }
 	if (c.m_widthModel.value() != 1.f) { e.setAttribute(QStringLiteral("width"), static_cast<double>(c.m_widthModel.value())); }
 	flag(c.m_soloSafeModel, "solosafe");
+	saveStripModes(c, e);
 	if (!c.m_note.isEmpty()) { e.setAttribute(QStringLiteral("note"), c.m_note); }
 }
 
@@ -379,6 +423,11 @@ void load(MixerChannel& c, const QDomElement& e)
 	c.m_panRightModel.setValue(floatAttribute(e, QStringLiteral("panright"), 0.f));
 	c.m_widthModel.setValue(floatAttribute(e, QStringLiteral("width"), 1.f));
 	c.m_soloSafeModel.setValue(e.attribute(QStringLiteral("solosafe")).toInt() != 0);
+	stripmeters::setMode(c, std::max(0, static_cast<int>(stripmeters::modeNames().indexOf(e.attribute(QStringLiteral("metermode"))))));  // Q050-108
+	// Q050-339 (absent: none): bounded as pdc.set_offset bounds it, and never on the master (no later summing point).
+	const int offset = e.attribute(QStringLiteral("offset"), QStringLiteral("0")).toInt();
+	const int bound = LatencyCompensation::MaxManualOffsetFrames;
+	c.setOffsetFrames(c.index() == 0 ? 0 : std::clamp(offset, -bound, bound));
 	c.m_note = e.attribute(QStringLiteral("note"));
 }
 
@@ -399,6 +448,10 @@ void reset(MixerChannel& c)
 	c.m_panRightModel.setValue(0.f);
 	c.m_widthModel.setValue(1.f);
 	c.m_soloSafeModel.setValue(false);
+	stripmeters::setMode(c, 0);  // Q050-108
+	c.setOffsetFrames(0);  // Q050-339
+	c.m_eqState.fill(0.f);  // the EQ biquad memories go with the settings, so a reused channel starts clean
+	c.m_note.clear();  // the channel note (saved/loaded with the strip): a reset channel starts with none
 }
 
 bool additiveSolo()
@@ -423,12 +476,17 @@ void Mixer::applyAdditiveSolo()
 	// when the last solo goes.
 	std::vector<MixerChannel*> soloed;
 	// Luna cluster 1523: a channel solo now owns the mute state.
+	// cluster new-p15-130: a group solo owned it until now, so restore its
+	// saved mutes before activateSolo() overwrites them (toggledSolo()
+	// already ended the group solo on the way here; this covers the direct
+	// callers such as Mixer::deleteChannel).
+	const bool groupSoloActive = m_soloingGroup != nullptr;
 	m_soloingGroup = nullptr;
 	for (MixerChannel* channel : m_mixerChannels)
 	{
 		if (channel->m_soloModel.value()) { soloed.push_back(channel); }
 	}
-	if (m_lastSoloed != -1) { deactivateSolo(); }
+	if (m_lastSoloed != -1 || groupSoloActive) { deactivateSolo(); }
 	if (soloed.empty())
 	{
 		m_lastSoloed = -1;
@@ -436,6 +494,7 @@ void Mixer::applyAdditiveSolo()
 	}
 	activateSolo();
 	for (MixerChannel* channel : soloed) { channel->unmuteForSolo(); }
+	keepSidechainSourcesForSolo();
 	m_lastSoloed = soloed.front()->index();
 }
 

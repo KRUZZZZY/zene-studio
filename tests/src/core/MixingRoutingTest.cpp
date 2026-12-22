@@ -101,6 +101,19 @@ QJsonObject transactionFor(const QString& command)
 	return found;
 }
 
+QJsonObject withSend(QJsonObject ends, double amount, bool preFader)
+{
+	ends.insert(QStringLiteral("amount"), amount);
+	ends.insert(QStringLiteral("pre_fader"), preFader);
+	return ends;
+}
+
+//! The inverse of the newest recorded transaction of \a command.
+QJsonObject lastInverse(const QString& command)
+{
+	return transactionFor(command).value(QStringLiteral("inverse")).toObject();
+}
+
 } // namespace
 
 class MixingRoutingTest : public QObject
@@ -199,6 +212,66 @@ private slots:
 		mixer->createChannel();  // restore the strip count for the cases below
 	}
 
+	/*! Cluster 5712: rewriting an EXISTING send must publish an inverse that carries the
+	 *  captured amount and pre-fader flag, so replaying it puts the old state back. */
+	void anExistingSendWriteInverseRestoresAmountAndPreFader()
+	{
+		const QJsonObject ends{{QStringLiteral("channel"), ch(1)}, {QStringLiteral("to"), ch(3)}};
+		QVERIFY(run(QStringLiteral("mixer.send_to"), withSend(ends, 0.37, true)).ok);
+		QVERIFY(run(QStringLiteral("mixer.send_to"), withSend(ends, 1.5, false)).ok);
+		const QJsonObject inverse = lastInverse(QStringLiteral("mixer.send_to"));
+		const ControlResult replay = run(inverse.value(QStringLiteral("op")).toString(),
+			inverse.value(QStringLiteral("args")).toObject());
+		QVERIFY2(replay.ok, qPrintable(replay.errorMessage));
+		MixerRoute* route = control::findMixerRoute(1, 3);
+		QVERIFY(route != nullptr);
+		QCOMPARE(route->amount()->value(), 0.37f);
+		QVERIFY(route->preFader());
+		run(QStringLiteral("mixer.route_remove"), ends);
+	}
+
+	//! Same, when the write is mixer.route_to (unity): the inverse must still restore a
+	//! send that was made with another amount, which route_to itself cannot express.
+	void anExistingRouteToWriteInverseRestoresAmountAndPreFader()
+	{
+		const QJsonObject ends{{QStringLiteral("channel"), ch(1)}, {QStringLiteral("to"), ch(3)}};
+		QVERIFY(run(QStringLiteral("mixer.send_to"), withSend(ends, 0.37, true)).ok);
+		QVERIFY(run(QStringLiteral("mixer.route_to"), ends).ok);
+		const QJsonObject inverse = lastInverse(QStringLiteral("mixer.route_to"));
+		const ControlResult replay = run(inverse.value(QStringLiteral("op")).toString(),
+			inverse.value(QStringLiteral("args")).toObject());
+		QVERIFY2(replay.ok, qPrintable(replay.errorMessage));
+		MixerRoute* route = control::findMixerRoute(1, 3);
+		QVERIFY(route != nullptr);
+		QCOMPARE(route->amount()->value(), 0.37f);
+		QVERIFY(route->preFader());
+		run(QStringLiteral("mixer.route_remove"), ends);
+	}
+
+	//! The sidechain sibling: its inverse must carry the captured amount and tap point.
+	void anExistingSidechainWriteInverseRestoresAmountAndTapPoint()
+	{
+		const QJsonObject ends{{QStringLiteral("channel"), ch(1)}, {QStringLiteral("to"), ch(3)}};
+		QJsonObject first = ends;
+		first.insert(QStringLiteral("amount"), 0.37);
+		first.insert(QStringLiteral("tap_point"), QStringLiteral("pre_fader"));
+		QVERIFY(run(QStringLiteral("mixer.sidechain_to"), first).ok);
+		QJsonObject second = ends;
+		second.insert(QStringLiteral("amount"), 1.5);
+		QVERIFY(run(QStringLiteral("mixer.sidechain_to"), second).ok);
+		const QJsonObject inverse = lastInverse(QStringLiteral("mixer.sidechain_to"));
+		const ControlResult replay = run(inverse.value(QStringLiteral("op")).toString(),
+			inverse.value(QStringLiteral("args")).toObject());
+		QVERIFY2(replay.ok, qPrintable(replay.errorMessage));
+		MixerSidechainRoute* route = Engine::mixer()->channelSidechainSend(1, 3);
+		QVERIFY(route != nullptr);
+		QCOMPARE(route->amount()->value(), 0.37f);
+		QVERIFY(route->mode() == SidechainTapPoint::PreFader);
+		QJsonObject remove = ends;
+		remove.insert(QStringLiteral("sidechain"), true);
+		run(QStringLiteral("mixer.route_remove"), remove);
+	}
+
 	/*! 0.5.0 W4 (review lane14 luna BUG 1): a send's pan follows its sample-exact buffer through the
 	 *  real render path. The pan moves from hard left back to centre: before, the mixer picked the
 	 *  panned path from pan()->value() alone, so a block that ends at centre went out centred from
@@ -267,6 +340,39 @@ private slots:
 		QVERIFY(mechanism.contains(QStringLiteral("captured send amount")));
 		QVERIFY(mechanism.contains(QStringLiteral("pan automation mode")));
 		QVERIFY(mechanism.contains(QStringLiteral("pan automation clips")));
+	}
+
+	/*! Cluster 5714: the inverse a regular send's removal reports brings the removed
+	 *  AMOUNT back. It used to be `mixer.route_to` - a routing, which this surface writes
+	 *  at unity and whose schema has no amount at all - so replaying the reported inverse
+	 *  could not restore the 0.5 the send had: the removal captured the number and then
+	 *  advertised an inverse that throws it away. */
+	void removingThenUndoingSendRestoresItsAmount()
+	{
+		const QJsonObject ends{{QStringLiteral("channel"), ch(1)}, {QStringLiteral("to"), ch(3)}};
+		run(QStringLiteral("mixer.route_remove"), ends);  // whatever an earlier case left behind
+		QVERIFY2(run(QStringLiteral("mixer.send_to"), {{QStringLiteral("channel"), ch(1)}, {QStringLiteral("to"), ch(3)},
+			{QStringLiteral("amount"), 0.5}, {QStringLiteral("pre_fader"), true}}).ok, "mixer.send_to must be accepted");
+
+		const ControlResult removed = run(QStringLiteral("mixer.route_remove"), ends);
+		const bool gone = control::findMixerRoute(1, 3) == nullptr;
+		const QJsonObject record = transactionFor(QStringLiteral("mixer.route_remove"));
+		const QJsonObject before = record.value(QStringLiteral("before")).toObject();
+		const QJsonObject inverse = record.value(QStringLiteral("inverse")).toObject();
+		const QString inverseOp = inverse.value(QStringLiteral("op")).toString();
+		const ControlResult undone = run(inverseOp, inverse.value(QStringLiteral("args")).toObject());
+		MixerRoute* restored = control::findMixerRoute(1, 3);
+		const float restoredAmount = restored != nullptr ? restored->amount()->value() : 0.f;
+		const bool restoredPreFader = restored != nullptr && restored->preFader();
+		if (restored != nullptr) { run(QStringLiteral("mixer.route_remove"), ends); }
+
+		QVERIFY2(removed.ok, qPrintable(removed.errorMessage));
+		QVERIFY(gone);
+		QCOMPARE(static_cast<float>(before.value(QStringLiteral("amount")).toDouble()), 0.5f);
+		QVERIFY2(restored != nullptr, qPrintable(QStringLiteral("the reported inverse %1 brought no send back: %2")
+			.arg(inverseOp, undone.errorMessage)));
+		QCOMPARE(restoredAmount, 0.5f);  // the removed send's amount, not a routing's unity
+		QVERIFY(restoredPreFader);
 	}
 
 	void removingThenUndoingSendReattachesPanAutomation()
@@ -461,6 +567,51 @@ private slots:
 		mixer->deleteChannelSend(incoming);
 		mixer->deleteSidechainSend(sidechain);
 	}
+
+	void routeChangesMarkTheProjectModified()
+	{
+		// A route is part of the saved project: creating, changing or removing one must mark the song
+		// modified, or closing it without a save skips the prompt and the change is lost.
+		Song* song = Engine::getSong();
+		QVERIFY(song != nullptr);
+		const QJsonObject sendEnds{{QStringLiteral("channel"), ch(2)}, {QStringLiteral("to"), ch(4)}};
+		const QJsonObject sidechainEnds{{QStringLiteral("channel"), ch(3)}, {QStringLiteral("to"), ch(1)}};
+		QJsonObject sidechainRemove = sidechainEnds;
+		sidechainRemove.insert(QStringLiteral("sidechain"), true);
+		// Start with neither route present, whatever earlier cases left behind.
+		run(QStringLiteral("mixer.route_remove"), sendEnds);
+		run(QStringLiteral("mixer.route_remove"), sidechainRemove);
+
+		song->noteProjectSaved(QStringLiteral("route-clean.mmpz"));  // the product's way back to clean
+		QVERIFY2(run(QStringLiteral("mixer.route_to"), sendEnds).ok, "mixer.route_to failed");
+		QVERIFY2(song->isModified(), "mixer.route_to created a send without marking the song modified");
+
+		song->noteProjectSaved(QStringLiteral("route-clean.mmpz"));  // the product's way back to clean
+		QJsonObject auxiliary = sendEnds;
+		auxiliary.insert(QStringLiteral("amount"), 0.5);
+		QVERIFY2(run(QStringLiteral("mixer.send_to"), auxiliary).ok, "mixer.send_to failed");
+		QVERIFY2(song->isModified(), "mixer.send_to changed a send without marking the song modified");
+
+		song->noteProjectSaved(QStringLiteral("route-clean.mmpz"));  // the product's way back to clean
+		QVERIFY2(run(QStringLiteral("mixer.route_remove"), sendEnds).ok, "mixer.route_remove failed");
+		QVERIFY2(song->isModified(), "mixer.route_remove removed a send without marking the song modified");
+
+		// A refused change writes nothing, so it must not mark the song.
+		song->noteProjectSaved(QStringLiteral("route-clean.mmpz"));  // the product's way back to clean
+		QVERIFY(!run(QStringLiteral("mixer.route_remove"), sendEnds).ok);
+		QVERIFY2(!song->isModified(), "a refused mixer.route_remove marked the song modified");
+
+		song->noteProjectSaved(QStringLiteral("route-clean.mmpz"));  // the product's way back to clean
+		QJsonObject sidechain = sidechainEnds;
+		sidechain.insert(QStringLiteral("amount"), 0.5);
+		QVERIFY2(run(QStringLiteral("mixer.sidechain_to"), sidechain).ok, "mixer.sidechain_to failed");
+		QVERIFY2(song->isModified(), "mixer.sidechain_to created a sidechain without marking the song modified");
+
+		song->noteProjectSaved(QStringLiteral("route-clean.mmpz"));  // the product's way back to clean
+		QVERIFY2(run(QStringLiteral("mixer.route_remove"), sidechainRemove).ok, "sidechain route_remove failed");
+		QVERIFY2(song->isModified(), "mixer.route_remove removed a sidechain without marking the song modified");
+	}
+
 };
 
 QTEST_MAIN(MixingRoutingTest)

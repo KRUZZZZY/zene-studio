@@ -72,6 +72,31 @@ private:
 		return read;
 	}
 
+	//! Read \p value as the present 'input' argument of a two-frame call.
+	Read readInput(const QJsonValue& value) const
+	{
+		Read read;
+		read.samples = {0.25f, 0.5f};
+		const QJsonObject args{{QStringLiteral("input"), value}};
+		const lmms::ControlResult result =
+			lmms::control::readInputArgument(args, 2, &read.samples);
+		read.ok = result.ok;
+		read.error = result.errorMessage;
+		read.errorKind = result.errorKind;
+		return read;
+	}
+
+	//! A present 'input' that is not an array is the caller's mistake, not silence.
+	void verifyNonArrayRefused(const QJsonValue& value) const
+	{
+		const Read read = readInput(value);
+		QVERIFY2(!read.ok, "a non-array 'input' was accepted as silence");
+		QVERIFY(read.errorKind == lmms::ControlErrorKind::InvalidArgs);
+		QVERIFY(!read.error.isEmpty());
+		QCOMPARE(read.samples.size(), static_cast<std::size_t>(2));
+		QCOMPARE(read.samples[0], 0.25f);
+	}
+
 private slots:
 	//! A string is not a sample: toDouble() would turn it into a 0.
 	void refusesAStringSample()
@@ -166,6 +191,88 @@ private slots:
 		QVERIFY(result.errorKind == lmms::ControlErrorKind::InvalidArgs);
 		QCOMPARE(samples.size(), static_cast<std::size_t>(2));
 		QCOMPARE(samples[0], 0.25f);
+	}
+
+	//! A PRESENT 'input' that is not an array is malformed, not silence:
+	//! QJsonValue::toArray() turns null, a string, a number, a bool and an
+	//! object alike into an empty array, so without an isArray() check the call
+	//! succeeds on samples the caller never sent.
+	void refusesANonArrayArgument()
+	{
+		const QList<QJsonValue> values{
+			QJsonValue(QJsonValue::Null),
+			QJsonValue(QStringLiteral("0.25")),
+			QJsonValue(0.25),
+			QJsonValue(true),
+			QJsonValue(QJsonObject{{QStringLiteral("samples"), QJsonArray{0.25}}})};
+		for (const QJsonValue& value : values) { verifyNonArrayRefused(value); }
+	}
+
+	//! An EMPTY array is still silence: the array-ness check must not refuse it.
+	void anEmptyArrayInputIsSilence()
+	{
+		const Read read = readInput(QJsonArray{});
+		QVERIFY2(read.ok, qPrintable(read.error));
+		QVERIFY(read.samples.empty());
+	}
+
+	//! A well formed array is still the caller's stimulus.
+	void aWellFormedArrayInputIsRead()
+	{
+		const Read read = readInput(QJsonArray{0.5, -0.25});
+		QVERIFY2(read.ok, qPrintable(read.error));
+		QCOMPARE(read.samples.size(), static_cast<std::size_t>(2));
+		QCOMPARE(read.samples[0], 0.5f);
+		QCOMPARE(read.samples[1], -0.25f);
+	}
+
+	//! An ABSENT 'sample_rate' is the caller's default, and it is what is set.
+	void anAbsentSampleRateIsTheFallback()
+	{
+		float rate = -1.0f;
+		const lmms::ControlResult result =
+			lmms::control::readSampleRateArgument(QJsonObject{}, 48000.0f, &rate);
+		QVERIFY2(result.ok, qPrintable(result.errorMessage));
+		QCOMPARE(rate, 48000.0f);
+	}
+
+	//! A finite, positive rate is read, up to the largest float.
+	void aFinitePositiveSampleRateIsRead()
+	{
+		const QList<double> rates{44100.0, static_cast<double>(std::numeric_limits<float>::max())};
+		for (const double value : rates)
+		{
+			float rate = 0.0f;
+			const QJsonObject args{{QStringLiteral("sample_rate"), value}};
+			const lmms::ControlResult result =
+				lmms::control::readSampleRateArgument(args, 48000.0f, &rate);
+			QVERIFY2(result.ok, qPrintable(result.errorMessage));
+			QCOMPARE(static_cast<double>(rate), value);
+		}
+	}
+
+	//! A rate that is not a finite, positive float is refused and changes nothing:
+	//! 1e300 and an over-range double become an infinity, a negative or zero rate
+	//! is no rate, 1e-60 rounds to a float zero, and a string is not a number.
+	void anInvalidSampleRateIsRefusedAndChangesNothing()
+	{
+		const QList<QJsonValue> rates{
+			QJsonValue(1e300),
+			QJsonValue(-1.0),
+			QJsonValue(0.0),
+			QJsonValue(1e-60),
+			QJsonValue(static_cast<double>(std::numeric_limits<float>::max()) * 2.0),
+			QJsonValue(QStringLiteral("48000"))};
+		for (const QJsonValue& value : rates)
+		{
+			float rate = 12345.0f;
+			const QJsonObject args{{QStringLiteral("sample_rate"), value}};
+			const lmms::ControlResult result =
+				lmms::control::readSampleRateArgument(args, 48000.0f, &rate);
+			QVERIFY(!result.ok);
+			QVERIFY(result.errorKind == lmms::ControlErrorKind::InvalidArgs);
+			QCOMPARE(rate, 12345.0f);
+		}
 	}
 };
 

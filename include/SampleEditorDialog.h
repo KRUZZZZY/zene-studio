@@ -25,6 +25,7 @@
 #define LMMS_GUI_SAMPLE_EDITOR_DIALOG_H
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <limits>
 #include <optional>
@@ -44,13 +45,16 @@ namespace lmms
 {
 class ControlRegistry;
 class SampleClip;
+struct ControlResult;
 
 //! 0.5.0 theme 15: window.sample_editor (src/gui/ControlCommandsSampleEditor.cpp); registered by registerWindowCommands.
 LMMS_EXPORT void registerSampleEditorWindowCommands(ControlRegistry& registry);
 }
 
+class QAction;
 class QComboBox;
 class QLabel;
+class QMenu;
 class QPushButton;
 
 namespace lmms::gui
@@ -63,6 +67,34 @@ inline auto representableFrameCount(std::size_t sampleSize) -> std::optional<int
 {
 	if (sampleSize > static_cast<std::size_t>(std::numeric_limits<int>::max())) { return std::nullopt; }
 	return static_cast<int>(sampleSize);
+}
+
+//! The span a zoom by @a factor asks for, of a view of @a viewFrames frames, in a wider type than the
+//! int it is clamped to: the sample editor's waveform draws a source of up to representableFrameCount()
+//! frames, so a zoom that asks for more is clamped to that count, never narrowed
+//! (SampleSelectionView::zoomBy).
+inline auto zoomedSpan(int viewFrames, double factor) -> qint64
+{
+	if (viewFrames <= 0 || factor <= 0.0) { return 0; }
+	const double raw = static_cast<double>(viewFrames) / factor;
+	// Written so a NaN or an infinity lands here too, rather than in the conversion below.
+	if (!(raw < static_cast<double>(std::numeric_limits<int>::max()))) { return std::numeric_limits<int>::max(); }
+	return std::max<qint64>(1, static_cast<qint64>(std::lround(raw)));
+}
+
+//! Room either side of the selection [@a from, @a to): a twentieth of its span, in a wider type.
+inline auto selectionPad(int from, int to) -> qint64
+{
+	if (to <= from) { return 0; }
+	return (static_cast<qint64>(to) - from) / 20;
+}
+
+//! The span SampleSelectionView::zoomToSelection() shows: the selection plus that pad either side, in a
+//! wider type than the int an int-arithmetic sum overflows past near INT_MAX frames.
+inline auto selectionViewSpan(int from, int to) -> qint64
+{
+	if (to <= from) { return 0; }
+	return static_cast<qint64>(to) - from + 2 * selectionPad(from, to);
 }
 
 } // namespace sampleeditor::detail
@@ -82,6 +114,11 @@ public:
 	int frames() const { return m_frames; }
 	//! Select [@a from, @a to) - clamped to the source, the ends swapped if reversed.
 	void setRange(int from, int to);
+	/*! Draw a source of @a frames frames, clamped to representableFrameCount()'s limit - the fixture for the
+	 *  largest sources, which cannot be held as a buffer (INT_MAX stereo frames is 16 GB), so the zoom
+	 *  arithmetic at that boundary is driven from a stated count. The waveform's thumbnail stays whatever
+	 *  setClip() last gave it, and a later setClip() of another length starts afresh as usual. */
+	void setSourceFrames(int frames);
 	//! The frames the view shows: from viewFrom(), viewFrames() of them.
 	int viewFrom() const { return m_viewFrom; }
 	int viewFrames() const;
@@ -100,6 +137,7 @@ protected:
 	void mousePressEvent(QMouseEvent* event) override;
 	void mouseMoveEvent(QMouseEvent* event) override;
 	void wheelEvent(QWheelEvent* event) override;
+	void keyPressEvent(QKeyEvent* event) override;
 
 private:
 	enum class Edge
@@ -110,10 +148,14 @@ private:
 	};
 	int frameAt(int x) const;
 	int xOf(int frame) const;
+	//! The frame step a plain arrow takes: about one percent of the visible source, at least one frame.
+	int keyboardStep() const;
+	QString readout() const;
 	//! The selection edge whose handle is under @a x (a target no narrower than the design system's).
 	Edge edgeAt(int x) const;
-	//! Show @a span frames from @a first, clamped to the source and to a frame a pixel at the most.
-	void setView(int first, int span);
+	//! Show @a span frames from @a first, clamped to the source and to a frame a pixel at the most. Both
+	//! arrive in a wider type: a zoom past the whole source is clamped here, never narrowed.
+	void setView(qint64 first, qint64 span);
 	void paintHandle(QPainter& p, int frame, Edge edge) const;
 	QPointer<SampleClip> m_clip;
 	SampleThumbnail m_thumbnail;
@@ -138,6 +180,20 @@ public:
 	//! The open sample editor of @a clip, or a new one (shown either way).
 	static SampleEditorDialog* openFor(SampleClip* clip, QWidget* parent);
 
+	/*! Q050-106: ask for the two destinations, then run sample.split_stereo on the clip's
+	 *  whole source. False when the person cancelled a destination dialog (nothing ran);
+	 *  true with the command's outcome in @a result otherwise. Shared by the Sample Editor
+	 *  and the clip's Process menu, so both surfaces reach the same registered command. */
+	static bool splitStereoToFiles(SampleClip* clip, QWidget* parent, ControlResult* result);
+	/*! gui-1201 / ED-156: the clip menu's "Sample Editor..." entry, opening the editor on
+	 *  @a clip. One entry for both clip menus - the arrangement clip's own
+	 *  (SampleClipView::constructContextMenu) and the Inspector's
+	 *  (ShellCommandMenus::populateClip) - so the two cannot offer different things. */
+	static QAction* addOpenAction(QMenu* menu, SampleClip* clip);
+	//! Q050-106: the clip Process menu's "Split Stereo to Two Mono Files..." entry, running
+	//! splitStereoToFiles on @a clip (tagged with sample.split_stereo; disabled unless @a enabled).
+	static QAction* addSplitStereoAction(QMenu* menu, SampleClip* clip, bool enabled);
+
 	SampleClip* clip() const;  // out of line: QPointer<SampleClip>::data() needs the complete type
 	SampleSelectionView* view() const { return m_view; }
 	void setRange(int from, int to) { m_view->setRange(from, to); }
@@ -160,6 +216,9 @@ private:
 	void report(const QString& message, bool failed);
 	//! Run @a op (the button @a label) on the range the fields say; the status line says what happened.
 	void apply(const QString& op, double gainDb, const QString& label);
+	//! Q050-106: the whole source to mono, or the two destinations for a stereo split.
+	void applyMono();
+	void applySplit();
 	QPointer<SampleClip> m_clip;
 	SampleSelectionView* m_view;
 	SampleFrameField* m_start = nullptr;
@@ -167,6 +226,8 @@ private:
 	SampleFrameField* m_length = nullptr;
 	QComboBox* m_unitBox = nullptr;
 	QLabel* m_status = nullptr;
+	QPushButton* m_mono = nullptr;
+	QPushButton* m_split = nullptr;
 	samplerange::Unit m_unit = samplerange::Unit::Time;
 	std::vector<QPushButton*> m_actions;  //!< the edit buttons: enabled while there is a selection to edit
 };

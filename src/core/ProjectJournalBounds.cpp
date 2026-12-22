@@ -67,6 +67,7 @@ int ProjectJournal::serialisedBytes( const DataFile & data )
 
 bool ProjectJournal::setMaxUndoStates( int states )
 {
+	const StackChangeNotice stackNotice( this );
 	if( states < 1 || states > MaxUndoStateLimit ) { return false; }
 	m_maxUndoStates = states;
 	// Lowering the cap evicts the oldest steps there and then: the caller is
@@ -81,10 +82,32 @@ bool ProjectJournal::setMaxUndoStates( int states )
 
 bool ProjectJournal::setMaxUndoBytes( qint64 bytes )
 {
+	const StackChangeNotice stackNotice( this );
 	if( bytes < 1 || bytes > MaxUndoByteLimit ) { return false; }
 	m_maxUndoBytes = bytes;
 	trimUndoStack();
 	return true;
+}
+
+
+
+
+quint64 ProjectJournal::holdEvictionAfter( quint64 serial )
+{
+	const quint64 previous = m_evictionFloor;
+	if( m_evictionHolds == 0 || serial < m_evictionFloor ) { m_evictionFloor = serial; }
+	++m_evictionHolds;
+	return previous;
+}
+
+void ProjectJournal::releaseEvictionHold( quint64 previousFloor )
+{
+	if( m_evictionHolds == 0 ) { return; }
+	m_evictionFloor = previousFloor;
+	if( --m_evictionHolds > 0 ) { return; }
+	// The bounds the hold deferred apply now, to the settled stack.
+	const StackChangeNotice stackNotice( this );
+	trimUndoStack();
 }
 
 
@@ -122,6 +145,27 @@ int ProjectJournal::retainedStepsFrom(quint64 serial) const
 
 
 
+quint64 ProjectJournal::topStepOrigin() const
+{
+	return m_undoCheckPoints.isEmpty() ? 0 : m_undoCheckPoints.last().originSerial();
+}
+
+
+
+
+bool ProjectJournal::holdsOrigin( quint64 origin ) const
+{
+	if( origin == 0 ) { return false; }
+	for( const CheckPoint & step : m_undoCheckPoints )
+	{
+		if( step.originSerial() == origin ) { return true; }
+	}
+	return false;
+}
+
+
+
+
 quint64 ProjectJournal::oldestStepSerial() const
 {
 	// An empty stack reports the NEXT serial to be issued: every already-issued
@@ -133,8 +177,19 @@ quint64 ProjectJournal::oldestStepSerial() const
 
 
 
+bool ProjectJournal::topStepCaptures( jo_id_t id ) const
+{
+	if( m_undoCheckPoints.isEmpty() ) { return false; }
+	for( const SavedObject & saved : m_undoCheckPoints.top().objects )
+	{
+		if( saved.joID == id ) { return true; }
+	}
+	return false;
+}
+
 bool ProjectJournal::coalesceTopStepIntoPrevious()
 {
+	const StackChangeNotice stackNotice( this );
 	if( m_undoCheckPoints.size() < 2 ) { return false; }
 	// WF-033: a step a load put back is never the start of a gesture.
 	if( m_undoCheckPoints.top().loaded || m_undoCheckPoints.at( m_undoCheckPoints.size() - 2 ).loaded ) { return false; }
@@ -156,6 +211,7 @@ bool ProjectJournal::coalesceTopStepIntoPrevious()
 	}
 	// Every recorded action is kept, in push order.
 	previous.actions += top.actions;
+	previous.sessionOnly = previous.sessionOnly && top.sessionOnly;
 
 	m_retainedBytes -= top.bytes;
 	++m_coalesced;
@@ -182,11 +238,14 @@ void ProjectJournal::trimUndoStack()
 	// newest step even when it alone exceeds the budget: an undo stack that has
 	// silently dropped the edit you just made is worse than one that is over
 	// budget, and the overage is reported rather than hidden.
+	// Cluster 4039: FIFO stops at the first step an open hold keeps (serials grow up the stack).
 	while( !m_undoCheckPoints.isEmpty()
+		&& ( m_evictionHolds == 0 || m_undoCheckPoints.first().serial <= m_evictionFloor )
 		&& ( m_undoCheckPoints.size() > m_maxUndoStates
 			|| ( m_retainedBytes > m_maxUndoBytes && m_undoCheckPoints.size() > 1 ) ) )
 	{
 		m_retainedBytes -= m_undoCheckPoints.first().bytes;
+		m_newestEvictedSerial = qMax( m_newestEvictedSerial, m_undoCheckPoints.first().serial );
 		m_undoCheckPoints.remove( 0 );
 		++m_evicted;
 	}

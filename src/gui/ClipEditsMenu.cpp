@@ -25,6 +25,7 @@
 #include "ClipEditsMenu.h"
 
 #include <cmath>
+#include <limits>
 
 #include <QActionGroup>
 #include <QApplication>
@@ -38,6 +39,7 @@
 #include "ClipEdits.h"
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
+#include "EditLocks.h"
 #include "Engine.h"
 #include "MidiClip.h"
 #include "Note.h"
@@ -81,6 +83,44 @@ bool run(const Clip* clip, const QString& command, QJsonObject args)
 	return false;
 }
 
+/*! The source offset a slip of @a step ticks writes, or nothing when the sum leaves the tick range.
+ *
+ *  The clip's offset is the `off` attribute a file states and every clip loader takes it unbounded
+ *  (SampleClip::loadSettings, AutomationClip::loadSettings), so the sum is formed in a wider type
+ *  here rather than in the int clip.slip's schema would validate afterwards - the same checked
+ *  addition clip.trim's planTrim makes on the command side.
+ */
+std::optional<tick_t> slippedOffset(const Clip* clip, int step)
+{
+	const qint64 target = static_cast<qint64>(clip->startTimeOffset().getTicks()) + step;
+	if (target < std::numeric_limits<tick_t>::min() || target > std::numeric_limits<tick_t>::max())
+	{
+		return std::nullopt;
+	}
+	return static_cast<tick_t>(target);
+}
+
+//! Whether @a clip is locked itself or through its track (EditLocks): the trim and slip items are
+//! not offered on such a clip, like the arranger's cut and delete.
+bool isLocked(const Clip* clip) { return EditLocks::instance().locks(clip); }
+
+//! Slips @a clip by @a step ticks; the item is disabled for a locked clip or an offset no beat fits
+//! onto, and a stale menu that triggers one anyway writes nothing.
+void slipBy(const Clip* clip, int step)
+{
+	if (isLocked(clip)) { return; }
+	const std::optional<tick_t> slipped = slippedOffset(clip, step);
+	if (!slipped) { return; }
+	run(clip, QStringLiteral("clip.slip"), {{QStringLiteral("offset"), static_cast<int>(*slipped)}});
+}
+
+//! Trims @a clip with @a args; a stale menu (built unlocked, locked before the trigger) writes nothing.
+void trimTo(Clip* clip, const QJsonObject& args)
+{
+	if (isLocked(clip)) { return; }
+	run(clip, QStringLiteral("clip.trim"), args);
+}
+
 void addFadeMenu(QMenu* parent, Clip* clip, const QString& title, const QString& key, int current)
 {
 	QMenu* menu = parent->addMenu(title);
@@ -99,6 +139,42 @@ void addFadeMenu(QMenu* parent, Clip* clip, const QString& title, const QString&
 		QObject::connect(action, &QAction::triggered, menu, [clip, key, ticks = ticks] {
 			run(clip, QStringLiteral("clip.set_fade"), {{key, ticks}});
 		});
+	}
+}
+
+/*! Q050-162: the Repeat / Gate interval - tempo divisions that follow the
+ *  project tempo, and free intervals that do not. Each item re-issues
+ *  warp.stretch with the clip's current mode and the new rate (one undo step);
+ *  the rate is kept in every mode, so it can be chosen before the mode. */
+void addRepeatRateMenu(QMenu* menu, SampleClip* audio)
+{
+	QMenu* rates = menu->addMenu(QMenu::tr("Repeat rate"));
+	auto* group = new QActionGroup(rates);
+	const TransientRepeatRate current = audio->transientRepeatRate();
+	const auto add = [&](const QString& text, const TransientRepeatRate& rate) {
+		QAction* action = rates->addAction(text);
+		action->setCheckable(true);
+		action->setChecked(current == rate);
+		action->setData(QStringLiteral("warp.stretch"));
+		group->addAction(action);
+		const QJsonObject args = rate.synced()
+			? QJsonObject{{QStringLiteral("rate_division"), rate.divisionName()}}
+			: QJsonObject{{QStringLiteral("rate_ms"), rate.intervalMs()}};
+		QObject::connect(action, &QAction::triggered, rates, [audio, args] {
+			QJsonObject withMode = args;
+			withMode.insert(QStringLiteral("mode"), warpStretchModeName(audio->warpStretchMode()));
+			run(audio, QStringLiteral("warp.stretch"), withMode);
+		});
+	};
+	for (const int division : {4, 8, 16, 32})
+	{
+		add(QMenu::tr("Synced %1").arg(TransientRepeatRate::syncedTo(division).divisionName()),
+			TransientRepeatRate::syncedTo(division));
+	}
+	rates->addSeparator();
+	for (const int ms : {50, 100, 250, 500})
+	{
+		add(QMenu::tr("Free %1 ms").arg(ms), TransientRepeatRate::freeInterval(ms));
 	}
 }
 
@@ -126,26 +202,29 @@ void addClipTrimActions(QMenu* menu, Clip* clip)
 	const int start = clip->startPosition().getTicks();
 	const int end = clip->endPosition().getTicks();
 	const bool inside = playhead > start && playhead < end;
+	const bool locked = isLocked(clip);
 	QAction* trimStart = menu->addAction(QMenu::tr("Trim start to playhead"));
 	trimStart->setData(QStringLiteral("clip.trim"));
-	trimStart->setEnabled(inside);
+	trimStart->setEnabled(inside && !locked);
 	QObject::connect(trimStart, &QAction::triggered, menu, [clip, playhead] {
-		run(clip, QStringLiteral("clip.trim"), {{QStringLiteral("start"), playhead}});
+		trimTo(clip, {{QStringLiteral("start"), playhead}});
 	});
 	QAction* trimEnd = menu->addAction(QMenu::tr("Trim end to playhead"));
 	trimEnd->setData(QStringLiteral("clip.trim"));
-	trimEnd->setEnabled(inside);
+	trimEnd->setEnabled(inside && !locked);
 	QObject::connect(trimEnd, &QAction::triggered, menu, [clip, start, playhead] {
-		run(clip, QStringLiteral("clip.trim"), {{QStringLiteral("start"), start}, {QStringLiteral("end"), playhead}});
+		trimTo(clip, {{QStringLiteral("start"), start}, {QStringLiteral("end"), playhead}});
 	});
 	const int beat = DefaultTicksPerBar / 4;
 	for (const int step : {-beat, beat})
 	{
 		QAction* slip = menu->addAction(step < 0 ? QMenu::tr("Slip content -1 beat") : QMenu::tr("Slip content +1 beat"));
 		slip->setData(QStringLiteral("clip.slip"));
+		// Nothing to offer for a locked clip, or for an offset a beat would take past the tick
+		// range: the item says so rather than the sum overflowing.
+		slip->setEnabled(!locked && slippedOffset(clip, step).has_value());
 		QObject::connect(slip, &QAction::triggered, menu, [clip, step] {
-			run(clip, QStringLiteral("clip.slip"),
-				{{QStringLiteral("offset"), static_cast<int>(clip->startTimeOffset().getTicks()) + step}});
+			slipBy(clip, step);
 		});
 	}
 }
@@ -168,7 +247,10 @@ void addClipWarpModeMenu(QMenu* menu, Clip* clip)
 		{QMenu::tr("Texture"), WarpStretchMode::Texture},
 		{QMenu::tr("Re-Pitch"), WarpStretchMode::Resample},
 		{QMenu::tr("Complex"), WarpStretchMode::Complex},
-		{QMenu::tr("Pitch-preserving (WSOLA)"), WarpStretchMode::PreservePitch}};
+		{QMenu::tr("Pitch-preserving (WSOLA)"), WarpStretchMode::PreservePitch},
+		// Q050-162: the two transient modes, rated by the submenu below.
+		{QMenu::tr("Repeat transients"), WarpStretchMode::Repeat},
+		{QMenu::tr("Gate transients"), WarpStretchMode::Gate}};
 	auto* group = new QActionGroup(sub);
 	for (const auto& [text, mode] : modes)
 	{
@@ -182,6 +264,7 @@ void addClipWarpModeMenu(QMenu* menu, Clip* clip)
 			run(clip, QStringLiteral("warp.stretch"), {{QStringLiteral("mode"), name}});
 		});
 	}
+	addRepeatRateMenu(sub, audio);
 }
 
 void addClipEditsMenu(QMenu* menu, Clip* clip)

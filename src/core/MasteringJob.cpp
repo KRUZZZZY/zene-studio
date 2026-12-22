@@ -32,6 +32,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <utility>
 
 #include <sndfile.h>
 
@@ -119,6 +121,68 @@ QString sanitiseName(const QString& name)
 	return cleaned.isEmpty() ? QStringLiteral("candidate") : cleaned;
 }
 
+//! Frames read per sf_readf_float call. The header's frame count is not trusted
+//! as an allocation size, so the loader grows its output chunk by chunk.
+constexpr sf_count_t SourceChunkFrames = 65536;
+
+//! The render path's own export window (main.cpp:1099, the export-preset
+//! schema). A source outside it could never have come from this render path.
+constexpr int MinSourceRate = 44100;
+constexpr int MaxSourceRate = 192000;
+
+//! Rejects a header before the loader allocates anything: anything but stereo,
+//! a negative frame count, or a rate the render path cannot produce.
+bool validateSourceInfo(const SF_INFO& info, const QString& path, QString* error)
+{
+	if (info.channels != DEFAULT_CHANNELS)
+	{
+		*error = QStringLiteral("%1 has %2 channels; mastering is stereo only")
+			.arg(path).arg(info.channels);
+		return false;
+	}
+	if (info.frames < 0)
+	{
+		*error = QStringLiteral("%1 reports %2 frames").arg(path).arg(info.frames);
+		return false;
+	}
+	if (info.samplerate < MinSourceRate || info.samplerate > MaxSourceRate)
+	{
+		*error = QStringLiteral("%1 has a sample rate of %2 Hz; the render path accepts %3..%4 Hz")
+			.arg(path).arg(info.samplerate).arg(MinSourceRate).arg(MaxSourceRate);
+		return false;
+	}
+	return true;
+}
+
+//! Reads exactly \p frames frames through a fixed-size chunk buffer, appending
+//! to \p source. A short read or a negative count fails: mastering a prefix is
+//! not mastering the mix.
+bool readChunks(SNDFILE* file, sf_count_t frames, const QString& path,
+	std::vector<SampleFrame>& source, QString* error)
+{
+	std::vector<float> chunk(static_cast<std::size_t>(SourceChunkFrames) * DEFAULT_CHANNELS);
+	sf_count_t remaining = frames;
+	while (remaining > 0)
+	{
+		const sf_count_t want = std::min(remaining, SourceChunkFrames);
+		const sf_count_t read = sf_readf_float(file, chunk.data(), want);
+		if (read != want)
+		{
+			*error = QStringLiteral("reading %1 failed").arg(path);
+			return false;
+		}
+		const std::size_t base = source.size();
+		source.resize(base + static_cast<std::size_t>(read));
+		for (std::size_t i = 0; i < static_cast<std::size_t>(read); ++i)
+		{
+			source[base + i].setLeft(chunk[i * DEFAULT_CHANNELS]);
+			source[base + i].setRight(chunk[i * DEFAULT_CHANNELS + 1]);
+		}
+		remaining -= read;
+	}
+	return true;
+}
+
 /*! Test hook: hold this render child before it renders, so a client-side bound on
  *  a mastering run can be exercised deterministically without a long fixture -
  *  the shape `LMMS_STEM_CHUNK_DELAY_MS` (the stem separator's own hook,
@@ -165,6 +229,12 @@ MasteringJob::MasteringJob(const OutputSettings& outputSettings,
 	m_outputDirectory(outputDirectory),
 	m_candidates(candidates)
 {
+}
+
+void MasteringJob::setRunChoices(const QString& genre, const QString& deliveryTarget)
+{
+	m_genre = genre;
+	m_deliveryTarget = deliveryTarget;
 }
 
 QVector<MasteringCandidate> MasteringJob::defaultCandidates()
@@ -258,11 +328,14 @@ bool MasteringJob::renderSourceMix(QString* error)
 	// its own event loop rather than quitting the application.
 	QEventLoop loop;
 	QObject::connect(&manager, &RenderManager::finished, &loop, &QEventLoop::quit);
-	const int rendersBefore = ProjectRenderer::renderCount();
 	manager.renderProject();
 	loop.exec();
-	// Counted by the render machinery itself, never by this job's bookkeeping.
-	m_renderCount += ProjectRenderer::renderCount() - rendersBefore;
+	// Counted by the render machinery itself, never by this job's bookkeeping:
+	// this manager's captured count of its own renderer's runs, so a render
+	// started elsewhere during the wait above is not attributed to this job
+	// (the process-wide ProjectRenderer::renderCount() delta could not tell
+	// the two apart - new-p15-110).
+	m_renderCount += manager.renderCount();
 
 	if (!QFileInfo::exists(m_sourceRenderFile))
 	{
@@ -272,41 +345,62 @@ bool MasteringJob::renderSourceMix(QString* error)
 	return true;
 }
 
-bool MasteringJob::loadSourceMix(QString* error)
+bool MasteringJob::checkedSampleCount(std::size_t frames, std::size_t channels,
+	std::size_t* out)
 {
+	if (channels == 0 || frames > maxSourceFrames
+		|| frames > std::numeric_limits<std::size_t>::max() / channels)
+	{
+		return false;
+	}
+	if (out != nullptr)
+	{
+		*out = frames * channels;
+	}
+	return true;
+}
+
+bool MasteringJob::readSourceMix(const QString& path, std::vector<SampleFrame>& out,
+	sample_rate_t& rate, QString* error)
+{
+	QString sink;
+	if (error == nullptr)
+	{
+		error = &sink;
+	}
+
 	SF_INFO info{};
-	SndFileHandle file(m_sourceRenderFile, info, SFM_READ);
+	SndFileHandle file(path, info, SFM_READ);
 	if (!file.isOpen())
 	{
-		*error = QStringLiteral("cannot read %1: %2").arg(m_sourceRenderFile)
+		*error = QStringLiteral("cannot read %1: %2").arg(path)
 			.arg(QString::fromUtf8(sf_strerror(nullptr)));
 		return false;
 	}
-	if (info.channels != DEFAULT_CHANNELS)
+	if (!validateSourceInfo(info, path, error))
 	{
-		*error = QStringLiteral("%1 has %2 channels; mastering is stereo only")
-			.arg(m_sourceRenderFile).arg(info.channels);
 		return false;
 	}
 
-	const auto frames = static_cast<std::size_t>(std::max<sf_count_t>(0, info.frames));
-	std::vector<float> interleaved(frames * DEFAULT_CHANNELS);
-	const sf_count_t read = sf_readf_float(file.get(), interleaved.data(), info.frames);
-	if (read != info.frames)  // an error (negative) or a short read: mastering a prefix is not mastering the mix
+	const auto frames = static_cast<std::size_t>(info.frames);
+	if (!checkedSampleCount(frames, DEFAULT_CHANNELS, nullptr))
 	{
-		*error = QStringLiteral("reading %1 failed").arg(m_sourceRenderFile);
+		*error = QStringLiteral("%1 has an unsupported sample count").arg(path);
 		return false;
 	}
-
-	m_sampleRate = static_cast<sample_rate_t>(info.samplerate);
-	const auto loaded = static_cast<std::size_t>(read);
-	m_source.resize(loaded);
-	for (std::size_t i = 0; i < loaded; ++i)
+	std::vector<SampleFrame> source;
+	if (!readChunks(file.get(), info.frames, path, source, error))
 	{
-		m_source[i].setLeft(interleaved[i * DEFAULT_CHANNELS]);
-		m_source[i].setRight(interleaved[i * DEFAULT_CHANNELS + 1]);
+		return false;
 	}
+	rate = static_cast<sample_rate_t>(info.samplerate);
+	out = std::move(source);
 	return true;
+}
+
+bool MasteringJob::loadSourceMix(QString* error)
+{
+	return readSourceMix(m_sourceRenderFile, m_source, m_sampleRate, error);
 }
 
 bool MasteringJob::writeCandidate(const MasteringCandidate&, const std::vector<SampleFrame>& frames,
@@ -353,9 +447,11 @@ MasteringCandidateReport MasteringJob::measureCandidate(const MasteringCandidate
 	report.ceilingDbtp = candidate.target.ceilingDbtp;
 	report.metrics = MasteringChain::measure(frames, m_sampleRate);
 
+	// The residual is only a reading when the loudness is: an unavailable
+	// loudness leaves it non-finite, which the report writes as null.
+	report.lufsResidual = report.metrics.integratedLufs - candidate.target.integratedLufs;
 	if (std::isfinite(report.metrics.integratedLufs))
 	{
-		report.lufsResidual = report.metrics.integratedLufs - candidate.target.integratedLufs;
 		report.lufsPass = std::fabs(report.lufsResidual) <= candidate.target.toleranceLu;
 		report.shortTermWarn = std::isfinite(report.metrics.shortTermMaxLufs)
 			&& report.metrics.shortTermMaxLufs > candidate.target.integratedLufs + ShortTermFlagLu;
@@ -400,27 +496,52 @@ bool MasteringJob::run(QString* error)
 
 	for (int i = 0; i < m_candidates.size(); ++i)
 	{
-		const MasteringCandidate& candidate = m_candidates.at(i);
+		if (!masterCandidate(i, error))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+bool MasteringJob::masterCandidate(int index, QString* error)
+{
+	const MasteringCandidate& candidate = m_candidates.at(index);
+	const QString outputFile = pathForCandidate(index + 1, candidate.name);
+	{
 		// The branch: a private copy of the one render, mastered by this
 		// candidate's chain. No second render happens here or anywhere below.
 		std::vector<SampleFrame> frames = m_source;
 		MasteringChain(candidate.chainSettings()).process(frames, m_sampleRate);
-
-		MasteringCandidateReport report = measureCandidate(candidate, frames);
-		if (!std::isfinite(report.metrics.integratedLufs)
-			|| !std::isfinite(report.metrics.truePeakDbtp))
-		{
-			*error = QStringLiteral("candidate %1 produced no measurable signal")
-				.arg(candidate.name);
-			return false;
-		}
-		report.outputFile = pathForCandidate(i + 1, candidate.name);
-		if (!writeCandidate(candidate, frames, report.outputFile, error))
+		if (!writeCandidate(candidate, frames, outputFile, error))
 		{
 			return false;
 		}
-		m_reports.append(report);
 	}
+
+	// The report describes the delivered file: the bytes just written are read
+	// back, so the output bit depth's quantisation is part of every reading and
+	// of every pass flag.
+	std::vector<SampleFrame> delivered;
+	sample_rate_t deliveredRate = m_sampleRate;
+	if (!readSourceMix(outputFile, delivered, deliveredRate, error))
+	{
+		return false;
+	}
+	MasteringCandidateReport report = measureCandidate(candidate, delivered);
+	// A valid signal shorter than one 400 ms gating block has a measurable
+	// peak but no integrated loudness. That reading is unavailable, not a
+	// failure: the report carries it as null and the candidate is delivered.
+	// Only a signal with no measurable peak at all (silence) is refused.
+	if (!std::isfinite(report.metrics.truePeakDbtp))
+	{
+		QFile::remove(outputFile);
+		*error = QStringLiteral("candidate %1 produced no measurable signal")
+			.arg(candidate.name);
+		return false;
+	}
+	report.outputFile = outputFile;
+	m_reports.append(report);
 	return true;
 }
 

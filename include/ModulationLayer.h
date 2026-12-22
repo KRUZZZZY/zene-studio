@@ -216,6 +216,14 @@ public:
 	bool insertRoute(int modulator, int route, const ModulationRoute& incoming);
 	bool removeRoute(int modulator, int route);
 	bool setDepth(int modulator, int route, float depth);
+	//! R1.3's flag on an existing route: evaluate it inside each block, or once per block.
+	bool setPerSample(int modulator, int route, bool perSample)
+	{
+		Modulator* const entry = this->modulator(modulator);
+		if (entry == nullptr || route < 0 || route >= entry->routeCount()) { return false; }
+		entry->routes[static_cast<std::size_t>(route)].perSample = perSample;
+		return true;
+	}
 
 	//! Replaces every route's depth with 0. Used by the deactivate paths.
 	void zeroDepths();
@@ -356,6 +364,14 @@ public:
 	 *  changed the layer. Callers that only clear stale write targets pass
 	 *  false.
 	 *
+	 *  The published view's writer gates are CLOSED and drained BEFORE @a fn
+	 *  runs (retireTargets()). @a fn is where every caller hands its targets
+	 *  back to their bases and re-captures them
+	 *  (rebuildModulationRuntimeRestoring), and an audio block still holding
+	 *  the published view must not write one of them between that restore and
+	 *  the republish: it would park a removed route's parameter at the
+	 *  modulated value, or bake a modulated value into the new base.
+	 *
 	 *  The mutation and the publication work happen OUTSIDE the reader-visible
 	 *  write window: only the view swap and its paired trigger state are inside
 	 *  it. An edit can wait for the audio writes that pinned a target it
@@ -370,6 +386,7 @@ public:
 	template <typename Fn>
 	bool edit(Fn&& fn)
 	{
+		retireTargets();
 		const bool changed = fn(m_layer, m_runtime);
 		ModulationAudioView staged;
 		publishView(staged);
@@ -386,11 +403,11 @@ public:
 		return changed;
 	}
 
-	//! The authored layer. Control thread only (it is the value being written);
-	//! the audio thread uses snapshot().
-	ModulationLayer& layer() noexcept { return m_layer; }
+	//! The authored layer, read-only. Control thread only; the audio thread uses
+	//! snapshot(). There is deliberately no mutable overload: a write through one
+	//! would skip the republish edit() performs and leave hasLayer() and the
+	//! audio view stale. Mutate through edit().
 	const ModulationLayer& layer() const noexcept { return m_layer; }
-	ModulationRuntime& runtime() noexcept { return m_runtime; }
 	const ModulationRuntime& runtime() const noexcept { return m_runtime; }
 
 	//! Whether the layer holds any modulator, as of the last edit. The audio
@@ -489,11 +506,23 @@ private:
 	}
 	static void retireTarget(std::atomic<std::uint32_t>& alive, std::atomic<std::uint64_t>& writers,
 		std::uint32_t token);
-	//! Rebuilds the staged view and the liveness watches from m_runtime (control
-	//! thread, OUTSIDE the reader-visible write window: the writer quiescence
-	//! this waits for belongs to the edit, not to the audio thread). Touches no
-	//! reader-visible state - the view and its trigger state commit together in
-	//! edit().
+	//! Test seam (ModulationAudioViewTest only, a friend): called once on the
+	//! destroying thread when retireTarget() starts waiting for a pinned audio
+	//! write. Null in production; never called on the audio thread.
+	using RetireWaitHook = void (*)();
+	static std::atomic<RetireWaitHook> s_retireWaitHook;
+	static void announceRetireWait() noexcept;
+	//! Closes every slot's writer gate, one slot at a time, and waits for the
+	//! audio writes that pinned it (control thread, BEFORE the edit's callback
+	//! and OUTSIDE the reader-visible write window: the wait belongs to the
+	//! edit, not to the audio thread). Disconnects each slot's watches and
+	//! clears its liveness token, so no audio block can write a target the
+	//! callback is about to restore and re-capture.
+	void retireTargets();
+	//! Rebuilds the staged view and re-issues the liveness tokens and watches
+	//! from m_runtime (control thread, after retireTargets(), outside the write
+	//! window). Touches no reader-visible state - the view and its trigger
+	//! state commit together in edit().
 	void publishView(ModulationAudioView& staged);
 	//! MX-121: each modulator's trigger track from m_runtime (control thread,
 	//! from edit(), INSIDE the reader-visible write window so the timing an

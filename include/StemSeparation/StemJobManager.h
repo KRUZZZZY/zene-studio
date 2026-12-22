@@ -71,6 +71,11 @@ public:
 	};
 	Q_ENUM(State)
 
+	/*! Q050-010: makes a job's mix ON THE WORKER, so decoding and resampling never run on the caller's
+	 *  thread. It returns the mix, or null with the reason in its second argument, and should give up
+	 *  early once its first argument turns true. */
+	using MixLoader = std::function<std::shared_ptr<const SampleBuffer>(const std::atomic<bool>& cancel, QString* error)>;
+
 	// One separation job. Progress and cancellation are atomics so that the
 	// worker thread can update them without locking; everything else is only
 	// touched by the worker thread and the owning thread after completion.
@@ -79,6 +84,10 @@ public:
 		int id = -1;
 		TaskToken taskToken;
 		std::shared_ptr<const SampleBuffer> mix;
+		//! Q050-010: a job from submitFrom() has no mix yet; the worker makes it with this first.
+		MixLoader loader;
+		//! The length of the mix the loader made, 0 before: written by the worker, read by the owner.
+		std::atomic<int> loadedFrames{0};
 		int sampleRate = StemModelSampleRate;
 		int segmentFrames = HTDemucsSegmentFrames;
 		//! Q050-062.1: the segment overlap the backend runs at; set once at submit.
@@ -137,17 +146,62 @@ public:
 		int segmentFrames = HTDemucsSegmentFrames,
 		StemQuality quality = DefaultStemQuality);
 
+	// Q050-010: as submit(), for a mix the worker makes with @a loader (MixLoader) before separating.
+	// A null mix fails the job with the loader's reason; a cancel while it ran ends the job cancelled.
+	int submitFrom(MixLoader loader,
+		int sampleRate,
+		int segmentFrames = HTDemucsSegmentFrames,
+		StemQuality quality = DefaultStemQuality);
+
+	//! Q050-010: the length of the mix a submitFrom() job's loader made; 0 until it has (or for an unknown id).
+	int loadedFrames(int jobId) const;
+
 	void cancel(int jobId);
 	void cancelAll();
 
 	State state(int jobId) const;
 	float progress(int jobId) const;
+
+	/*! The four stem buffers of a finished job (shared and immutable, so a caller
+	 *  can hand them straight to SampleClips).
+	 *
+	 *  A finished job's buffers are RETAINED ONLY WHILE THEY FIT the manager's
+	 *  bounds, MaxRetainedResults and DefaultResultRetentionBytes, and the newest
+	 *  result is always kept: past that, an older finished job gives its four
+	 *  buffers back, so a manager that outlives many splits does not grow with each
+	 *  of them. The job itself stays, and state(), progress(), error() and
+	 *  quality() answer for it exactly as before; this accessor then returns an
+	 *  empty StemSet, which is the same answer an unknown job id gets. A caller that
+	 *  wants its result collects it when state() reports Completed, which is when
+	 *  every consumer here does.
+	 */
 	StemSet result(int jobId) const;
+
 	QString error(int jobId) const;
 
 	// Number of jobs currently in Running or CancelRequested state. The manager
 	// guarantees this never exceeds 1 (single worker thread).
 	int runningJobCount() const;
+
+	/*! The bounds on the finished results the manager keeps for result(): at most
+	 *  MaxRetainedResults of them, holding at most DefaultResultRetentionBytes
+	 *  between them. The NEWEST result is always kept (a caller is about to
+	 *  collect it); older ones are kept, newest first, while both bounds hold and
+	 *  give their buffers back when they no longer do.
+	 *
+	 *  One job's result is four interleaved stereo float buffers, so a three-minute
+	 *  clip at 44.1 kHz is about 254 MB: with no bound a long-lived manager grew by
+	 *  that much for every split, for ever, even after the caller had collected the
+	 *  result. The byte ceiling is what bounds that case (two long clips' results,
+	 *  the newest one included); the count ceiling is what stops a run of small
+	 *  results from lingering, and 16 of them leaves every consumer here - the GUI's
+	 *  one job at a time, and a `stem.*` transcript that starts a handful of jobs
+	 *  before it materialises the first - far inside it. A job itself is never
+	 *  dropped: state(), progress(), error() and quality() keep answering for it, so
+	 *  a collected id does not turn into "no such job".
+	 */
+	static constexpr int MaxRetainedResults = 16;
+	static constexpr qint64 DefaultResultRetentionBytes = 512LL * 1024 * 1024;
 
 signals:
 	void jobStarted(int jobId);
@@ -167,6 +221,13 @@ private:
 	//! The provisioner step of runJob: false when it ended the job (the
 	//! terminal state and its signal are already published).
 	static bool provisionModel(const std::shared_ptr<SharedState>& state, const std::shared_ptr<Job>& job);
+	//! Everything a job needs before separating: its mix, then its model. False when it ended the job.
+	static bool prepareJob(const std::shared_ptr<SharedState>& state, const std::shared_ptr<Job>& job);
+	//! The loader step of runJob (submitFrom): false when it ended the job.
+	static bool loadMix(const std::shared_ptr<SharedState>& state, const std::shared_ptr<Job>& job);
+	//! Ends @a job as failed with @a error, on the worker.
+	static void failJob(const std::shared_ptr<SharedState>& state, const std::shared_ptr<Job>& job, const QString& error);
+	int enqueue(std::shared_ptr<Job> job);
 	//! The worker's signals: queued to this manager, dropped once it is destroyed.
 	static void emitJobStarted(const std::shared_ptr<SharedState>& state, int jobId);
 	static void emitJobProgress(const std::shared_ptr<SharedState>& state, int jobId, float fraction);

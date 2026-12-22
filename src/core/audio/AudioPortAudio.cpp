@@ -30,6 +30,7 @@
 #ifdef LMMS_HAVE_PORTAUDIO
 
 #include "AudioEngine.h"
+#include "AudioInputPath.h"
 #include "AudioPortAudio.h"
 #include "CrashReporter.h"
 
@@ -93,6 +94,30 @@ int maxChannels(const PaDeviceInfo* info, Direction direction)
 	return 0;
 }
 
+//! Tells AudioInputPath the capture state this backend ended up with, so that
+//! recordableChannelCount() follows the device PortAudio granted (as JACK and ALSA do).
+void publishCapture(const QString& device, int grantedChannels, double rate)
+{
+	if (grantedChannels > 0)
+	{
+		auto plan = lmms::AudioInputPath::configuredPlan();
+		plan.device = device;
+		lmms::AudioInputPath::publishOpen(plan, grantedChannels, static_cast<int>(rate), QStringLiteral("float"));
+		return;
+	}
+
+	const auto reason = device.isEmpty()
+		? QStringLiteral("no PortAudio input device is configured")
+		: QStringLiteral("PortAudio input device '%1' was not found").arg(device);
+	lmms::AudioInputPath::publishUnavailable(device, reason);
+}
+
+//! The capture could not be opened because PortAudio refused: its own text is the reason.
+void publishCaptureRefused(const QString& device, PaError error)
+{
+	lmms::AudioInputPath::publishUnavailable(device, QString::fromUtf8(Pa_GetErrorText(error)));
+}
+
 } // namespace
 
 namespace lmms {
@@ -103,6 +128,7 @@ AudioPortAudio::AudioPortAudio(bool& successful, AudioEngine* engine)
 	if (numDevices < 0)
 	{
 		std::cerr << "Pa_GetDeviceCount() failed: " << Pa_GetErrorText(numDevices) << '\n';
+		publishCaptureRefused(QString{}, numDevices);
 		successful = false;
 		return;
 	}
@@ -156,6 +182,7 @@ AudioPortAudio::AudioPortAudio(bool& successful, AudioEngine* engine)
 	if (err != paFormatIsSupported)
 	{
 		std::cerr << "Pa_IsFormatSupported() failed: " << Pa_GetErrorText(err) << '\n';
+		publishCaptureRefused(inputDeviceName, err);
 		successful = false;
 		return;
 	}
@@ -166,6 +193,7 @@ AudioPortAudio::AudioPortAudio(bool& successful, AudioEngine* engine)
 	if (err != paNoError)
 	{
 		std::cerr << "Pa_OpenStream() failed: " << Pa_GetErrorText(err) << '\n';
+		publishCaptureRefused(inputDeviceName, err);
 		successful = false;
 		return;
 	}
@@ -173,11 +201,17 @@ AudioPortAudio::AudioPortAudio(bool& successful, AudioEngine* engine)
 	successful = true;
 	setSampleRate(sampleRate);
 	setChannels(outputDeviceChannels);
+	// new-p10-491-port: an input-only stream (null output parameter) passes a null
+	// output buffer to the callback. Size the discard buffer here, off the audio
+	// thread, so the callback renders into it instead of dereferencing null.
+	m_inputOnly = outputParametersPtr == nullptr;
+	if (m_inputOnly) { m_discardOutput.assign(static_cast<std::size_t>(framesPerBuffer * outputDeviceChannels), 0.f); }
 	// R2.3: the input stream was opened and its block discarded; it now reaches the engine
 	// through the shared capture publisher.
 	m_inputChannels = inputParametersPtr != nullptr ? inputDeviceChannels : 0;
 	m_supportsCapture = m_inputChannels > 0;
 	if (m_supportsCapture) { prepareCapture(static_cast<f_cnt_t>(std::max<unsigned long>(framesPerBuffer, 1))); }
+	publishCapture(inputDeviceName, m_inputChannels, sampleRate);
 }
 
 f_cnt_t AudioPortAudio::inputLatencyFrames() const
@@ -196,6 +230,9 @@ AudioPortAudio::~AudioPortAudio()
 {
 	stopProcessing();
 	Pa_CloseStream(m_paStream);
+	// Only a capture that was published as open is closed here: a device that never opened
+	// keeps the reason it was refused for.
+	if (m_supportsCapture) { AudioInputPath::publishClosed(QStringLiteral("closed")); }
 }
 
 void AudioPortAudio::startProcessingImpl()
@@ -214,15 +251,20 @@ int AudioPortAudio::processCallback(const void* input, void* output, unsigned lo
 	crashreporter::installAlternateStackForCurrentThread();
 	const auto device = static_cast<AudioPortAudio*>(userData);
 	const auto channels = device->channels();
-	const auto outputBuffer = reinterpret_cast<float*>(output);
+	// new-p10-491-port: an input-only stream passes a null output buffer. Render into
+	// the pre-sized discard buffer instead, so the engine still advances and its
+	// capture staging is drained; nothing here allocates or can exceed the sizing.
+	const auto outputBuffer = output != nullptr ? reinterpret_cast<float*>(output) : device->m_discardOutput.data();
+	const auto outputSamples = output != nullptr ? frameCount * channels
+		: static_cast<unsigned long>(device->m_discardOutput.size());
 
 	if (!device->isRunning())
 	{
-		std::fill_n(outputBuffer, frameCount * channels, 0.f);
+		if (outputBuffer != nullptr) { std::fill_n(outputBuffer, outputSamples, 0.f); }
 		return paComplete;
 	}
 
-	device->audioEngine()->renderNextBuffer({outputBuffer, channels, frameCount});
+	device->audioEngine()->renderNextBuffer({outputBuffer, channels, static_cast<f_cnt_t>(frameCount)});
 	// After the render, as JACK does: this block is read by the next one (the staging term
 	// AudioEngine::recordingLatencyFrames counts).
 	if (input != nullptr && device->m_inputChannels > 0)

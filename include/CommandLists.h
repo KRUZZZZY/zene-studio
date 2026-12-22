@@ -92,6 +92,11 @@ LMMS_EXPORT ListSpec renderQueue();
 LMMS_EXPORT ListSpec backgroundTasks();
 //! L12 (WF-045): the project's subprojects - render one again, open its file; add one.
 LMMS_EXPORT ListSpec subprojects();
+//! 0.5.0 L12 (Q050-317.1): a mastering document's release sequence - the songs in release order, each
+//! with its processing, fades and gap; add one, edit one, move one, remove one (mastering.song_*).
+LMMS_EXPORT ListSpec masteringSequence();
+//! The last completed mastering run's candidates (mastering.get_state's `candidates`): read-only, no actions.
+LMMS_EXPORT ListSpec masteringReport();
 //! L12 (WF-032): the project's alternatives - switch to one, remove one; keep the session as a new one.
 LMMS_EXPORT ListSpec alternatives();
 
@@ -115,15 +120,18 @@ LMMS_EXPORT ListSpec settingsPresets();
 LMMS_EXPORT ListSpec outputBuses(const QString& track);
 //! MX-114: its MIDI parts (a key/velocity zone sent on one MIDI channel) - edit one in place, remove one, add one.
 LMMS_EXPORT ListSpec midiParts(const QString& track);
-//! MX-112: its layer rack's key/velocity zones (which layers a note plays on) - remove one, add one. The layers
-//! themselves are LayerRackPanel's.
+//! MX-112: its layer rack's key/velocity zones (which layers a note plays on) - edit one's key and velocity
+//! ranges in place, remove one, add one. The layers themselves are LayerRackPanel's.
 LMMS_EXPORT ListSpec layerZones(const QString& track);
-//! MX-120: the modulators, each with its source and whether it is per-voice - make one per-voice on the track's notes
-//! (or not), bind one to a parameter of the track's instrument, remove one; create a new one.
+//! MX-120: this track's modulators, each with its source and whether it is per-voice - make one per-voice on the
+//! track's notes (or not), bind one to a parameter of the track's instrument, remove one; create a new one. The
+//! modulation layer is the song's, so the dialog scopes it by source.trigger (new-p9-197): only modulators
+//! following this track show; an unbound or another track's modulator stays in the Modulators panel.
 LMMS_EXPORT ListSpec voiceModulators(const QString& track);
-//! MX-120: every modulation assignment (a modulator driving a parameter) with its depth and, for a per-voice
-//! modulator, how each note is driven ('voice_mode') - change a depth, remove one; bind a parameter of the track's
-//! instrument. The modulation layer is the song's, so it lists every track's assignments ('track' says whose).
+//! MX-120: this track's modulation assignments (a modulator driving one of its instrument's parameters) with its
+//! depth and, for a per-voice modulator, how each note is driven ('voice_mode') - change a depth, remove one;
+//! bind a parameter of the track's instrument. Scoped by the route's 'track' (new-p9-197): a mixer-channel
+//! route names no track and does not show here.
 LMMS_EXPORT ListSpec modulationAssignments(const QString& track);
 
 } // namespace CommandLists

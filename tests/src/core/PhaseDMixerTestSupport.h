@@ -48,6 +48,7 @@
 #include "Controller.h"
 #include "Effect.h"
 #include "EffectChain.h"
+#include "EffectControls.h"
 #include "Engine.h"
 #include "Mixer.h"
 #include "Plugin.h"
@@ -445,6 +446,22 @@ private:
 	int m_keyedBlocks = 0;
 };
 
+//! The empty controls object a test double owns so that Effect::loadSettings
+//! (which dereferences controls() unconditionally) can run on it. Cluster
+//! new-p15-35-port: the latency-undo regression test restores a device's
+//! saved state in place through the journal, which is the one path that
+//! calls loadSettings on a live double.
+class EmptyTestControls : public EffectControls
+{
+public:
+	explicit EmptyTestControls(Effect* effect) : EffectControls(effect) {}
+	int controlCount() override { return 0; }
+	gui::EffectControlDialog* createView() override { return nullptr; }
+	QString nodeName() const override { return QStringLiteral("emptytestcontrols"); }
+	void saveSettings(QDomDocument&, QDomElement&) override {}
+	void loadSettings(const QDomElement&) override {}
+};
+
 //! Pure integer stereo delay that reports its latency to the host (task #605).
 //! `reportedLatencyFrames` may differ from the true DSP delay: the same effect
 //! then acts as the causal control for PDC, because under-reporting is exactly
@@ -457,11 +474,12 @@ public:
 		m_delay(delayFrames),
 		m_reported(reportedLatencyFrames >= 0 ? reportedLatencyFrames : delayFrames),
 		m_ring(static_cast<std::size_t>(std::max(delayFrames, 0)) + periodFrames(), SampleFrame{}),
-		m_write(0)
+		m_write(0),
+		m_controls(this)
 	{
 	}
 
-	EffectControls* controls() override { return nullptr; }
+	EffectControls* controls() override { return &m_controls; }
 
 	int latencyFrames() const override { return m_reported; }
 	int trueDelayFrames() const { return m_delay; }
@@ -498,6 +516,7 @@ private:
 	int m_reported;
 	std::vector<SampleFrame> m_ring;
 	std::size_t m_write;
+	EmptyTestControls m_controls;
 };
 
 //! Records the sample-exact difference between the audio it processes (the

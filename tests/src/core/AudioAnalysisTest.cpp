@@ -48,6 +48,7 @@
 #include "fft_helpers.h"
 #include "fft_helpers.h"
 #include "PitchTrack.h"
+#include "PitchTrackCmndBoundary.h"
 #include "SampleBuffer.h"
 #include "SampleClip.h"
 #include "SampleTrack.h"
@@ -139,18 +140,20 @@ bool installPublishHook(Analyser& analyser, PublishRead* read)
 
 } // namespace
 
-void* operator new(std::size_t size)
+// Out of line: MinGW inlines them otherwise, and GCC then takes malloc and delete for a mismatched pair.
+[[gnu::noinline]] void* operator new(std::size_t size)
 {
 	if (g_trackLargestAllocation && size > g_largestAllocation) { g_largestAllocation = size; }
-	if (void* ptr = std::malloc(size != 0 ? size : 1)) { return ptr; }
+	const std::size_t tail = g_fillAllocationTail ? AllocationTail : 0;
+	if (void* ptr = std::malloc(size + tail != 0 ? size + tail : 1)) { std::fill_n(static_cast<unsigned char*>(ptr) + size, tail, g_tailByte); return ptr; }
 	throw std::bad_alloc();
 }
 
-void* operator new[](std::size_t size) { return ::operator new(size); }
-void operator delete(void* ptr) noexcept { std::free(ptr); }
-void operator delete[](void* ptr) noexcept { std::free(ptr); }
-void operator delete(void* ptr, std::size_t) noexcept { std::free(ptr); }
-void operator delete[](void* ptr, std::size_t) noexcept { std::free(ptr); }
+[[gnu::noinline]] void* operator new[](std::size_t size) { return ::operator new(size); }
+[[gnu::noinline]] void operator delete(void* ptr) noexcept { std::free(ptr); }
+[[gnu::noinline]] void operator delete[](void* ptr) noexcept { std::free(ptr); }
+[[gnu::noinline]] void operator delete(void* ptr, std::size_t) noexcept { std::free(ptr); }
+[[gnu::noinline]] void operator delete[](void* ptr, std::size_t) noexcept { std::free(ptr); }
 
 namespace
 {
@@ -228,6 +231,8 @@ private slots:
 		}
 	}
 
+	void pitchNeverReadsPastItsCmndVector() { checkPitchNeverReadsPastCmnd(); }
+
 	void aHeldToneIsOneNote()
 	{
 		const std::vector<float> a3 = tone(220.0, 44100, 1.0);
@@ -241,12 +246,16 @@ private slots:
 	void rejectsShortCosineSumWindows()
 	{
 		constexpr FFTWindow windows[] = {FFTWindow::BlackmanHarris, FFTWindow::Hamming, FFTWindow::Hanning};
-		float sample = 1.0f;
+		float samples[2] = {1.0f, 1.0f};
 		for (const FFTWindow window : windows)
 		{
-			QCOMPARE(precomputeWindow(&sample, 0, window), -1);
-			QCOMPARE(precomputeWindow(&sample, 1, window), -1);
+			QCOMPARE(precomputeWindow(samples, 0, window), -1);
+			QCOMPARE(precomputeWindow(samples, 1, window), -1);
 		}
+		// a two-sample Hann window is {0, 0}, so its sum is rounding noise, not a gain
+		QCOMPARE(precomputeWindow(samples, 2, FFTWindow::Hanning), -1);
+		QVERIFY(std::isfinite(samples[0]) && std::isfinite(samples[1]));
+		QCOMPARE(precomputeWindow(samples, 2, FFTWindow::Hamming), 0);
 	}
 
 	void aNoteStartsNearItsAudioOnset()

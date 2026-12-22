@@ -102,13 +102,16 @@ void collectLog(struct aafLog* log, void*, int, int type, const char*, const cha
 	LOG_BUFFER_RESET(log);
 }
 
-//! One walk's state: the library context, the destination and the essence -> file map.
+//! One walk's state: the library context, the destination and the essence -> file and missing maps.
 struct Walk
 {
 	AAF_Iface* aafi = nullptr;
 	AafModel* model = nullptr;
 	AafLossReport* loss = nullptr;
 	QHash<const aafiAudioEssenceFile*, QString> files;
+	//! Whether each essence has no usable file (its AafMedia::missing): embedded essence whose extraction
+	//! was requested and failed counts; a dry run's embedded essence (it would be extracted) does not.
+	QHash<const aafiAudioEssenceFile*, bool> essenceMissing;
 
 	qint64 frames(aafPosition_t value, const aafRational_t* rate) const
 	{
@@ -159,6 +162,7 @@ void readMedia(Walk& walk, const AafReadOptions& options)
 		entry.sampleRate = static_cast<int>(essence->samplerate);
 		resolveEssence(walk, essence, options, &entry);
 		walk.files.insert(essence, entry.path);
+		walk.essenceMissing.insert(essence, entry.missing);
 		walk.model->media.append(entry);
 	}
 }
@@ -206,7 +210,12 @@ void readSource(Walk& walk, const aafiAudioClip* source, AafClip* clip)
 	clip->mediaName = text(pointer->essenceFile->unique_name);
 	clip->sourcePath = walk.files.value(pointer->essenceFile);
 	if (clip->name.isEmpty()) { clip->name = text(pointer->essenceFile->name); }
-	if (clip->sourcePath.isEmpty() && !pointer->essenceFile->is_embedded) { walk.loss->missingMediaClips++; }
+	// By the essence's missing flag, not its embeddedness: embedded essence whose extraction was requested
+	// and failed IS missing, while a dry run's embedded essence (it would be extracted) is not. The
+	// fallback keeps the old rule for an essence readMedia never listed (none in a composed read).
+	const bool sourceMissing = walk.essenceMissing.value(pointer->essenceFile,
+		clip->sourcePath.isEmpty() && !pointer->essenceFile->is_embedded);
+	if (sourceMissing) { walk.loss->missingMediaClips++; }
 }
 
 AafClip readClip(Walk& walk, aafiTimelineItem* item, aafiAudioClip* source, const aafRational_t* rate)

@@ -40,10 +40,10 @@ namespace
 constexpr quint32 PmpLifetimeS = 7200;
 constexpr quint32 UpnpLeaseS = 3600;
 
-//! The first up, non-loopback IPv4 address, preferring a private one (the LAN side of a home router).
+//! The preferred up, non-loopback IPv4 address (the LAN side of a home router); see preferredLanAddress().
 QHostAddress firstLanInterfaceAddress()
 {
-	QHostAddress fallback;
+	QList<QHostAddress> candidates;
 	for (const QNetworkInterface& iface : QNetworkInterface::allInterfaces())
 	{
 		const auto flags = iface.flags();
@@ -52,11 +52,10 @@ QHostAddress firstLanInterfaceAddress()
 		{
 			const QHostAddress ip = entry.ip();
 			if (ip.protocol() != QAbstractSocket::IPv4Protocol || ip.isLoopback()) { continue; }
-			if (!isPublicIPv4(ip)) { return ip; }
-			if (fallback.isNull()) { fallback = ip; }
+			candidates.append(ip);
 		}
 	}
-	return fallback;
+	return preferredLanAddress(candidates);
 }
 
 } // namespace
@@ -200,7 +199,10 @@ void PortMapping::succeed(const MappingResult& result)
 
 void PortMapping::renew()
 {
-	// The same request again extends the lease (RFC 6886 3.3; UPnP replaces its own entry).
+	// The same request again extends the lease (RFC 6886 3.3; UPnP replaces its own entry). Asking the router is a
+	// request in flight like the first one, so busy says so until the mapper answers - or its fallback does, or stop()
+	// cancels it.
+	m_busy = true;
 	if (m_result.method == QLatin1String("upnp")) { m_upnp->map(m_internal, m_result.externalPort, UpnpLeaseS, m_local); }
 	else { m_pmp->map(m_internal, m_result.externalPort, PmpLifetimeS); }
 }

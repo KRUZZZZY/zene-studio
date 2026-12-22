@@ -31,6 +31,7 @@
 #include "AutomationTrack.h"
 #include "ControlAutomationSupport.h"
 #include "ControlDeviceSupport.h"
+#include "ControlEdit.h"
 #include "ControlRegistry.h"
 #include "Engine.h"
 #include "InstrumentTrack.h"
@@ -50,20 +51,7 @@ using control::AutomationParameter;
 
 QString trackTypeName(Track::Type type)
 {
-	switch (type)
-	{
-		case Track::Type::Instrument: return QStringLiteral("instrument");
-		case Track::Type::Pattern: return QStringLiteral("pattern");
-		case Track::Type::Sample: return QStringLiteral("sample");
-		case Track::Type::Event: return QStringLiteral("event");
-		case Track::Type::Video: return QStringLiteral("video");
-		case Track::Type::Automation: return QStringLiteral("automation");
-		case Track::Type::HiddenAutomation: return QStringLiteral("hidden_automation");
-		// A folder track (owner items 3+20+21).
-		case Track::Type::Folder: return QStringLiteral("folder");
-		case Track::Type::Count: break;
-	}
-	return QStringLiteral("unknown");
+	return control::trackTypeNameOf(type);
 }
 
 //! The parameters of one song track, honouring the automated_only filter.
@@ -166,6 +154,10 @@ ControlResult automationGetState(const QJsonObject& args)
  * spelling function this handler parses (control::automationModeName), so a set
  * can be observed and not only issued.
  */
+
+void recordModeStep(const QString& track, const QString& parameterId, AutomatableModel::AutomationMode before,
+	AutomatableModel::AutomationMode after);
+
 ControlResult automationModeSet(const QJsonObject& args)
 {
 	ControlTarget target;
@@ -213,6 +205,10 @@ ControlResult automationModeSet(const QJsonObject& args)
 
 	const QString before = control::automationModeName(parameter.model->automationMode());
 	const bool changed = before != modeName;
+	// Rune W2: the change emitted project_changed but left no undo step, so a client's history and the engine's
+	// disagreed. The mode is runtime state (not saved), so - as clip.set_record's flag - it is an action step that
+	// finds the parameter again by its address. A request for the mode in force changes nothing and records nothing.
+	if (changed) { recordModeStep(target.id, parameter.id(), parameter.model->automationMode(), mode); }
 	parameter.model->setAutomationMode(mode);
 
 	QJsonObject result;
@@ -222,6 +218,24 @@ ControlResult automationModeSet(const QJsonObject& args)
 	result.insert(QStringLiteral("mode_before"), before);
 	result.insert(QStringLiteral("changed"), changed);
 	return ControlResult::success(result);
+}
+
+//! Sets the automation mode of the parameter at @a track / @a parameter, if it is still there.
+void applyAutomationMode(const QString& track, const QString& parameterId, AutomatableModel::AutomationMode mode)
+{
+	ControlTarget target;
+	AutomationParameter parameter;
+	ControlResult ignored;
+	if (!resolveControlTarget(track, &target, &ignored)) { return; }
+	if (!control::findAutomationParameter(target, parameterId, &parameter, &ignored)) { return; }
+	parameter.model->setAutomationMode(mode);
+}
+
+void recordModeStep(const QString& track, const QString& parameterId, AutomatableModel::AutomationMode before,
+	AutomatableModel::AutomationMode after)
+{
+	control::addUndoStep([track, parameterId, before] { applyAutomationMode(track, parameterId, before); },
+		[track, parameterId, after] { applyAutomationMode(track, parameterId, after); });
 }
 
 /*! automation.record_mode_set - set a parameter's automation CLIP record flag.
@@ -326,8 +340,9 @@ void registerAutomationCommands(ControlRegistry& registry)
 			"curve - the manual value stands and nothing is written), read (follow the curve, "
 			"never write), touch (write while the control is held, then return to reading), "
 			"latch (write from the first touch until the transport run ends), or write (overwrite "
-			"the pass while the transport runs). The mode is runtime state: not persisted and not "
-			"journalled, so it has no undo. automation.get_state reports each parameter's mode, so "
+			"the pass while the transport runs). The mode is runtime state: not persisted, but a change is "
+			"one undo step (an action step that sets the mode back; a request for the mode in force records "
+			"nothing). automation.get_state reports each parameter's mode, so "
 			"the change can be observed and not only issued.");
 		cmd.argsSchema = control::objectSchema({
 			{QStringLiteral("track"), control::stringProperty()},

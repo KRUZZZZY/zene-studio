@@ -46,6 +46,12 @@ namespace
 //! The organiser key a call names ('key', or the 'device' dev-<n> resolved), with the device's name.
 bool namedKey(const QJsonObject& args, QString* key, QString* name, ControlResult* error)
 {
+	// One device per call: with both, 'key' used to win and the device the caller named was silently ignored.
+	if (args.contains(QStringLiteral("key")) && args.contains(QStringLiteral("device")))
+	{
+		*error = ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("name one device: 'device' (dev-<n>) or 'key', not both"));
+		return false;
+	}
 	if (!args.contains(QStringLiteral("key")) && !args.contains(QStringLiteral("device")))
 	{
 		*error = ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("name the device: 'device' (dev-<n>) or 'key'"));
@@ -83,12 +89,16 @@ ControlResult organise(const QJsonObject& args)
 	after.hidden = args.value(QStringLiteral("hidden")).toBool(after.hidden);
 	after.folder = args.value(QStringLiteral("folder")).toString(after.folder).trimmed();
 	if (!name.isEmpty()) { after.name = name; }
-	const bool changed = after.favourite != before.favourite || after.hidden != before.hidden || after.folder != before.folder;
+	// A refreshed name on a stored entry changes the persisted JSON, so it is a real change with
+	// an undo step. On a default entry setEntry stores nothing (the entry is removed), so a
+	// name-only refresh there changes no stored value and must not shadow the edit under it.
+	const bool changed = after.favourite != before.favourite || after.hidden != before.hidden || after.folder != before.folder
+		|| (after.name != before.name && !after.isDefault());
 	pluginorganiser::setEntry(key, after);
 	// Only a real change is an undo step (review L10-L03-L02-1 #10): a no-op must not shadow the edit under it.
 	if (changed) { addUndoStep([key, before]() { pluginorganiser::setEntry(key, before); }, [key, after]() { pluginorganiser::setEntry(key, after); }); }
 	QJsonObject result = pluginorganiser::toJson(key, after);
-	if (!changed) { return ControlResult::success(result); }  // the name alone is the device's own, refreshed: no edit to claim
+	if (!changed) { return ControlResult::success(result); }
 	result.insert(QStringLiteral("__transaction"), transactionPayload(pluginorganiser::toJson(key, before), QStringLiteral("control.undo"), {},
 		true, QStringLiteral("action checkpoint: the recorded undo step writes the device's previous entry back")));
 	return ControlResult::success(result);

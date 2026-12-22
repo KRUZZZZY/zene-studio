@@ -30,6 +30,7 @@
 
 #include <QtTest>
 
+#include <QApplication>
 #include <QCoreApplication>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -37,6 +38,11 @@
 #include <QMenuBar>
 #include <QTemporaryDir>
 #include <QToolButton>
+#include <QWindow>
+
+#include <functional>
+#include <limits>
+#include <utility>
 
 #include "ControlRegistry.h"
 #include "DesignTokens.h"
@@ -90,6 +96,29 @@ bool transportPlaying()
 	return run(QStringLiteral("transport.get_state")).result.value(QStringLiteral("playing")).toBool();
 }
 
+//! Move perform's selection to @a scene the way its keys do (the window keeps the selection itself; no setter).
+void selectScene(PerformView* view, int scene)
+{
+	while (view->selectedScene() > scene) { view->performKey(Qt::Key_Up); }
+	while (view->selectedScene() < scene) { view->performKey(Qt::Key_Down); }
+}
+
+//! window.screenshot of the perform window when the run asks for one (PERFORM_SCREENSHOT names the file), so the
+//! state a pressed key leaves can be looked at; true when the run wanted none or the window was rendered - and the
+//! rendered window is this one, which its size tells apart from the main window's.
+bool captureWindow(PerformView* view)
+{
+	const QString path = qEnvironmentVariable("PERFORM_SCREENSHOT");
+	if (path.isEmpty()) { return true; }
+	view->show();
+	view->raise();
+	view->activateWindow();
+	const ControlResult shot = run(QStringLiteral("window.screenshot"),
+		{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("active")}});
+	return shot.ok && shot.result.value(QStringLiteral("width")).toInt() == view->width()
+		&& shot.result.value(QStringLiteral("height")).toInt() == view->height();
+}
+
 //! Open the setlist's song @a to (an index) at @a path, edit it (unsaved) and play it; false when that did not happen.
 bool openUnsavedAndPlaying(int to, const QString& path)
 {
@@ -125,6 +154,34 @@ QJsonObject cell(int track, int scene, const QString& name)
 {
 	return {{QStringLiteral("track"), track}, {QStringLiteral("scene"), scene}, {QStringLiteral("type"), QStringLiteral("audio")},
 		{QStringLiteral("source"), name + QStringLiteral(".wav")}, {QStringLiteral("name"), name}};
+}
+
+//! Replaces one registered command handler while leaving the rest of the registry ready.
+class CommandHandlerOverride
+{
+public:
+	CommandHandlerOverride(const QString& id, std::function<ControlResult(const QJsonObject&)> handler) :
+		m_command(const_cast<ControlCommand*>(ControlRegistry::instance()->command(id))),
+		m_handler(m_command->handler)
+	{
+		m_command->handler = std::move(handler);
+	}
+
+	~CommandHandlerOverride() { m_command->handler = m_handler; }
+
+private:
+	ControlCommand* m_command;
+	std::function<ControlResult(const QJsonObject&)> m_handler;
+};
+
+ControlResult failedLearn(const QJsonObject&)
+{
+	return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("no controller is connected (session.bindings_connect)"));
+}
+
+ControlResult successfulLearn(const QJsonObject& args)
+{
+	return ControlResult::success({{QStringLiteral("learning"), args}});
 }
 
 } // namespace
@@ -260,6 +317,41 @@ private slots:
 		view->hide();
 	}
 
+	//! A REFUSED launch is reported and the selection stays where it was, so the window does not move on to a scene
+	//! that never started; the next Enter launches the scene the refusal left selected, and then selects the next.
+	void aRefusedLaunchKeepsTheSelection()
+	{
+		PerformView* view = PerformView::instance(true);
+		view->show();
+		QVERIFY(QTest::qWaitForWindowExposed(view));
+		view->performKey(Qt::Key_Escape);  // nothing playing, whatever the test before left
+		QTRY_COMPARE_WITH_TIMEOUT(playingScene(0), -1, 3000);
+		selectScene(view, 1);
+		view->refresh();
+		QCOMPARE(view->nextSceneText(), QStringLiteral("Next: Drop"));
+
+		const QString failureMessage = QStringLiteral("injected session.launch_scene failure");
+		{
+			CommandHandlerOverride failure(QStringLiteral("session.launch_scene"), [failureMessage](const QJsonObject&) {
+				return ControlResult::failure(ControlErrorKind::Refused, failureMessage);
+			});
+			QTest::keyClick(view, Qt::Key_Return);
+		}
+
+		QCOMPARE(view->selectedScene(), 1);
+		QCOMPARE(view->nextSceneText(), QStringLiteral("Next: Drop"));
+		QVERIFY2(view->statusLine().contains(failureMessage), qPrintable(view->statusLine()));
+		QCOMPARE(playingScene(0), -1);  // and the refused press launched nothing
+		QVERIFY2(captureWindow(view), "window.screenshot did not render the perform window");
+		// The real command is back: Enter launches the scene the refusal left selected, and only then moves on.
+		QTest::keyClick(view, Qt::Key_Return);
+		QTRY_COMPARE_WITH_TIMEOUT(playingScene(0), 1, 3000);
+		QCOMPARE(view->selectedScene(), 2);
+		view->performKey(Qt::Key_Escape);
+		QTRY_COMPARE_WITH_TIMEOUT(playingScene(0), -1, 3000);
+		view->hide();
+	}
+
 	//! The tempo is shown, and its buttons are transport.set_tempo steps that control.undo takes back.
 	void theTempoButtonsAreUndoableSteps()
 	{
@@ -281,6 +373,110 @@ private slots:
 		QCOMPARE(run(QStringLiteral("transport.get_state")).result.value(QStringLiteral("tempo")).toInt(), 119);
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QTest::qWait(50);
+	}
+
+	//! A failed transport read leaves the last valid transport display and reports the read refusal.
+	void failedTransportStateReadKeepsLastKnownState()
+	{
+		PerformView* view = PerformView::instance(true);
+		QVERIFY(run(QStringLiteral("transport.set_tempo"), {{QStringLiteral("bpm"), 120}}).ok);
+		QVERIFY(run(QStringLiteral("transport.seek"), {{QStringLiteral("ticks"), 48}}).ok);
+		view->refresh();
+		const QString tempo = view->tempoText();
+		const QString position = view->positionText();
+		const bool playing = view->playButton()->isChecked();
+
+		const QString failureMessage = QStringLiteral("injected transport.get_state failure");
+		{
+			CommandHandlerOverride failure(QStringLiteral("transport.get_state"), [failureMessage](const QJsonObject&) {
+				return ControlResult::failure(ControlErrorKind::Refused, failureMessage);
+			});
+			view->refresh();
+		}
+
+		QCOMPARE(view->tempoText(), tempo);
+		QCOMPARE(view->positionText(), position);
+		QCOMPARE(view->playButton()->isChecked(), playing);
+		QVERIFY2(view->statusLine().contains(failureMessage), qPrintable(view->statusLine()));
+	}
+
+	//! A failed session state read keeps the grid and reports that read's error even while siblings succeed.
+	void failedSessionStateReadKeepsGridAndShowsError()
+	{
+		PerformView* view = PerformView::instance(true);
+		view->refresh();
+		const int scenes = view->sceneButtonCount();
+		const QString intro = view->sceneButton(0)->text();
+		const QString column = view->columnText(0);
+		const QString failureMessage = QStringLiteral("injected session.get_state failure");
+		{
+			CommandHandlerOverride failure(QStringLiteral("session.get_state"), [failureMessage](const QJsonObject&) {
+				return ControlResult::failure(ControlErrorKind::Refused, failureMessage);
+			});
+			view->refresh();
+		}
+
+		QCOMPARE(view->sceneButtonCount(), scenes);
+		QCOMPARE(view->sceneButton(0)->text(), intro);
+		QCOMPARE(view->columnText(0), column);
+		QVERIFY2(view->statusLine().contains(failureMessage), qPrintable(view->statusLine()));
+	}
+
+	//! A failed direct setlist read keeps its last valid labels and navigation availability.
+	void failedSetlistReadKeepsLastKnownSetlist()
+	{
+		PerformView* view = PerformView::instance(true);
+		struct RestoreSetlist
+		{
+			~RestoreSetlist() { run(QStringLiteral("session.setlist"), {{QStringLiteral("items"), QJsonArray{}}}); }
+		} restore;
+		QVERIFY(run(QStringLiteral("session.setlist"), {{QStringLiteral("items"),
+			QJsonArray{m_dir.filePath(QStringLiteral("first.mmpz")), m_dir.filePath(QStringLiteral("second.mmpz"))}}}).ok);
+		view->refreshSetlist();
+		const QString song = view->songText();
+		const QString nextSong = view->nextSongText();
+		const bool nextEnabled = view->nextSongButton()->isEnabled();
+		const bool previousEnabled = view->previousSongButton()->isEnabled();
+		QVERIFY(nextEnabled);
+		const QString failureMessage = QStringLiteral("injected session.setlist failure");
+		{
+			CommandHandlerOverride failure(QStringLiteral("session.setlist"), [failureMessage](const QJsonObject&) {
+				return ControlResult::failure(ControlErrorKind::Refused, failureMessage);
+			});
+			view->nextSongButton()->click();
+			QVERIFY2(view->statusLine().contains(failureMessage), qPrintable(view->statusLine()));
+			view->refreshSetlist();
+		}
+
+		QCOMPARE(view->songText(), song);
+		QCOMPARE(view->nextSongText(), nextSong);
+		QCOMPARE(view->nextSongButton()->isEnabled(), nextEnabled);
+		QCOMPARE(view->previousSongButton()->isEnabled(), previousEnabled);
+		QVERIFY2(view->statusLine().contains(failureMessage), qPrintable(view->statusLine()));
+	}
+
+	//! The largest transport tick and the one-tick boundary render a 64-bit bar number.
+	void displayedBarDoesNotOverflowAtMaxTicks()
+	{
+		PerformView* view = PerformView::instance(true);
+		QVERIFY(run(QStringLiteral("transport.seek"), {{QStringLiteral("ticks"), std::numeric_limits<int>::max()}}).ok);
+		struct RestoreTransport
+		{
+			~RestoreTransport() { run(QStringLiteral("transport.seek"), {{QStringLiteral("ticks"), 0}}); }
+		} restore;
+		const auto original = ControlRegistry::instance()->command(QStringLiteral("session.get_state"))->handler;
+		CommandHandlerOverride ticksPerBarOverride(QStringLiteral("session.get_state"), [original](const QJsonObject& args) {
+			ControlResult state = original(args);
+			if (state.ok)
+			{
+				QJsonObject launch = state.result.value(QStringLiteral("launch")).toObject();
+				launch.insert(QStringLiteral("ticks_per_bar"), 1);
+				state.result.insert(QStringLiteral("launch"), launch);
+			}
+			return state;
+		});
+		view->refresh();
+		QCOMPARE(view->positionText(), QStringLiteral("Bar 2147483648 · Beat 1"));
 	}
 
 	//! The setlist's song and the next one, from session.setlist; the song buttons follow where the set stands.
@@ -355,11 +551,11 @@ private slots:
 		view->learnButton()->setChecked(true);
 		QTest::mouseClick(view->sceneButton(1), Qt::LeftButton);
 		QVERIFY2(view->statusLine().contains(QStringLiteral("no controller")), qPrintable(view->statusLine()));
-		QVERIFY(!view->learnButton()->isChecked());
+		QVERIFY(view->learnButton()->isChecked());  // a refused learn stays armed, so the press can be retried
 		QCOMPARE(playingScene(0), -1);  // a press while learning launches nothing
 		LaunchBindings* bindings = LaunchBindings::connect(QString(), QString());
-		view->learnButton()->setChecked(true);
 		QTest::mouseClick(view->sceneButton(1), Qt::LeftButton);
+		QVERIFY(!view->learnButton()->isChecked());  // a successful learn request disarms
 		QVERIFY(view->statusLine().contains(QStringLiteral("Drop")));
 		bindings->applyNote(LaunchNote{0, 64, true});
 		QCOMPARE(LaunchBindings::bindings().size(), 1);
@@ -370,6 +566,63 @@ private slots:
 		QVERIFY(run(QStringLiteral("control.undo")).ok);  // the binding is one undo step
 		QVERIFY(LaunchBindings::bindings().isEmpty());
 		LaunchBindings::disconnect();
+	}
+
+	//! A refused session.bind_learn keeps Learn MIDI armed on both the scene and the Stop All paths, so
+	//! the next press retries the binding instead of launching or stopping; a successful request disarms.
+	void failedLearnKeepsMIDIArmForSceneAndStopAll()
+	{
+		PerformView* view = PerformView::instance(true);
+		view->show();
+		view->refresh();
+		view->learnButton()->setChecked(true);
+		{
+			CommandHandlerOverride failure(QStringLiteral("session.bind_learn"), failedLearn);
+			QTest::mouseClick(view->sceneButton(1), Qt::LeftButton);
+			QVERIFY2(view->statusLine().contains(QStringLiteral("no controller")), qPrintable(view->statusLine()));
+			QVERIFY(view->learnButton()->isChecked());
+			QCOMPARE(playingScene(0), -1);  // the refused press launched nothing
+			// Proof capture, off by default: ZENE_PROOF_SCREENSHOT=<absolute .png> writes this window after
+			// the refused press, through window.screenshot with Perform active (the same handler the socket uses).
+			if (const QString shot = qEnvironmentVariable("ZENE_PROOF_SCREENSHOT"); !shot.isEmpty())
+			{
+				QWidget* mainWindow = getGUI()->mainWindow();
+				mainWindow->hide();  // window.screenshot 'active' must name this view, not the main window behind it
+				view->hide();
+				view->show();
+				view->raise();
+				view->activateWindow();
+				if (QWindow* handle = view->windowHandle()) { handle->requestActivate(); }
+				view->learnButton()->setFocus();
+				QCoreApplication::processEvents();
+				QVERIFY(QTest::qWaitForWindowActive(view));
+				QWidget* active = QApplication::activeWindow();
+				QVERIFY2(active == view, qPrintable(QStringLiteral("active=%1 viewActive=%2").arg(active != nullptr ? active->objectName() : QStringLiteral("null"))
+					.arg(view->isActiveWindow())));
+				const ControlResult saved = runShown(QStringLiteral("window.screenshot"),
+					{{QStringLiteral("path"), shot}, {QStringLiteral("window"), QStringLiteral("active")}});
+				mainWindow->show();
+				QVERIFY2(saved.ok, qPrintable(saved.errorMessage));
+			}
+			QTest::mouseClick(view->stopAllButton(), Qt::LeftButton);
+			QVERIFY2(view->statusLine().contains(QStringLiteral("no controller")), qPrintable(view->statusLine()));
+			QVERIFY(view->learnButton()->isChecked());
+		}
+		QCOMPARE(playingScene(0), -1);
+		{
+			CommandHandlerOverride success(QStringLiteral("session.bind_learn"), successfulLearn);
+			QTest::mouseClick(view->sceneButton(1), Qt::LeftButton);
+		}
+		QVERIFY(!view->learnButton()->isChecked());
+		QVERIFY2(view->statusLine().contains(QStringLiteral("Drop")), qPrintable(view->statusLine()));
+		view->learnButton()->setChecked(true);
+		{
+			CommandHandlerOverride success(QStringLiteral("session.bind_learn"), successfulLearn);
+			QTest::mouseClick(view->stopAllButton(), Qt::LeftButton);
+		}
+		QVERIFY(!view->learnButton()->isChecked());
+		QVERIFY2(view->statusLine().contains(QStringLiteral("Stop All")), qPrintable(view->statusLine()));
+		view->hide();
 	}
 
 	//! Every button runs a command and says which (the agent-surface rule TakeLanesPanelTest holds panels to).

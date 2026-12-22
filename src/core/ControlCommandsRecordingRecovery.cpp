@@ -44,10 +44,15 @@
 #include <QJsonObject>
 #include <QString>
 
+#include "AudioEngine.h"
 #include "ControlEdit.h"
 #include "ControlRecordingSupport.h"
+#include "ControlReversibility.h"
 #include "ControlRegistry.h"
+#include "Engine.h"
+#include "MultiTrackRecorder.h"
 #include "RecordingJournal.h"
+#include "TrackRecorder.h"
 
 namespace lmms
 {
@@ -88,6 +93,16 @@ ControlResult recoveryGetState(const QJsonObject& args)
 // ---------------------------------------------------------------------------
 // record.recovery_restore
 // ---------------------------------------------------------------------------
+
+//! An undo / redo step's journal write. The step callbacks are void, so a side file that cannot be written
+//! is reported through recordActionRestoreFailure and control.undo answers a typed Refused instead of "undone".
+void restoreJournalOrReport(const QString& journalPath, const TakeJournal& journal)
+{
+	if (write(journalPath, journal)) { return; }
+	recordActionRestoreFailure(QStringLiteral("record.recovery_restore: could not rewrite the recording journal %1")
+		.arg(journalPath));
+}
+
 ControlResult recoveryRestore(const QJsonObject& args)
 {
 	TakeJournal journal;
@@ -101,18 +116,22 @@ ControlResult recoveryRestore(const QJsonObject& args)
 	}
 
 	const QJsonObject before = takeJson(journal);
+	const TakeJournal offered = journal;
 	journal.state = QStringLiteral("restored");
-	if (!write(journalPathFor(journal.takePath), journal))
+	const QString journalPath = journalPathFor(journal.takePath);
+	if (!write(journalPath, journal))
 	{
 		return ControlResult::failure(ControlErrorKind::Refused,
-			QStringLiteral("could not write the recording journal %1")
-				.arg(journalPathFor(journal.takePath)));
+			QStringLiteral("could not write the recording journal %1").arg(journalPath));
 	}
 
-	QJsonObject inverseArgs;
-	inverseArgs.insert(QStringLiteral("take"), journal.takePath);
-	inverseArgs.insert(QStringLiteral("sample_rate"), journal.sampleRate);
-	inverseArgs.insert(QStringLiteral("channels"), journal.channels);
+	// ONE action step, as record.recovery_place records: undo writes back the journal EXACTLY as it was read
+	// (frame count, project, track, start position, rate, channels), redo marks it restored again. The paired
+	// command this used to record, record.journal_begin, can carry only take / sample_rate / channels and starts
+	// a new journal at zero frames, so the offer came back reporting nothing journalled.
+	addUndoStep(
+		[offered, journalPath]() { restoreJournalOrReport(journalPath, offered); },
+		[restored = journal, journalPath]() { restoreJournalOrReport(journalPath, restored); });
 
 	QJsonObject result = takeJson(journal);
 	result.insert(QStringLiteral("restored"), true);
@@ -125,8 +144,41 @@ ControlResult recoveryRestore(const QJsonObject& args)
 		QStringLiteral("the take is left where the crash left it; record.recovery_place brings it "
 			"into the project on a new sample track as one undo step"));
 	result.insert(QStringLiteral("__transaction"),
-		commandTransaction(before, QStringLiteral("record.journal_begin"), inverseArgs));
+		// The inverse is the one recorded action step above, so it is advertised as the one
+		// command that replays it (cluster new-p14-46); the prose stays in the mechanism.
+		transactionPayload(before, QStringLiteral("control.undo"), QJsonObject(), true,
+			QStringLiteral("action checkpoint: the recorded undo step puts the offer back with the "
+				"journal as it was - it rewrites the take's journal exactly as it "
+				"was before the restore - state in_progress, its frame count, project, track and start "
+				"position - and redo marks it restored again. The side file is not project state, so the "
+				"project journal holds nothing for it; the take's WAV is never moved or deleted")));
 	return ControlResult::success(result);
+}
+
+/*! True when \a takePath is the take of a capture THIS PROCESS is still writing:
+ *  one of the engine's record routes is running and its journal is the take's
+ *  own. Such a journal looks exactly like an interrupted capture's - state
+ *  in_progress, take present - because the writer only refreshes it once per
+ *  journal interval, so the only thing that tells them apart is the live route
+ *  that owns it. Removing it must be refused: a crash before the writer's next
+ *  commit would then lose the offer for material that already reached the disk. */
+bool isLiveCaptureTake(const QString& takePath)
+{
+	const AudioEngine* engine = Engine::audioEngine();
+	if (engine == nullptr) { return false; }
+	const MultiTrackRecorder& recorder = engine->recorder();
+	const QString journal = journalPathFor(takePath);
+	for (int route = 0; route < recorder.trackCount(); ++route)
+	{
+		const TrackRecorder& track = recorder.track(route);
+		if (!track.journalPath().empty()
+			&& QString::fromStdString(track.journalPath()) == journal
+			&& (track.isArmed() || track.isWriterRunning()))
+		{
+			return true;
+		}
+	}
+	return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -137,6 +189,14 @@ ControlResult recoveryDiscard(const QJsonObject& args)
 	TakeJournal journal;
 	ControlResult error;
 	if (!readJournal(args, &journal, &error)) { return error; }
+	if (isLiveCaptureTake(journal.takePath))
+	{
+		return ControlResult::failure(ControlErrorKind::Busy,
+			QStringLiteral("'%1' is still being recorded by this process: its journal belongs "
+				"to the live capture, not to an interrupted one. Its offer is kept; stop the "
+				"capture (record.disarm_track or record.disarm_all) and discard it again.")
+				.arg(journal.takePath));
+	}
 
 	const QJsonObject before = takeJson(journal);
 	if (!remove(journalPathFor(journal.takePath)))
@@ -206,8 +266,8 @@ void registerRecoveryRestore(ControlRegistry& registry)
 		"stops offering it. The take's WAV is NOT moved, rewritten or deleted - the material "
 		"stays exactly where the crash left it, and the result says so (`audio_untouched`). "
 		"This verb only resolves the offer; record.recovery_place is the one that also puts "
-		"the take on a new sample track, undoably. Reversible: the recorded inverse is "
-		"record.journal_begin with the journal that was restored.");
+		"the take on a new sample track, undoably. Reversible: one undo step puts the "
+		"journal back exactly as it was (frame count, project, track and start position included).");
 	cmd.argsSchema = journalArgsSchema(true);
 	cmd.resultSchema = objectSchema({
 		{QStringLiteral("take"), stringProperty()},

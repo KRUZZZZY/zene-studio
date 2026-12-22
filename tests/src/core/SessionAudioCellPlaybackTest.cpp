@@ -35,6 +35,7 @@
 
 #include <cmath>
 #include <initializer_list>
+#include <limits>
 #include <utility>
 #include <algorithm>
 #include <cstdint>
@@ -283,6 +284,30 @@ private slots:
 		QVERIFY(run(QStringLiteral("transport.set_tempo"), {{QStringLiteral("bpm"), 120}}).ok);
 	}
 
+	//! Extreme warp / pitch settings (a huge warp_bpm from the command, a transpose of -12000 from a project)
+	//! make frames / factor leave the range of size_t: the bake must refuse them, not convert the double.
+	void extremeSettingsAreRefusedNotOverflowed()
+	{
+		const std::vector<SampleFrame> tone(1000);
+		ClipSlot slot;
+		slot.setWarp(true);
+		slot.setWarpBpm(1e300);
+		sessionaudio::BakeParams params = sessionaudio::bakeParamsFor(slot, 120.0);
+		QVERIFY(params.warpSpeed > 0.0);
+		QVERIFY(sessionaudio::bakeClip(tone.data(), tone.size(), params).empty());
+		params = {};
+		params.warpSpeed = 1e-300;
+		QVERIFY(sessionaudio::bakeClip(tone.data(), tone.size(), params).empty());
+		params = {};
+		params.pitchRatio = std::exp2(-1000.0);
+		QVERIFY(sessionaudio::bakeClip(tone.data(), tone.size(), params).empty());
+		params.pitchRatio = std::numeric_limits<double>::infinity();
+		QVERIFY(sessionaudio::bakeClip(tone.data(), tone.size(), params).empty());
+		params = {};
+		params.warpSpeed = 0.5;  // a sane setting still bakes
+		QCOMPARE(sessionaudio::bakeClip(tone.data(), tone.size(), params).size(), std::size_t{2000});
+	}
+
 	//! A cell's settings survive save and load (the attributes are written only when set).
 	void theCellSettingsRoundTripThroughTheSessionBlock()
 	{
@@ -364,6 +389,50 @@ private slots:
 		Engine::audioEngine()->audioDev()->setSampleRateForTesting(originalRate);
 	}
 
+	//! new-p15-204: a clip an engine-rate change REPLACED is still named by the scheduler's content
+	//! table, so the project close that follows it must not free it. It joins the previous close's
+	//! retired set at that close, and the close AFTER the scheduler's reset clears the table frees it -
+	//! the same two-close cadence a project's own clips already follow. Deterministic: no timing, the
+	//! test drives the periods and the closes itself.
+	void aRateReplacedClipSurvivesTheCloseThatStillNamesIt()
+	{
+		Song& song = *Engine::getSong();
+		const auto originalRate = static_cast<int>(Engine::audioEngine()->outputSampleRate());
+		const std::vector<SampleFrame> clip = rampClip(500);
+		const QString path = m_dir.filePath(QStringLiteral("lifetime.wav"));
+		QVERIFY(writeFloatWav(path, clip, originalRate));
+		QVERIFY(run(QStringLiteral("session.set_slot"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0},
+			{QStringLiteral("type"), QStringLiteral("audio")}, {QStringLiteral("source"), path}}).ok);
+		const ClipSlot& slot = song.sessionModel().slot(0, 0);
+		const sessionaudio::Prepared p1 = sessionaudio::prepare(song, 0, slot, 120.0);
+		QVERIFY(p1.clip != nullptr);
+		// The content table names it, as it does for a playing cell.
+		QVERIFY(song.sessionScheduler().publishSlotContent(0, 0, -1, 0, false, 0, p1.clip, p1.shape));
+		period();
+
+		// The engine rate changes: prepare() replaces the clip, parking the old-rate buffer.
+		const int newRate = originalRate == 44100 ? 48000 : 44100;
+		Engine::audioEngine()->audioDev()->setSampleRateForTesting(newRate);
+		const sessionaudio::Prepared p2 = sessionaudio::prepare(song, 0, slot, 120.0);
+		QVERIFY(p2.clip != nullptr);
+		QVERIFY(p2.clip != p1.clip);
+		QVERIFY2(sessionaudio::holdsClipForTest(p1.clip), "the replaced clip was dropped before any close");
+
+		// A project close retires the cache; its scheduler reset is only REQUESTED, so the table still
+		// names p1 and this close must keep it.
+		song.clearProject();
+		QVERIFY2(sessionaudio::holdsClipForTest(p1.clip),
+			"the close freed a clip the scheduler's content table can still name");
+
+		// The audio thread processes the reset and clears the table...
+		period();
+		// ...so the NEXT close can reclaim it, exactly like the project's own clips.
+		song.clearProject();
+		QVERIFY2(!sessionaudio::holdsClipForTest(p1.clip), "the retired clip was never reclaimed");
+
+		Engine::audioEngine()->audioDev()->setSampleRateForTesting(originalRate);
+	}
+
 	//! The budget of settings-variants is the variants' alone: 256 loaded source clips do not use it up,
 	//! so a warped cell still gets its warped clip (and not the unwarped original).
 	void theVariantLimitCountsVariantsNotLoadedClips()
@@ -395,6 +464,34 @@ private slots:
 		const sessionaudio::Prepared baked = sessionaudio::prepare(song, 0, warped, 120.0);
 		QVERIFY(baked.clip != nullptr);
 		QCOMPARE(baked.clip->size(), std::size_t{300});
+	}
+
+	//! new-p16-215: the loop region is converted to frames at the tempo the cell is prepared for (a scene's
+	//! tempo), not at the song's: a tempo twice the song's halves the frames a tick lasts.
+	void theLoopFramesFollowTheSuppliedTempo()
+	{
+		const auto rate = static_cast<int>(Engine::audioEngine()->outputSampleRate());
+		Song& song = *Engine::getSong();
+		const QString path = m_dir.filePath(QStringLiteral("loop-tempo.wav"));
+		QVERIFY(writeFloatWav(path, rampClip(64), rate));
+		ClipSlot slot;
+		slot.setAudioReference(path);
+		slot.setLoopStart(192);
+		slot.setLoopLength(384);
+		const double songTempo = song.getTempo();
+		const double sceneTempo = songTempo * 2.0;
+		const auto framesAt = [rate](double tempo, int ticks) {
+			return static_cast<std::int64_t>(std::llround(ticks * (rate * 60.0 * 4.0 / DefaultTicksPerBar / tempo)));
+		};
+		const sessionaudio::Prepared atSong = sessionaudio::prepare(song, 0, slot, songTempo);
+		QVERIFY(atSong.clip != nullptr);
+		QVERIFY(std::llabs(atSong.shape.loopStartFrames - framesAt(songTempo, 192)) <= 1);
+		QVERIFY(std::llabs(atSong.shape.loopLengthFrames - framesAt(songTempo, 384)) <= 1);
+		const sessionaudio::Prepared atScene = sessionaudio::prepare(song, 0, slot, sceneTempo);
+		QVERIFY(atScene.clip != nullptr);
+		QVERIFY(std::llabs(atScene.shape.loopStartFrames - framesAt(sceneTempo, 192)) <= 1);
+		QVERIFY(std::llabs(atScene.shape.loopLengthFrames - framesAt(sceneTempo, 384)) <= 1);
+		QVERIFY(atScene.shape.loopLengthFrames < atSong.shape.loopLengthFrames);
 	}
 
 private:

@@ -32,9 +32,18 @@
 
 #include <QAction>
 #include <QCheckBox>
+#include <QComboBox>
+#include <QContextMenuEvent>
+#include <QDialogButtonBox>
 #include <QJsonArray>
+#include <QMenu>
+#include <QPushButton>
 #include <QSpinBox>
+#include <QTimer>
+#include <QToolButton>
 #include <QWheelEvent>
+
+#include <functional>
 
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
@@ -46,6 +55,7 @@
 #include "NoteEditor.h"
 #include "NotePlayHandle.h"
 #include "NoteProperties.h"
+#include "ShellChrome.h"
 #include "Song.h"
 
 using namespace lmms;
@@ -68,6 +78,52 @@ Note* noteAt(MidiClip* clip, int position, int key)
 		if (note->pos().getTicks() == position && note->key() == key) { return note; }
 	}
 	return nullptr;
+}
+
+//! The toolbar's snap grid: the box it announces as "Grid".
+QComboBox* gridBox(QWidget* editor)
+{
+	for (QComboBox* box : editor->findChildren<QComboBox*>())
+	{
+		if (box->accessibleName() == NoteEditor::tr("Grid")) { return box; }
+	}
+	return nullptr;
+}
+
+//! What the snap control's right-click menu did while it was open.
+struct GridMenuRun
+{
+	bool opened = false;
+	QWidget* owner = nullptr;  //!< the menu's parent widget while it ran: an owner would delete it under exec()
+	QStringList entries;       //!< the entries it offered, in order
+	QStringList checked;       //!< the entries it showed as the length a new note takes
+};
+
+//! Right-click @a grid as a user does. @a whileOpen runs inside the event loop exec() runs, so it sees the menu
+//! as it is open; the menu is then closed and the click returns. Nothing waits on a clock: the hook is called
+//! from the menu's own loop, which is where the editor could be destroyed.
+GridMenuRun rightClickGrid(QComboBox* grid, const std::function<void(QMenu*)>& whileOpen)
+{
+	GridMenuRun run;
+	QObject hook;  // the timer's context: going out of scope cancels a timer that never fired
+	QTimer::singleShot(0, &hook, [&run, whileOpen]() {
+		auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+		if (menu == nullptr) { return; }
+		run.opened = true;
+		run.owner = menu->parentWidget();
+		for (QAction* action : menu->actions())
+		{
+			const QString text = action->text().remove(QLatin1Char('&'));
+			run.entries.append(text);
+			if (action->isChecked()) { run.checked.append(text); }
+		}
+		whileOpen(menu);
+		menu->close();
+	});
+	const QPoint at(4, grid->height() / 2);
+	QContextMenuEvent request(QContextMenuEvent::Mouse, at, grid->mapToGlobal(at));
+	QApplication::sendEvent(grid, &request);
+	return run;
 }
 
 } // namespace
@@ -121,6 +177,34 @@ private slots:
 		m_clip = nullptr;
 	}
 
+	//! Cluster gui-1106-main-delete: a click on the toolbar's Delete button selects the tool, checks that button,
+	//! unchecks Draw, and both buttons repaint differently - the selection is visible on the button itself.
+	void aClickOnTheDeleteButtonShowsItSelected()
+	{
+		ShellButton* draw = nullptr;
+		ShellButton* erase = nullptr;
+		for (ShellButton* button : m_editor->findChildren<ShellButton*>())
+		{
+			const QAction* action = button->defaultAction();
+			if (action == nullptr) { continue; }
+			if (action->toolTip().startsWith(QStringLiteral("Delete tool"))) { erase = button; }
+			if (action->toolTip().startsWith(QStringLiteral("Draw tool"))) { draw = button; }
+		}
+		QVERIFY(draw != nullptr && erase != nullptr);
+		QVERIFY(erase->isVisible() && erase->isEnabled());
+		QVERIFY(draw->isChecked());
+		QVERIFY(!erase->isChecked());
+		const QImage drawBefore = draw->grab().toImage();
+		const QImage eraseBefore = erase->grab().toImage();
+		QTest::mouseClick(erase, Qt::LeftButton);
+		QCOMPARE(m_editor->state().tool, NoteTool::Erase);
+		QVERIFY(erase->isChecked());
+		QVERIFY(erase->defaultAction()->isChecked());
+		QVERIFY(!draw->isChecked());
+		QVERIFY2(erase->grab().toImage() != eraseBefore, "the Delete button looks the same once selected");
+		QVERIFY2(draw->grab().toImage() != drawBefore, "the Draw button still looks selected");
+	}
+
 	void drawIsTheDefaultAndTheLettersPickFlsTools()
 	{
 		QCOMPARE(m_editor->state().tool, NoteTool::Draw);
@@ -139,6 +223,32 @@ private slots:
 		QVERIFY(claimed(Qt::Key_C, Qt::ControlModifier));
 		QVERIFY(claimed(Qt::Key_B, Qt::ControlModifier));
 		QVERIFY2(!claimed(Qt::Key_Q, Qt::NoModifier), "a key the editor does not use stays the window's");
+	}
+
+	void clickingAToolButtonSelectsItAndShowsIt()
+	{
+		ShellButton* paint = nullptr;
+		ShellButton* draw = nullptr;
+		for (ShellButton* b : m_editor->findChildren<ShellButton*>())
+		{
+			if (b->text() == QStringLiteral("Paint")) { paint = b; }
+			if (b->text() == QStringLiteral("Draw")) { draw = b; }
+		}
+		QVERIFY(paint != nullptr && draw != nullptr);
+		QVERIFY(draw->isChecked());
+		QVERIFY(!paint->isChecked());
+		QTest::mouseClick(paint, Qt::LeftButton, Qt::NoModifier, paint->rect().center());
+		QCOMPARE(m_editor->state().tool, NoteTool::Paint);
+		QVERIFY2(paint->isChecked(), "the clicked Paint button shows as selected");
+		QVERIFY2(!draw->isChecked(), "and the tool it replaced no longer does");
+		// What the user sees: the checked button paints a different face from the idle one.
+		QImage on(paint->size(), QImage::Format_ARGB32);
+		QImage off(paint->size(), QImage::Format_ARGB32);
+		paint->render(&on);
+		draw->setChecked(false);
+		paint->setChecked(false);
+		paint->render(&off);
+		QVERIFY2(on != off, "a checked tool button looks different from an unchecked one");
 	}
 
 	void zZoomsToTheSelection()
@@ -291,6 +401,9 @@ private slots:
 		QTest::mouseDClick(m_editor->canvas(), Qt::LeftButton, Qt::NoModifier, point(200, 62));
 		auto* box = m_editor->findChild<NotePropertiesDialog*>(QStringLiteral("noteProperties"));
 		QVERIFY(box != nullptr);
+		// Q050-242: the recurrence controls are there on the gesture's box too.
+		QVERIFY(box->findChild<QSpinBox*>(QStringLiteral("recur_length")) != nullptr);
+		QVERIFY(box->findChild<QCheckBox*>(QStringLiteral("recur_pass_1")) != nullptr);
 		box->findChild<QSpinBox*>(QStringLiteral("velocity"))->setValue(150);
 		box->findChild<QSpinBox*>(QStringLiteral("timbre"))->setValue(90);
 		box->findChild<QCheckBox*>(QStringLiteral("slide"))->setChecked(true);
@@ -311,6 +424,70 @@ private slots:
 		QTest::mouseRelease(m_editor->canvas(), Qt::LeftButton, Qt::NoModifier, point(400, 66));
 		QVERIFY(noteAt(m_clip, 396, 66) != nullptr);
 		QVERIFY(m_editor->findChild<NotePropertiesDialog*>(QStringLiteral("noteProperties")) == nullptr);
+	}
+
+	/*! Q050-242: the properties box exposes the recurrence (ED-133) - the pass pattern's length and
+	 *  one box per pass bit - and reads back what the note saved. A length and mask the note already
+	 *  carries open in the boxes; ticking pass 3 of 4 and OK writes the PAIR through one note.edit
+	 *  (a length alone would cut the mask), one undo restores both, and a box opened again shows the
+	 *  restored pair. The double-click reachability of these controls is asserted by
+	 *  aDoubleClickOpensTheNotesPropertiesAndOkIsOneEdit. */
+	void thePropertiesBoxExposesThePassPatternAndReadsItBack()
+	{
+		const QString clip = control::clipIdOf(m_clip);
+		Note* note = noteAt(m_clip, 192, 62);
+		const QString id = control::noteIdOf(note);
+		// The pair as a project keeps it: every two passes, the first of them.
+		QVERIFY(invoke(QStringLiteral("note.edit"), {{QStringLiteral("clip"), clip}, {QStringLiteral("edits"),
+			QJsonArray{QJsonObject{{QStringLiteral("note"), id}, {QStringLiteral("recur_length"), 2},
+				{QStringLiteral("recur_mask"), 1}}}}}).ok);
+		QCOMPARE(noteAt(m_clip, 192, 62)->conditions().recurLength, 2);
+		QCOMPARE(noteAt(m_clip, 192, 62)->conditions().recurMask, 1);
+
+		// The box opens on the note the gesture names and shows the saved pair.
+		NotePropertiesDialog box(m_editor, *note);
+		auto* length = box.findChild<QSpinBox*>(QStringLiteral("recur_length"));
+		QVERIFY(length != nullptr);
+		QCOMPARE(length->value(), 2);
+		QVERIFY(box.findChild<QCheckBox*>(QStringLiteral("recur_pass_1"))->isChecked());   // pass 0: bit 0
+		QVERIFY(!box.findChild<QCheckBox*>(QStringLiteral("recur_pass_2"))->isChecked());  // pass 1
+		// The box is not shown in this test, so "shown when it is" is isHidden(): a bit past the
+		// length is hidden, the ones inside it are not (the row shows exactly the current pattern).
+		QVERIFY(!box.findChild<QCheckBox*>(QStringLiteral("recur_pass_2"))->isHidden());
+		QVERIFY(box.findChild<QCheckBox*>(QStringLiteral("recur_pass_3"))->isHidden());  // beyond the length
+
+		// Pass 3 of 4 only: length 4 and bit 2 (the third pass) - both fields go in one edit.
+		length->setValue(4);
+		QVERIFY(!box.findChild<QCheckBox*>(QStringLiteral("recur_pass_3"))->isHidden());
+		box.findChild<QCheckBox*>(QStringLiteral("recur_pass_1"))->setChecked(false);
+		box.findChild<QCheckBox*>(QStringLiteral("recur_pass_3"))->setChecked(true);
+		const QJsonObject edit = box.changes();
+		QCOMPARE(edit.value(QStringLiteral("recur_length")).toInt(), 4);
+		QCOMPARE(edit.value(QStringLiteral("recur_mask")).toInt(), 4);
+		// The dialog's own OK button, clicked as a user's press would be - not the slot called.
+		auto* buttons = box.findChild<QDialogButtonBox*>();
+		QVERIFY(buttons != nullptr && buttons->button(QDialogButtonBox::Ok) != nullptr);
+		buttons->button(QDialogButtonBox::Ok)->click();
+		const Note* applied = noteAt(m_clip, 192, 62);
+		QCOMPARE(applied->conditions().recurLength, 4);
+		QCOMPARE(applied->conditions().recurMask, 4);
+		QVERIFY2(!applied->conditions().recursOnPass(0) && !applied->conditions().recursOnPass(1)
+			&& applied->conditions().recursOnPass(2) && !applied->conditions().recursOnPass(3),
+			"the saved pair plays the third of every four passes");
+		QVERIFY(undo());  // ONE note.edit, the pair together
+		QCOMPARE(noteAt(m_clip, 192, 62)->conditions().recurLength, 2);
+		QCOMPARE(noteAt(m_clip, 192, 62)->conditions().recurMask, 1);
+
+		// A box opened again reads the restored values back; length 0 (every pass) greys the bits out.
+		NotePropertiesDialog reopened(m_editor, *noteAt(m_clip, 192, 62));
+		auto* reopenedLength = reopened.findChild<QSpinBox*>(QStringLiteral("recur_length"));
+		QCOMPARE(reopenedLength->value(), 2);
+		QVERIFY(reopened.findChild<QCheckBox*>(QStringLiteral("recur_pass_1"))->isChecked());
+		QVERIFY(!reopened.findChild<QCheckBox*>(QStringLiteral("recur_pass_2"))->isChecked());
+		reopenedLength->setValue(0);
+		QVERIFY(!reopened.findChild<QCheckBox*>(QStringLiteral("recur_pass_1"))->isEnabled());
+		// Length 0 means every pass: note.edit stores 0 / 0, not a mask that would contradict it.
+		QCOMPARE(reopened.changes().value(QStringLiteral("recur_mask")).toInt(), 0);
 	}
 
 	//! L07 Q050-064: the Draw tool previews the note under the idle pointer, and a draw drag adjusts
@@ -353,6 +530,42 @@ private slots:
 		QCOMPARE(m_clip->notes().size(), std::size_t{3});
 	}
 
+	//! gui-1202-session-piano-roll-draw-tool-shows-a-tra (sweep m0-train-60, "Draw preview is too faint and
+	//! hidden beneath the crosshair"): the Draw tool's idle preview must read as the note the click makes. It
+	//! is the same prospective note the press shows, so it paints at that weight, and it carries the note's
+	//! own edge - the outline a real note has (paintEdge, NoteCanvas.cpp:84-89) and the one thing that stays
+	//! legible where the crosshair sits on the middle of the cell. Before the fix the idle preview was a bare
+	//! fill at 90/255: under half the weight of the press's own preview (170/255) and with no edge, so on an
+	//! empty row it did not read as a note. The three steps are separate so that each one's branching stays
+	//! small (the complexity gate counts test functions too).
+	void theIdleDrawPreviewPaintsTheNoteTheClickMakes()
+	{
+		hoverAnEmptyCellAndPressWithoutDrawing();
+		theIdlePreviewWeighsAsMuchAsThePressShows();
+		thePreviewOutlinesTheNoteTheClickMakes();
+	}
+
+	//! gui-1106-main-slice: a real left-click on the Slice button of the toolbar selects the tool and the
+	//! button shows it (checked, painted differently), as the sweep expects.
+	void aClickOnTheSliceButtonSelectsItAndShowsIt()
+	{
+		QWidget* bar = m_editor->findChild<QWidget*>(QStringLiteral("noteEditorToolbar"));
+		QVERIFY(bar != nullptr);
+		QToolButton* slice = nullptr;
+		for (QToolButton* b : bar->findChildren<QToolButton*>())
+		{
+			if (b->defaultAction() == toolAction(NoteTool::Slice)) { slice = b; }
+		}
+		QVERIFY2(slice != nullptr, "no Slice button on the toolbar");
+		QVERIFY2(slice->isVisible() && slice->width() > 0, "the Slice button is not shown");
+		const QImage before = slice->grab().toImage();
+		QTest::mouseClick(slice, Qt::LeftButton, Qt::NoModifier, slice->rect().center());
+		QCOMPARE(m_editor->state().tool, NoteTool::Slice);
+		QVERIFY2(slice->isChecked(), "the Slice button is not checked after its click");
+		QVERIFY2(slice->grab().toImage() != before, "the Slice button looks the same after its click");
+		QVERIFY2(bar->isVisible(), "the toolbar vanished after the click");
+	}
+
 	//! L07 Q050-064: each tool shows its own cursor at once (a toolbar action, no pointer move), and the
 	//! gesture leaves that tool's cursor in place.
 	void theToolsCursorsFollowTheToolbarAndSurviveAGesture()
@@ -381,6 +594,36 @@ private slots:
 		QCOMPARE(static_cast<int>(m_editor->canvas()->cursor().shape()), static_cast<int>(Qt::CrossCursor));
 	}
 
+	void clickingAToolButtonSelectsThatTool()
+	{
+		// The toolbar buttons themselves, clicked with the mouse (GUI sweep gui-1105: Mute "left unchanged").
+		const NoteTool order[] = {NoteTool::Mute, NoteTool::Erase, NoteTool::Slice, NoteTool::Select, NoteTool::Audition,
+			NoteTool::Paint, NoteTool::Draw};
+		for (const NoteTool tool : order)
+		{
+			QAction* action = toolAction(tool);
+			QVERIFY(action != nullptr);
+			QToolButton* button = nullptr;
+			for (auto* candidate : m_editor->findChildren<QToolButton*>())
+			{
+				if (candidate->defaultAction() == action) { button = candidate; }
+			}
+			QVERIFY2(button != nullptr, "every tool action has a toolbar button");
+			QVERIFY(button->isVisible() && button->isEnabled());
+			QTest::mouseClick(button, Qt::LeftButton);
+			QCOMPARE(m_editor->state().tool, tool);
+			QVERIFY2(action->isChecked() && button->isChecked(), "the clicked button shows as selected");
+			for (QAction* other : m_editor->findChildren<QAction*>())
+			{
+				if (other != action && other->isCheckable() && other->property("controlCommand").toString()
+						== QStringLiteral("window.note_editor_set") && other->data().isValid())
+				{
+					QVERIFY2(!other->isChecked() || other->data().toInt() != action->data().toInt(), "one tool at a time");
+				}
+			}
+		}
+	}
+
 	void theClipboardKeysCopyPasteDuplicateAndDelete()
 	{
 		select({noteAt(m_clip, 192, 62)});
@@ -399,6 +642,27 @@ private slots:
 		QVERIFY2(m_clip->notes().empty(), "nothing selected: Ctrl+X cuts the whole clip");
 		QVERIFY(undo());
 		QCOMPARE(m_clip->notes().size(), std::size_t{3});
+	}
+
+	//! cluster new-p15-141: right-clicking the snap grid offers the lengths a new note can take, and the menu
+	//! that sets them is not owned by the editor. A stack menu parented to the editor is deleted by the editor's
+	//! destructor while exec() still runs in it - Qt's rule for a stack child ("sooner or later your program will
+	//! crash") - and the stack unwinding then destroys it a second time.
+	void theGridRightClickMenuSetsTheNewLengthAndTheEditorDoesNotOwnIt()
+	{
+		QComboBox* grid = gridBox(m_editor);
+		QVERIFY2(grid != nullptr, "the toolbar has no snap grid box");
+		const GridMenuRun opened = rightClickGrid(grid, [](QMenu*) {});
+		QVERIFY2(opened.opened, "a right-click on the snap grid opened no menu");
+		QCOMPARE(opened.entries.join(QLatin1Char('|')),
+			QStringLiteral("Last Note|1/32|1/16|1/8|1/4|1/2|1/1"));
+		QVERIFY2(opened.owner == nullptr, "the stack menu is owned by the editor: closing the editor during its loop frees it");
+
+		// Opened again, the menu marks the length the editor holds - one this menu set, or window.note_editor_set.
+		m_editor->setNewNote(24, 100);
+		const GridMenuRun again = rightClickGrid(grid, [](QMenu*) {});
+		QVERIFY2(again.opened, "the second right-click opened no menu");
+		QCOMPARE(again.checked.join(QLatin1Char('|')), QStringLiteral("1/8"));
 	}
 
 private:
@@ -430,6 +694,69 @@ private:
 		QTest::mouseRelease(canvas, Qt::LeftButton, mods, to);
 	}
 
+	//! Hover an empty cell, then press without moving: the cell's picture before, under the idle pointer and
+	//! with the press's own preview, and the note the release leaves there. The pointer is injected
+	//! (QTest::mouseMove / mousePress) and every picture is the same widget's grab, so nothing waits.
+	void hoverAnEmptyCellAndPressWithoutDrawing()
+	{
+		NoteCanvas* canvas = m_editor->canvas();
+		m_editor->setTool(NoteTool::Draw);
+		m_previewCell = canvas->rectFor(66, 396, 408);  // the cell the pointer's 12-tick note covers
+		QVERIFY2(!m_previewCell.isEmpty(), "the preview cell is on screen");
+		const QPoint at = point(400, 66);
+		QVERIFY2(canvas->noteAt(at) == nullptr, "the cell under the pointer is not empty");
+
+		m_emptyCell = canvas->grab().toImage();
+		QTest::mouseMove(canvas, at);
+		m_idlePreview = canvas->grab().toImage();
+		QVERIFY2(m_idlePreview.pixelColor(m_previewCell.center()) != m_emptyCell.pixelColor(m_previewCell.center()),
+			"the idle pointer paints no preview at all");
+		keepEvidence(m_idlePreview, QStringLiteral("idle-preview"));
+
+		QTest::mousePress(canvas, Qt::LeftButton, Qt::NoModifier, at);
+		m_pressedPreview = canvas->grab().toImage();
+		QTest::mouseRelease(canvas, Qt::LeftButton, Qt::NoModifier, at);
+		m_drawnNote = canvas->grab().toImage();
+		keepEvidence(m_drawnNote, QStringLiteral("drawn-note"));
+		QVERIFY2(noteAt(m_clip, 396, 66) != nullptr, "the press drew no note to compare the preview with");
+		QVERIFY(undo());
+	}
+
+	//! The idle preview and the preview the press shows are the same prospective note, so the pointer's own
+	//! pixel may not change when the press starts: a fainter idle preview is a preview that does not read.
+	void theIdlePreviewWeighsAsMuchAsThePressShows()
+	{
+		const QColor idle = m_idlePreview.pixelColor(m_previewCell.center());
+		const QColor pressed = m_pressedPreview.pixelColor(m_previewCell.center());
+		const QColor row = m_emptyCell.pixelColor(m_previewCell.center());
+		QVERIFY2(pressed != row, "the press paints no preview");
+		QVERIFY2(idle == pressed, qPrintable(QStringLiteral("the idle preview %1 is not the weight the press shows, %2 "
+			"(the empty row is %3)").arg(idle.name(), pressed.name(), row.name())));
+	}
+
+	//! The preview carries the note's own edge: the top border of the cell paints what the drawn note paints
+	//! there, so the preview reads as a bounded note and not as a tint under the crosshair.
+	void thePreviewOutlinesTheNoteTheClickMakes()
+	{
+		const QColor preview = m_idlePreview.pixelColor(m_previewCell.center().x(), m_previewCell.top());
+		const QColor note = m_drawnNote.pixelColor(m_previewCell.center().x(), m_previewCell.top());
+		const QColor row = m_emptyCell.pixelColor(m_previewCell.center().x(), m_previewCell.top());
+		QVERIFY2(note != row, "the drawn note paints no edge of its own");
+		QVERIFY2(preview == note, qPrintable(QStringLiteral("the idle preview's edge is %1, the note's is %2, the empty "
+			"row's is %3").arg(preview.name(), note.name(), row.name())));
+	}
+
+	//! The picture this scenario drove, kept for the record when ZENE_GUI_EVIDENCE names an existing
+	//! directory: the cell under the pointer and its row, as the interaction left it. A normal run writes
+	//! nothing, so the test stays a test.
+	void keepEvidence(const QImage& canvas, const QString& name) const
+	{
+		const QString dir = qEnvironmentVariable("ZENE_GUI_EVIDENCE");
+		if (dir.isEmpty()) { return; }
+		const QRect around = m_previewCell.adjusted(-48, -2 * m_previewCell.height(), 48, 2 * m_previewCell.height());
+		canvas.copy(around.intersected(canvas.rect())).save(dir + QLatin1Char('/') + name + QStringLiteral(".png"), "PNG");
+	}
+
 	//! Whether the note area claims @a key over a window shortcut while it has the focus.
 	bool claimed(Qt::Key key, Qt::KeyboardModifiers mods) const
 	{
@@ -457,6 +784,13 @@ private:
 	InstrumentTrack* m_track = nullptr;
 	MidiClip* m_clip = nullptr;
 	NoteEditor* m_editor = nullptr;
+	//! The gui-1202 scenario's pictures: the cell under the idle pointer, the empty row there, the idle
+	//! preview, the preview the press shows and the note the release paints.
+	QRect m_previewCell;
+	QImage m_emptyCell;
+	QImage m_idlePreview;
+	QImage m_pressedPreview;
+	QImage m_drawnNote;
 };
 
 QTEST_MAIN(NoteEditorFlTest)

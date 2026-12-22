@@ -26,6 +26,9 @@
  * satisfy were written twice and could drift apart.
  *
  * The rules live here, once:
+ *   - a PRESENT argument must BE an array: QJsonValue::toArray() turns null, a
+ *     string, a number, a bool and an object alike into an EMPTY array, so
+ *     without the check a malformed value would be read as silence;
  *   - the array may not be LONGER than the number of frames the call asks
  *     for: a render or a process consumes at most that many, and a longer
  *     array is reserved and copied whole for samples nobody reads;
@@ -73,12 +76,22 @@ LMMS_EXPORT ControlResult readSampleArray(const QJsonArray& values, std::uint32_
  *
  *  When the argument is ABSENT, \p out is left exactly as the caller set it
  *  (the caller's own default stimulus - a ramp) and the call succeeds. When
- *  it is present, it is read and checked by readSampleArray, and \p out is
- *  either the caller's samples or untouched - a refused array never replaces
- *  what the caller had.
+ *  it is present it must be an array, and it is read and checked by
+ *  readSampleArray: \p out is then either the caller's samples or untouched -
+ *  a refused value never replaces what the caller had.
  */
 LMMS_EXPORT ControlResult readInputArgument(const QJsonObject& args, std::uint32_t frames,
 	std::vector<float>* out);
+
+/*! Read the 'sample_rate' argument of \p args into \p out.
+ *
+ *  When the argument is ABSENT, \p out is set to \p fallback and the call
+ *  succeeds. When it is present it must be a number that is finite, positive
+ *  and within the float range, and it must still be positive once it is a
+ *  float; anything else is an InvalidArgs refusal and \p out is untouched.
+ */
+LMMS_EXPORT ControlResult readSampleRateArgument(const QJsonObject& args, float fallback,
+	float* out);
 
 } // namespace control
 

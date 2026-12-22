@@ -29,6 +29,7 @@
  *  cell's previous content back and the pattern away; its redo records it again from the same notes. */
 
 #include <algorithm>
+#include <cstdint>
 #include <memory>
 #include <vector>
 
@@ -94,16 +95,18 @@ bool build(Captured* c)
 	clip->changeLength(TimePos(c->length));
 	clip->setAutoResize(false);
 	clip->dataChanged();
+	const SessionModel before = song->sessionModel();
 	ClipSlot& slot = song->sessionModel().slot(c->track, c->scene);
 	slot.setPatternReference(pattern);
 	slot.setName(QObject::tr("Recorded %1").arg(pattern + 1));
 	c->pattern = patternTrack->id();
+	syncLauncherFrom(before);  // Q050-489: a playing cell sounds its new pattern
 	return true;
 }
 
 void unbuild(Captured* c)
 {
-	if (Song* song = Engine::getSong()) { restoreSessionBlock(song->sessionModel(), c->session); }
+	if (Song* song = Engine::getSong()) { restoreSessionBlockAndSync(*song, c->session); }
 	if (Track* track = trackWithId(c->pattern)) { removeTrack(track); }
 	c->pattern = -1;
 }
@@ -125,10 +128,17 @@ ControlResult captureToSlot(const QJsonObject& args)
 	tick_t end = 0;
 	if (!readRetroWindow(&c->events, &c->start, &end, &error)) { return error; }
 	c->captureEnd = std::max(c->start, RetroMidiCapture::publishedTick());
+	// The caller's 'bars' is used as given; the window's own default is rounded in
+	// 64-bit and capped at MaxSongLength (the surface's own maximum clip length). A
+	// window stamped near the top of tick_t - the ALSA sequencer records its own
+	// queue tick, which is not a song position - wrapped `(span / bar + 1) * bar`
+	// negative, and the pattern's clip got a NEGATIVE length.
 	const tick_t bar = std::max<tick_t>(1, Engine::getSong()->ticksPerBar());
 	const int bars = args.value(QStringLiteral("bars")).toInt(0);
-	const tick_t span = std::max(end, c->captureEnd) - c->start;
-	c->length = bars > 0 ? bars * bar : (span / bar + 1) * bar;
+	const std::int64_t span = std::max<std::int64_t>(0,
+		static_cast<std::int64_t>(std::max(end, c->captureEnd)) - c->start);
+	c->length = bars > 0 ? bars * bar : static_cast<tick_t>(std::min<std::int64_t>(
+		(span / bar + 1) * bar, MaxSongLength));
 	c->session = sessionBlockXml(*model);
 	if (!build(c.get()))
 	{

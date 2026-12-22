@@ -27,18 +27,28 @@
 #include <algorithm>
 #include <cmath>
 #include <algorithm>
+#include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <utility>
 
 #include <QDomElement>
 #include <QFileInfo>
+#include <QJsonObject>
 
 #include "AudioEngine.h"
+#include "ClipTransients.h"
 #include "ControlEdit.h"
+#include "ControlEventHub.h"
+#include "EffectChain.h"
 #include "Engine.h"
+#include "LoopImportWarp.h"
 #include "PatternStore.h"
 #include "PathUtil.h"
+#include "ProjectJournal.h"
+#include "RecordOptions.h"
 #include "SampleClipView.h"
+#include "SamplePlayHandle.h"
 #include "SampleRecordHandle.h"
 #include "SampleTrack.h"
 #include "Song.h"
@@ -50,9 +60,11 @@ SampleClip::SampleClip(Track* _track, Sample sample, bool isPlaying):
 	Clip(_track),
 	m_sample(std::move(sample)),
 	m_window(SampleWindow::full(m_sample.sampleSize())),
+	m_clipEffects(std::make_unique<EffectChain>(this)),  // Q050-111: empty and off until a device is added
 	m_isPlaying(false),
 	m_startFrameOffset(0)
 {
+	SamplePlayHandle::reserveClipStorage();  // gui-1201: one more handle may play at once; grown here, not on the render thread
 	saveJournallingState( false );
 	setSampleFile( "" );
 	restoreJournallingState();
@@ -83,6 +95,10 @@ SampleClip::SampleClip(Track* _track, Sample sample, bool isPlaying):
 	// Without this, the model's entry sits in front of the arm's step and a second undo does nothing.
 	m_recordModel.setJournalling( false );
 	updateTrackClips();
+	// Q050-162: a Repeat / Gate clip re-reads its transients when its audio or
+	// window changes (queued when the change is announced off this thread).
+	connect(this, &SampleClip::sampleChanged, this, &SampleClip::refreshTransients);
+	connect(this, &SampleClip::wasReversed, this, &SampleClip::refreshTransients);
 }
 
 SampleClip::SampleClip(Track* track)
@@ -96,10 +112,13 @@ SampleClip::SampleClip(const SampleClip& orig) :
 	m_window(orig.m_window),
 	// The warp members moved to Clip (SPEC-ARCH-4 census row 5);
 	// Clip(const Clip&) copies them for every clip type now.
+	m_clipEffects(std::make_unique<EffectChain>(this)),
 	m_isPlaying(orig.m_isPlaying),
 	m_startFrameOffset(orig.m_startFrameOffset),
-	m_leadFrames(orig.leadFrames())
+	m_leadFrames(orig.leadFrames()),
+	m_loopSource(orig.m_loopSource)
 {
+	SamplePlayHandle::reserveClipStorage();  // gui-1201: see the main constructor
 	saveJournallingState( false );
 	setSampleFile( "" );
 	restoreJournallingState();
@@ -134,6 +153,11 @@ SampleClip::SampleClip(const SampleClip& orig) :
 	// A copy carries the mode (Clip's copy constructor) but never the source's
 	// voices: each clip claims from its own pool.
 	ensureRubberBandPool();
+	// Q050-111: and its own devices, built from the source's chain document (never the source's instances).
+	copyClipEffects(orig);
+	connect(this, &SampleClip::sampleChanged, this, &SampleClip::refreshTransients);
+	connect(this, &SampleClip::wasReversed, this, &SampleClip::refreshTransients);
+	prepareWarpStretchMode(warpStretchMode());
 }
 
 
@@ -141,9 +165,11 @@ SampleClip::SampleClip(const SampleClip& orig) :
 
 SampleClip::~SampleClip()
 {
-	// main thread: takes nobody claimed (their handles queue the drain threads)
-	delete m_preparedRecord;
-	delete m_spareRecord;
+	SamplePlayHandle::releaseClipStorage();
+	// main thread: takes nobody claimed (their handles queue the drain threads). The audio thread
+	// claims these slots during a period (claimRecordHandle), and a clip can be deleted while a
+	// period still holds it, so they are detached under the change lock first (new-p15-177).
+	releaseRecordTakes();
 	auto sampletrack = dynamic_cast<SampleTrack*>(getTrack());
 	if ( sampletrack )
 	{
@@ -212,7 +238,7 @@ void SampleClip::armRecordTake()
 	// Journalling: the arm is one undo step (the track's checkpoint below). The clip's own changes
 	// while it records - the disarm that ends the recording - are not journalled, so one undo takes
 	// the whole recording back. Journalling resumes when the clip disarms.
-	if (!isRecord()) { setJournalling(true); }
+	if (!isRecord()) { setJournalling(true); m_recordInputChannel = -1; }
 	// The arm transition (the model signals changes only): a new arming, and a clip armed inside
 	// its span must not stay latched as playing from the pass before (BUGS P3).
 	if (isRecord())
@@ -242,14 +268,34 @@ void SampleClip::journalArmStep()
 	// live play handle, and the reaper finds no clip to install the live take into, so nothing is
 	// installed when the transport stops. That guarantee rests on the rebuild destroying the armed
 	// clip: if an undo ever kept this clip object, its live take would be installed on stop.
-	if (Track* track = getTrack()) { track->addJournalCheckPoint(); }
+	Track* track = getTrack();
+	if (track == nullptr) { return; }
+	// cluster new-p14-238: an arm replayed by undo/redo (a restore that re-arms,
+	// an action that arms) journals nothing - the step being traversed owns it.
+	if (ProjectJournal* journal = Engine::projectJournal();
+		journal != nullptr && journal->isReplayingAction()) { return; }
+	if (!track->isJournalling()) { return; }  // the checkpoint would refuse anyway
+	// cluster new-p14-238: this checkpoint is the arm's pre-state, but the flip
+	// that armed this clip has already happened - the model change is what
+	// announced the arm (armRecordTake is its slot) - so the capture would read
+	// record=1 and undo would restore an armed clip. Hold the flag at disarmed
+	// for the capture only, with the arm slot disconnected so the temporary
+	// value announces nothing: no arming runs twice, no take is prepared early,
+	// and the arm generation keeps the one bump armRecordTake already gave it.
+	disconnect( &m_recordModel, SIGNAL(dataChanged()), this, SLOT(armRecordTake()) );
+	m_recordModel.setValue( false );
+	track->addJournalCheckPoint();
+	m_recordModel.setValue( true );
+	connect( &m_recordModel, SIGNAL(dataChanged()), this, SLOT(armRecordTake()) );
 }
 
 void SampleClip::releaseRecordTakes()
 {
 	SampleRecordHandle* released[2] = { nullptr, nullptr };
 	{
-		const auto guard = Engine::audioEngine()->requestChangesGuard();
+		// No engine only at teardown (Engine::destroy deletes the song after it): no audio thread then.
+		AudioEngine* engine = Engine::audioEngine();
+		const auto guard = engine != nullptr ? engine->requestChangesGuard() : AudioEngine::RequestChangesGuard{};
 		released[0] = std::exchange(m_preparedRecord, nullptr);
 		released[1] = std::exchange(m_spareRecord, nullptr);
 	}
@@ -285,6 +331,9 @@ private:
 void SampleClip::acceptRecordedTake(std::shared_ptr<const SampleBuffer> take, std::uint64_t droppedFrames, bool continues,
 	std::uint64_t generation)
 {
+	// Rune Q050-514 gap 4: a take landing is an event a subscribed client hears, instead of polling the clip.
+	// Main thread (the reaper's queued call), so publishing allocates nowhere near the audio path.
+	publishTakeLanded(take ? static_cast<qint64>(take->size()) : 0, droppedFrames, continues, generation != m_armGeneration);
 	m_lastTakeDroppedFrames.store(droppedFrames, std::memory_order_relaxed);
 	if (droppedFrames > 0) { Engine::getSong()->reportRecordTakeDropped(droppedFrames); }
 	// A take of an earlier arming (the clip was re-armed before its take was installed) keeps
@@ -299,46 +348,144 @@ void SampleClip::acceptRecordedTake(std::shared_ptr<const SampleBuffer> take, st
 	// the clip's own content, as it always did.
 	if (continues || m_recordPasses > 0)
 	{
-		if (take) { addRecordedLane(std::move(take)); }
+		if (take) { addRecordedLane(std::move(take), false, true); }
 		++m_recordPasses;
 		if (!continues) { m_recordPasses = 0; }
 	}
 	else if (take)
 	{
-		setSampleBuffer(std::move(take));
+		installFirstPass(std::move(take));
 	}
 	if (!continues)
 	{
+		if (m_armEndWitness) { *std::exchange(m_armEndWitness, nullptr) = true; }
 		setRecord(false);  // not journalled: the arm's step is the recording's undo step
 	}
 }
 
-void SampleClip::addRecordedLane(std::shared_ptr<const SampleBuffer> take)
+void SampleClip::publishTakeLanded(qint64 frames, std::uint64_t droppedFrames, bool continues, bool earlierArming) const
+{
+	const Track* track = getTrack();
+	control::ControlEventHub::publishInterfaceEvent(QStringLiteral("take_landed"), QJsonObject{
+		{QStringLiteral("clip"), QStringLiteral("clip-%1").arg(id())},
+		{QStringLiteral("track"), track != nullptr ? QStringLiteral("trk-%1").arg(track->id()) : QString()},
+		{QStringLiteral("frames"), frames}, {QStringLiteral("dropped_frames"), static_cast<qint64>(droppedFrames)},
+		// a loop pass that goes on recording lands as a lane take; so does a take of an earlier arming
+		{QStringLiteral("lane"), continues || m_recordPasses > 0 || earlierArming},
+		{QStringLiteral("recording_continues"), continues}});
+}
+
+void SampleClip::installFirstPass(std::shared_ptr<const SampleBuffer> take)
+{
+	// Q050-094: the first (or only) pass of an arming lands according to the record mode, on this
+	// main-thread path. A clip with no audio takes the pass as its own content in every mode
+	// (Overdub and Replace), exactly as before the modes applied to audio.
+	const bool hasAudio = m_sample.sampleSize() > 0;
+	switch (recordoptions::options().mode)
+	{
+	case recordoptions::Mode::KeepHistory:
+		// Every pass is a take lane: the clip's earlier audio becomes one first, then the pass.
+		if (hasAudio) { addHistoryLane(); }
+		addRecordedLane(std::move(take), true);
+		return;
+	case recordoptions::Mode::Overdub:
+		if (hasAudio)
+		{
+			overdub(std::move(take));
+			return;
+		}
+		break;
+	case recordoptions::Mode::Replace:
+		break;
+	}
+	setSampleBuffer(std::move(take));
+}
+
+void SampleClip::overdub(std::shared_ptr<const SampleBuffer> take)
+{
+	// The pass can be mixed into the clip's buffer only where the buffer plays as recorded: from its
+	// first frame, forwards, at its own rate, with default pitch and gain, through the whole buffer.
+	// A trimmed, reversed, warped, pitch-shifted, gain-adjusted, frame-led or offset clip is left
+	// unchanged; the pass goes in a clip of its own over it, so neither sound is lost.
+	const bool plain = rendersLinearly() && !m_sample.reversed() && m_sample.amplification() == 1.0f
+		&& m_sample.frequency() == DefaultBaseFreq && leadFrames() == 0 && startTimeOffset() == 0
+		&& m_window == SampleWindow::full(static_cast<f_cnt_t>(m_sample.sampleSize()));
+	if (plain && m_sample.buffer() != nullptr)
+	{
+		replaceSample(recordoptions::overdubMix(*m_sample.buffer(), *take), SampleWindow());
+		return;
+	}
+	auto* track = dynamic_cast<SampleTrack*>(getTrack());
+	if (track == nullptr) { return; }
+	const auto guard = Engine::audioEngine()->requestChangesGuard();
+	const ClipUpdatesSuspension suspended{track};
+	auto* layer = new SampleClip(track, Sample(std::move(take)), false);
+	layer->setJournalling(false);  // its placement is not an undo step of its own: the arm's step covers it
+	layer->movePosition(startPosition());
+	layer->updateLength();
+	layer->setJournalling(true);  // ... but the clip is saved with the project and in later checkpoints
+	Engine::getSong()->setModified();
+}
+
+SampleClip* SampleClip::newLaneClip(SampleTrack* track, SampleClip* source, std::shared_ptr<const SampleBuffer> take, int lane)
+{
+	// The clip is created and added to the track under the change lock the audio thread's
+	// processing takes, as every other clip edit is (the caller holds it).
+	// The lane clip's constructor and its position change reach updateClips(), which would remove
+	// the track's live play handles - the take of the pass that has just begun. Suspended for the
+	// creation, even if it throws.
+	const ClipUpdatesSuspension suspended{track};
+	auto* take_clip = source != nullptr ? new SampleClip(*source) : new SampleClip(track, Sample(std::move(take)), false);
+	// Placing it is not an undo step of its own: the arm's step covers the lane (one undo step). A clip
+	// whose journalling stays off is not written by saveState(), so it would be lost from the saved
+	// project and from every later track checkpoint (a take choice's undo) - journalling comes back on.
+	take_clip->setJournalling(false);
+	control::assignTakeLane(take_clip, lane);
+	take_clip->setTakeGroupId(id());
+	take_clip->movePosition(startPosition());
+	take_clip->updateLength();
+	take_clip->setJournalling(true);
+	return take_clip;
+}
+
+void SampleClip::addRecordedLane(std::shared_ptr<const SampleBuffer> take, bool newestIsActive, bool loopPass)
 {
 	auto* track = dynamic_cast<SampleTrack*>(getTrack());
 	if (track == nullptr) { return; }
-	// The clip is created and added to the track under the change lock the audio thread's
-	// processing takes, as every other clip edit is.
-	const auto guard = Engine::audioEngine()->requestChangesGuard();
-	const int lane = track->takeLanes().addLane();
-	SampleClip* take_clip = nullptr;
 	{
-		// The lane clip's constructor and its position change reach updateClips(), which would remove
-		// the track's live play handles - the take of the pass that has just begun. Suspended for the
-		// creation, even if it throws.
-		const ClipUpdatesSuspension suspended{track};
-		take_clip = new SampleClip(track, Sample(std::move(take)), false);
-		// Not journalled on its own: the arm's step covers the lane (one undo step).
-		take_clip->setJournalling(false);
-		control::assignTakeLane(take_clip, lane);
-		take_clip->setTakeGroupId(id());
-		take_clip->movePosition(startPosition());
-		take_clip->updateLength();
+		const auto guard = Engine::audioEngine()->requestChangesGuard();
+		const int lane = track->takeLanes().addLane();
+		newLaneClip(track, nullptr, std::move(take), lane);
+		// The model makes the newest pass active unless the user explicitly chose a take from this armed
+		// clip's group (Keep History: the new pass is active whatever was chosen). No clip mute flag is
+		// changed here.
+		track->takeLanes().recordTake(id(), lane, track->getClips(), newestIsActive);
+		// Loop-record mode sets track-wide audibility for each pass: Overdub plays all passes; Replace and Keep
+		// History play only the active take. The user can still change Play all takes after recording.
+		if (loopPass)
+		{
+			track->takeLanes().setPlayAllTakes(recordoptions::options().mode == recordoptions::Mode::Overdub);
+		}
 	}
-	// The model makes the newest pass active unless the user explicitly chose a
-	// take from this armed clip's group. No clip mute flag is changed here.
-	track->takeLanes().recordTake(id(), lane, track->getClips());
 	Engine::getSong()->setModified();
+}
+
+void SampleClip::addHistoryLane()
+{
+	auto* track = dynamic_cast<SampleTrack*>(getTrack());
+	if (track == nullptr) { return; }
+	const TimePos keptLength = length();
+	{
+		const auto guard = Engine::audioEngine()->requestChangesGuard();
+		const int lane = track->takeLanes().addLane();
+		newLaneClip(track, this, nullptr, lane);  // a copy: the audio, its window and how it plays
+		track->takeLanes().recordTake(id(), lane, track->getClips(), true);
+	}
+	// This clip is now the (empty) shell the passes' lanes hang from, as a loop recording leaves it.
+	// It keeps its length; the lane clips carry the audio.
+	setAutoResize(false);
+	setSampleBuffer(SampleBuffer::emptyBuffer());
+	changeLength(keptLength);
 }
 
 
@@ -349,6 +496,9 @@ void SampleClip::setSampleBuffer(std::shared_ptr<const SampleBuffer> sb)
 		m_sample = Sample(std::move(sb));
 		// a new source means a new window: the whole buffer (Slice 0)
 		resetWindowToFullBuffer();
+		// BUG new-p9-402: live handles snapshot the old window and length but read this Sample;
+		// retired under the same guard, so no period renders the new buffer through them.
+		playbackPositionChanged();
 	}
 	updateLength();
 
@@ -377,6 +527,7 @@ void SampleClip::replaceSample(std::shared_ptr<const SampleBuffer> sb, const Sam
 		const auto frames = static_cast<f_cnt_t>(m_sample.sampleSize());
 		const auto clamped = SampleWindow::clamped(window.sourceIn, window.sourceOut, frames);
 		installWindow(clamped.empty() ? SampleWindow::full(frames) : clamped);
+		playbackPositionChanged();  // BUG new-p9-402: as setSampleBuffer() above
 	}
 	updateLength();
 	// A window that is not the whole buffer is a manual edit, as setSampleWindow() has it.
@@ -394,7 +545,7 @@ void SampleClip::setSampleFile(const QString& sf)
 		// A different source: the markers were anchored to frames of the old
 		// one, so they go with it. `setSampleFile("")` (the copy constructor)
 		// deliberately keeps them - the source has not changed.
-		m_warp.clear();
+		publishWarp(WarpMarkers{});
 		setLeadFrames(0);  // ED-021: the lead was a frame of the old source too
 		m_sample = Sample(SampleBuffer::fromFile(sf));
 		resetWindowToFullBuffer();
@@ -505,6 +656,21 @@ void SampleClip::setLeadFrames(f_cnt_t frames)
 
 f_cnt_t SampleClip::leadOutputFramesAt(TimePos at) const
 {
+	// Q050-063: a warped clip is heard where its map says. The pass starts at sourceFrameAt(at), which the map
+	// clamps to the window's start; when the map puts that frame later than `at` (the first marker dragged past
+	// the audio's natural place), the silence before it is owed here, as a frame-exact lead is. A clip's lead is
+	// linear-only (a warped clip's frame edits are refused), so the two never combine. Pure arithmetic on the pass's
+	// generation of the map (SampleTrack::play holds it, Clip::WarpPassScope): audio-thread safe.
+	if (!passWarp().empty())
+	{
+		const float framesPerTick = clipFramesPerTick();
+		if (framesPerTick <= 0.0f) { return 0; }
+		const tick_t relative = at.getTicks() - startPosition().getTicks() - startTimeOffset().getTicks();
+		const tick_t arrives = passWarp().timelineOffsetAt(m_window.sourceIn, m_window.sourceIn, framesPerTick);
+		if (arrives <= relative) { return 0; }
+		return static_cast<f_cnt_t>(std::llround(static_cast<double>(arrives - relative)
+			* Engine::framesPerTick(Engine::audioEngine()->outputSampleRate())));
+	}
 	const f_cnt_t lead = leadFrames();
 	if (lead == 0) { return 0; }
 	const double framesPerTick = clipFramesPerTick();
@@ -527,21 +693,40 @@ TimePos SampleClip::sampleLength() const
 }
 
 
-int SampleClip::windowTicksFor(const SampleWindow& window) const
+int SampleClip::ticksForWindow(f_cnt_t frames, float framesPerTick)
 {
-	const auto framesPerTick = clipFramesPerTick();
 	// BUG 6 (cluster new-p12-204): a nonpositive divisor - a source that still
 	// carries a zero rate from somewhere other than a project load - maps to no
 	// length instead of an infinity narrowed to int, which is undefined
 	// behaviour. The same rule leadOutputFramesAt() and restoreState() already
-	// apply to this value.
+	// apply to this value, and clip.import_file's prediction asks here too, so it
+	// cannot answer a different length than the clip gets (cluster new-p14-10).
 	if (framesPerTick <= 0.0f) { return 0; }
-	if (m_warp.empty())
+	return static_cast<int>(frames / framesPerTick);
+}
+
+
+float SampleClip::framesPerTickFor(int sampleRate, float sourceTempo, float projectTempo)
+{
+	if (sourceTempo > 0.0f && projectTempo > 0.0f)
 	{
-		return static_cast<int>(window.length() / framesPerTick);
+		// A leader: resample the clip's own music onto the project grid.
+		return Engine::framesPerTick(sampleRate) * projectTempo / sourceTempo;
 	}
-	return m_warp.timelineOffsetAt(window.sourceOut, window.sourceIn, framesPerTick)
-		- m_warp.timelineOffsetAt(window.sourceIn, window.sourceIn, framesPerTick);
+	return Engine::framesPerTick(sampleRate);
+}
+
+
+int SampleClip::windowTicksFor(const SampleWindow& window) const
+{
+	const auto framesPerTick = clipFramesPerTick();
+	if (framesPerTick <= 0.0f) { return 0; }
+	if (passWarp().empty())
+	{
+		return ticksForWindow(window.length(), framesPerTick);
+	}
+	return passWarp().timelineOffsetAt(window.sourceOut, window.sourceIn, framesPerTick)
+		- passWarp().timelineOffsetAt(window.sourceIn, window.sourceIn, framesPerTick);
 }
 
 
@@ -553,8 +738,7 @@ float SampleClip::clipFramesPerTick() const
 		const auto projectTempo = static_cast<float>(Engine::getSong()->getTempo());
 		if (projectTempo > 0.0f)
 		{
-			// A leader: resample the clip's own music onto the project grid.
-			return Engine::framesPerTick(m_sample.sampleRate()) * projectTempo / m_sourceTempo;
+			return framesPerTickFor(m_sample.sampleRate(), m_sourceTempo, projectTempo);
 		}
 	}
 	return Engine::framesPerTick(m_sample.sampleRate());
@@ -563,12 +747,15 @@ float SampleClip::clipFramesPerTick() const
 
 bool SampleClip::setWarpMarkers(std::span<const WarpMarker> markers)
 {
-	if (!m_warp.set(markers))
+	// Validated off to the side: a refused set changes nothing and never waits for the audio thread.
+	WarpMarkers candidate;
+	if (!candidate.set(markers))
 	{
 		Engine::getSong()->collectError(tr("Warp markers rejected: the set is not "
 			"strictly increasing in source frame and timeline position."));
 		return false;
 	}
+	publishWarp(candidate);
 	Engine::getSong()->setModified();
 	emit sampleChanged();
 	return true;
@@ -577,8 +764,8 @@ bool SampleClip::setWarpMarkers(std::span<const WarpMarker> markers)
 
 void SampleClip::clearWarpMarkers()
 {
-	if (m_warp.empty()) { return; }
-	m_warp.clear();
+	if (passWarp().empty()) { return; }
+	publishWarp(WarpMarkers{});
 	Engine::getSong()->setModified();
 	emit sampleChanged();
 }
@@ -613,11 +800,67 @@ void SampleClip::setWarpStretchMode(WarpStretchMode mode)
 	// handle construction, so a change takes effect on the next playback pass.
 	if (m_stretchMode == mode) { return; }
 	// Voices first, mode second (both on this control thread): the render thread
-	// reads the mode with an acquire load, so a mode it sees has its pool published.
-	ensureRubberBandPool(mode);
+	// reads the mode with an acquire load, so a mode it sees has its pool (and,
+	// Q050-162, its transients) published.
+	prepareWarpStretchMode(mode);
 	m_stretchMode.store(mode, std::memory_order_release);
 	Engine::getSong()->setModified();
 	emit sampleChanged();
+}
+
+
+void SampleClip::setTransientRepeatRate(const TransientRepeatRate& rate)
+{
+	if (transientRepeatRate() == rate) { return; }
+	m_transientRate.store(rate.pack(), std::memory_order_release);
+	Engine::getSong()->setModified();
+	emit sampleChanged();
+}
+
+
+void SampleClip::prepareWarpStretchMode(WarpStretchMode mode)
+{
+	ensureRubberBandPool(mode);
+	if (warpModeRepeatsTransients(mode)) { analyseTransients(); }
+}
+
+
+void SampleClip::refreshTransients()
+{
+	if (warpModeRepeatsTransients(warpStretchMode())) { analyseTransients(); }
+}
+
+
+void SampleClip::analyseTransients()
+{
+	const auto buffer = m_sample.buffer();
+	const bool reversed = m_sample.reversed();
+	if (buffer != nullptr && m_transientsBuffer.lock() == buffer && m_window == m_transientsWindow && reversed == m_transientsReversed)
+	{
+		return;
+	}
+	// The detector reports SOURCE frames; the warp map, and so the segments,
+	// speak play frames (the mirror, for a reversed source).
+	std::vector<f_cnt_t> frames = clipTransientFrames(*this);
+	for (f_cnt_t& frame : frames) { frame = playFrameFor(frame); }
+	std::sort(frames.begin(), frames.end());
+	// A transient within 20 ms of the window's head or of the previous kept one
+	// is the same attack (the detector reports an onset at the very head one hop
+	// late): segmenting there would cut a sliver off the attack.
+	const auto minimumGap = static_cast<f_cnt_t>(m_sample.sampleRate() / 50);
+	std::vector<f_cnt_t> kept;
+	f_cnt_t previous = m_window.sourceIn;
+	for (const f_cnt_t frame : frames)
+	{
+		if (frame < previous + minimumGap) { continue; }
+		kept.push_back(frame);
+		previous = frame;
+	}
+	frames = std::move(kept);
+	m_transients.publish(frames);
+	m_transientsBuffer = buffer;
+	m_transientsWindow = m_window;
+	m_transientsReversed = reversed;
 }
 
 
@@ -758,7 +1001,7 @@ f_cnt_t SampleClip::sourceFrameAt(TimePos timelinePos) const
 	const auto originTicks = startPosition().getTicks() + startTimeOffset().getTicks();
 	const auto relativeTicks = timelinePos.getTicks() - originTicks;
 
-	if (m_warp.empty())
+	if (passWarp().empty())
 	{
 		const auto elapsed = relativeTicks > 0
 			? TimePos(relativeTicks).frames(framesPerTick)
@@ -769,7 +1012,7 @@ f_cnt_t SampleClip::sourceFrameAt(TimePos timelinePos) const
 		return std::clamp(m_window.sourceIn + relative, m_window.sourceIn, m_window.sourceOut);
 	}
 
-	return m_warp.sourceFrameAt(relativeTicks, m_window.sourceIn, m_window.sourceOut, framesPerTick);
+	return passWarp().sourceFrameAt(relativeTicks, m_window.sourceIn, m_window.sourceOut, framesPerTick);
 }
 
 
@@ -806,17 +1049,22 @@ f_cnt_t SampleClip::playFrameFor(f_cnt_t sourceFrame) const
 
 
 
-TimePos SampleClip::timelinePosAt(f_cnt_t sourceFrame) const
+qint64 SampleClip::timelineTickAt(f_cnt_t sourceFrame) const
 {
 	const auto framesPerTick = clipFramesPerTick();
-	const auto originTicks = startPosition().getTicks() + startTimeOffset().getTicks();
+	// BUG new-p15-33: the sum is 64-bit. The clip's own origin is a timeline tick a project file
+	// chooses (SampleClip::loadSettings -> Clip::movePosition clamps at zero only) and a source
+	// frame's offset is added to it, so in tick_t a clip loaded near the last tick overflowed
+	// here - undefined behaviour - before any caller could see the position was out of range.
+	const qint64 originTicks = static_cast<qint64>(startPosition().getTicks())
+		+ startTimeOffset().getTicks();
 	// BUG new-p17-158: a source whose rate is zero has no frames per tick, so
 	// there is nothing to divide by (windowTicksFor() and leadOutputFramesAt()
 	// refuse the same rate). The mapping answers with the clip's own origin -
 	// the defined fallback the linear branch already gets from
 	// TimePos::fromFrames() - instead of a position computed from a zero rate,
 	// which put the frame hundreds of ticks outside the clip that owns it.
-	if (!(framesPerTick > 0.0f)) { return TimePos(originTicks); }
+	if (!(framesPerTick > 0.0f)) { return originTicks; }
 	// Luna cluster 2484: this mapping never consulted the play DIRECTION, so a reversed clip placed every
 	// source frame where the forward clip placed it. Sample::render reverses the WHOLE buffer: buffer frame
 	// f is read at play frame (size - 1 - f), and the window is played in play frames. So a reversed frame
@@ -825,13 +1073,23 @@ TimePos SampleClip::timelinePosAt(f_cnt_t sourceFrame) const
 	// window's edge - the same rule the rest of the clip model reads the direction by.
 	const auto frame = playFrameFor(sourceFrame);
 
-	if (m_warp.empty())
+	if (passWarp().empty())
 	{
-		return TimePos(originTicks
-			+ static_cast<int>(TimePos::fromFrames(frame - m_window.sourceIn + leadFrames(), framesPerTick)));
+		return originTicks
+			+ static_cast<qint64>(TimePos::fromFrames(frame - m_window.sourceIn + leadFrames(), framesPerTick));
 	}
 
-	return TimePos(originTicks + m_warp.timelineOffsetAt(frame, m_window.sourceIn, framesPerTick));
+	return originTicks + passWarp().timelineOffsetAt(frame, m_window.sourceIn, framesPerTick);
+}
+
+TimePos SampleClip::timelinePosAt(f_cnt_t sourceFrame) const
+{
+	// The mapping narrowed into a TimePos: inside the type this is bit for bit the sum this
+	// function used to compute in tick_t; outside it, the nearest tick the type holds, where the
+	// old expression overflowed (BUG new-p15-33).
+	return TimePos(static_cast<tick_t>(std::clamp(timelineTickAt(sourceFrame),
+		static_cast<qint64>(std::numeric_limits<tick_t>::min()),
+		static_cast<qint64>(std::numeric_limits<tick_t>::max()))));
 }
 
 
@@ -847,8 +1105,21 @@ void SampleClip::saveSettings( QDomDocument & _doc, QDomElement & _this )
 	{
 		_this.setAttribute( "pos", startPosition() );
 	}
+	// The clip's name (gui-1129): authored state the Inspector's Name row
+	// (src/gui/shell/InspectorPanel.cpp), the arranger's description and
+	// clip.list's filter all read, and the one clip.import_file gives a dropped
+	// sample ("kick" from kick.wav). Additive like the window and the lead below:
+	// a clip nobody named writes nothing, so every project saved before this line
+	// serialises byte for byte as it did. MidiClip and PatternClip write theirs
+	// the same way, under the same attribute name.
+	if (!name().isEmpty()) { _this.setAttribute("name", name()); }
 	_this.setAttribute( "len", length() );
 	_this.setAttribute( "muted", isMuted() );
+	// Q050-521: the clip's name. Every other clip type writes its `name`; this one never did, so a sample clip's
+	// name (an import's file name, a rename) was lost on save and on every journal restore - a track checkpoint's
+	// undo or a move to another track brought the clip back unnamed. Additive: an unnamed clip writes nothing, so
+	// a project without a named sample clip serialises byte for byte as it did.
+	if (!name().isEmpty()) { _this.setAttribute("name", name()); }
 	_this.setAttribute( "src", sampleFile() );
 	_this.setAttribute( "off", startTimeOffset() );
 	_this.setAttribute("autoresize", QString::number(getAutoResize()));
@@ -859,6 +1130,13 @@ void SampleClip::saveSettings( QDomDocument & _doc, QDomElement & _this )
 	}
 
 	_this.setAttribute( "sample_rate", m_sample.sampleRate());
+	// The source layout (Q050-106): a mono downmix writes `channels="1"` beside the data it
+	// already writes. Additive like the window and the lead - a stereo clip writes nothing, so
+	// every existing project serialises byte for byte as it did.
+	if (m_sample.channels() != DEFAULT_CHANNELS)
+	{
+		_this.setAttribute("channels", m_sample.channels());
+	}
 	// The authored window, in source frames (Slice 1 of task #611). Additive: a
 	// clip that plays its whole source writes neither attribute, so a project
 	// without a trim serialises exactly as it did before this slice (I9).
@@ -886,6 +1164,20 @@ void SampleClip::saveSettings( QDomDocument & _doc, QDomElement & _this )
 	{
 		_this.setAttribute("reversed", "true");
 	}
+	// Q050-111: the clip's own effects - an `<fxchain>` child, written only when the chain holds a device.
+	saveClipEffects(_doc, _this);
+	// Q050-093: what an import detected and applied; additive (a clip no import analysed writes nothing).
+	if (m_loopSource.analysed) { loopwarp::saveLoopSource(_doc, _this, m_loopSource); }
+	// cluster new-p14-238: the arm flag, written ONLY into a journal capture
+	// (ProjectJournal::capturingState) - never into a project file, so an armed
+	// clip does not survive a save as armed and every saved project is unchanged.
+	// Written UNCONDITIONALLY (1 also for disarmed) into a capture: a capture of
+	// a disarmed clip must carry its disarm, or restoring it over an armed clip
+	// would leave the arm standing. A journal capture that carries it restores
+	// the armed state: without it clip.set_record's redo restored a disarmed
+	// clip (the flag was absent from every serialised state, and an armed clip
+	// serialised to nothing at all).
+	if (ProjectJournal::capturingState()) { _this.setAttribute("record", isRecord() ? "1" : "0"); }
 }
 
 
@@ -893,6 +1185,13 @@ void SampleClip::saveSettings( QDomDocument & _doc, QDomElement & _this )
 
 void SampleClip::loadSettings( const QDomElement & _this )
 {
+	// The clip's name (gui-1129), reset on absence: the writer emits it only for a
+	// named clip, so an element without one (an older project, or a journal
+	// checkpoint taken before a rename) loads the clip unnamed and the rename's
+	// checkpoint stays a true inverse. MidiClip::loadSettings and
+	// PatternClip::loadSettings read their own the same way.
+	setName( _this.attribute( "name" ) );
+
 	if( _this.attribute( "pos" ).toInt() >= 0 )
 	{
 		movePosition( _this.attribute( "pos" ).toInt() );
@@ -907,7 +1206,10 @@ void SampleClip::loadSettings( const QDomElement & _this )
 		else { Engine::getSong()->collectError(QString("%1: %2").arg(tr("Sample not found"), srcFile)); }
 	}
 
-	if( sampleFile().isEmpty() && _this.hasAttribute( "data" ) )
+	// gui-1202: the embedded-data branch replaces the source without setSampleFile()'s announcement, so an
+	// undo (a journal restore) left every view of the audio - the open Sample Editor - on the edited source.
+	const bool embedded = sampleFile().isEmpty() && _this.hasAttribute("data");
+	if (embedded)
 	{
 		// BUG 6 (cluster new-p12-204): a stated rate that is not positive - "0",
 		// a negative one, or any text QString::toInt() reads back as 0 - would
@@ -918,14 +1220,22 @@ void SampleClip::loadSettings( const QDomElement & _this )
 			? _this.attribute("sample_rate").toInt() : 0;
 		const auto sampleRate = statedRate > 0
 			? statedRate : Engine::audioEngine()->outputSampleRate();
+		// Q050-106: `channels` is written ONLY for a mono downmix; its absence is the
+		// pre-existing stereo layout every older project has. Any other value is read as
+		// stereo, the only other layout a SampleFrame carries.
+		const int channels = _this.attribute("channels", QString::number(DEFAULT_CHANNELS)).toInt() == 1
+			? 1 : DEFAULT_CHANNELS;
 
-		auto buffer = SampleBuffer::fromBase64(_this.attribute("data"), sampleRate);
+		auto buffer = SampleBuffer::fromBase64(_this.attribute("data"), sampleRate, channels);
 		m_sample = Sample(std::move(buffer));
 		resetWindowToFullBuffer();
 	}
 	changeLength( _this.attribute( "len" ).toInt() );
 	setMuted( _this.attribute( "muted" ).toInt() );
 	setStartTimeOffset( _this.attribute( "off" ).toInt() );
+	// Q050-521: reset on absence - an older project (which never wrote it) loads unnamed exactly as before, and a
+	// checkpoint taken while the clip had no name takes a later rename back off.
+	setName(_this.attribute("name"));
 
 	// The authored window (Slice 1 of task #611). Applied after `len` and `off` -
 	// which stay authoritative for a file that carries a window, exactly as the
@@ -984,6 +1294,29 @@ void SampleClip::loadSettings( const QDomElement & _this )
 		m_sample.setReversed(reversed);
 		emit wasReversed(); // tell SampleClipView to update the view
 	}
+	// Q050-111: reset on absence, so an older project (and a checkpoint taken before the first device) has none.
+	loadClipEffects(_this);
+	// Q050-093: reset on absence, so a checkpoint taken before the import's analysis takes it back.
+	m_loopSource = loopwarp::loadLoopSource(_this);
+	// cluster new-p14-238: the arm flag (saveSettings above) - reset on absence, so
+	// a capture taken of a disarmed clip disarms on restore, and a project file
+	// (which never carries it) loads the clip disarmed, as it always has. Setting
+	// the model announces the change, which arms the restored clip like any other
+	// arm - including building its record take - so a redo that restores an armed
+	// capture re-arms it even where the step's action finds no clip to act on.
+	// The flag is written with journalling OFF, so the arm/disarm a restore
+	// performs journals nothing of its own: the step being traversed owns it.
+	{
+		const bool armed = _this.hasAttribute("record") && _this.attribute("record").toInt() != 0;
+		if (isRecord() != armed)
+		{
+			saveJournallingState( false );
+			m_recordModel.setValue( armed );
+			restoreJournallingState();
+		}
+	}
+	// Last, so a listener reads the finished clip (length, window and playback settings restored).
+	if (embedded) { emit sampleChanged(); }
 }
 
 

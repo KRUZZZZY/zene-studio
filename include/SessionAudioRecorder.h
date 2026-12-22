@@ -52,13 +52,14 @@ class SampleRecordAccumulator;
  *  `latency` input frames after the start are skipped, and the take runs on past the stop until it is
  *  exactly as long as the span it was recorded for - (stop tick - start tick) x frames per tick, or the
  *  fixed length. So a take recorded for one bar is one bar of frames, and it lines up with what was
- *  playing when it was performed.
+ *  playing when it was performed. A stop on the line the take started on settles that span at nothing:
+ *  the take holds no frames, and the recorder is done with it at once.
  *
- *  THREADS. arm(), cancel(), takeFinished() and the readings are control-thread calls. The audio
- *  thread calls slotStarted()/slotStopped() from the scheduler's launch events and push() once per
- *  rendered period; none of them allocates, locks or logs - the accumulator was made by arm().
- *  The audio thread touches the accumulator only while the state is Recording or Finishing, and it
- *  never leaves Done on its own, so takeFinished() may take the accumulator once it reads Done.
+ *  THREADS. arm(), cancel(), finishedTake(), takeFinished() and the readings are control-thread
+ *  calls. The audio thread calls slotStarted()/slotStopped() from the scheduler's launch events and
+ *  push() once per rendered period; none of them allocates, locks or logs - the accumulator was made
+ *  by arm(). The audio thread touches the accumulator only while the state is Recording or Finishing,
+ *  and it never leaves Done on its own, so finishedTake() may take the accumulator once it reads Done.
  *  cancel() can interrupt a take mid-period, so it must run while no period renders: the command
  *  holds the engine's model-change lock around it. */
 class LMMS_EXPORT SessionAudioRecorder
@@ -83,10 +84,16 @@ public:
 	SessionAudioRecorder& operator=(const SessionAudioRecorder&) = delete;
 
 	/*! Arms cell (@a track, @a scene) to record at @a sampleRate, @a lengthTicks long (0: until the cell
-	 *  stops), dropping @a latencyFrames from the head. False while another take is in hand (not Idle). */
-	bool arm(int track, int scene, tick_t lengthTicks, sample_rate_t sampleRate, f_cnt_t latencyFrames);
+	 *  stops), dropping @a latencyFrames from the head. False while another take is in hand (not Idle).
+	 *  @a syncClock (Q050-277): the MIDI clock master sends START when the take starts and STOP when it ends
+	 *  (MidiClock::captureStarted/Stopped), so an external synth plays exactly the span the take records. */
+	bool arm(int track, int scene, tick_t lengthTicks, sample_rate_t sampleRate, f_cnt_t latencyFrames, bool syncClock = false);
 	//! Drops whatever is armed or recorded. Call with no period rendering (see the class comment).
 	void cancel();
+	/*! The finished take while the state is Done, without giving it up (nullptr when it holds no
+	 *  frames). The recorder stays Done, so a landing whose WAV write fails can be retried;
+	 *  takeFinished() gives the take up once it is safely on disk. */
+	std::shared_ptr<const SampleBuffer> finishedTake();
 	//! The finished take (nullptr when it holds no frames) once the state is Done; back to Idle.
 	std::shared_ptr<const SampleBuffer> takeFinished();
 
@@ -101,6 +108,8 @@ public:
 	//! Frames the accumulator's ring had to drop (a starved drain thread).
 	std::uint64_t framesDropped() const noexcept;
 	f_cnt_t latencyFrames() const noexcept { return m_latency; }
+	//! Whether this take drives the MIDI clock master's START and STOP (Q050-277).
+	bool syncsClock() const noexcept { return m_syncClock; }
 	sample_rate_t sampleRate() const noexcept { return m_sampleRate; }
 
 	// ---- audio thread -------------------------------------------------------------------------
@@ -124,14 +133,18 @@ private:
 	std::atomic<int> m_track{-1};
 	std::atomic<int> m_scene{-1};
 	std::unique_ptr<SampleRecordAccumulator> m_accum;
+	//! The finished take kept by finishedTake() until takeFinished() gives it up; control thread only.
+	std::shared_ptr<const SampleBuffer> m_finished;
 	tick_t m_lengthTicks = 0;
 	sample_rate_t m_sampleRate = 0;
 	f_cnt_t m_latency = 0;
+	bool m_syncClock = false;
 
 	// audio thread's own bookkeeping, published through the atomics below for the readings
 	float m_framesPerTick = 0.0f;
 	std::uint64_t m_skip = 0;
-	std::uint64_t m_target = 0;  //!< 0: not known yet
+	std::uint64_t m_target = 0;    //!< the take's length in frames; a length only while m_targetKnown
+	bool m_targetKnown = false;    //!< whether m_target is settled - a settled length may be a known zero
 	std::uint64_t m_taken = 0;
 	std::atomic<std::uint64_t> m_recorded{0};
 	std::atomic<std::uint64_t> m_targetReading{0};

@@ -107,7 +107,11 @@ bool fitRange(gui::SongEditor* editor, const QString& fit, tick_t* begin, tick_t
 void fitSpan(gui::SongEditor* editor, tick_t begin, tick_t end)
 {
 	const int width = gui::arrangerzoom::visibleWidth(editor);
-	const double bars = static_cast<double>(end - begin) / TimePos::ticksPerBar();
+	// A zero-width span (a span at the maximum tick, whose end cannot pass its start) fits at
+	// the smallest width a tick can take, not a division by zero. The span in qint64 keeps the
+	// subtraction honest for the widest possible span too.
+	const qint64 span = static_cast<qint64>(end) - begin;
+	const double bars = std::max<qint64>(span, 1) / static_cast<double>(TimePos::ticksPerBar());
 	editor->zoomingModel()->setValue(editor->zoomValueFor(static_cast<int>(std::max(1.0, std::floor(width / bars)))));
 	editor->horizontalScroll()->setValue(static_cast<int>(begin));
 }
@@ -134,7 +138,11 @@ tick_t zoomAnchor(gui::SongEditor* editor, const QJsonObject& args)
 	const QString anchor = args.value(QStringLiteral("anchor")).toString(QStringLiteral("auto"));
 	const tick_t start = editor->currentPosition().getTicks();
 	if (anchor == QStringLiteral("start")) { return start; }
-	if (anchor == QStringLiteral("view")) { return start + gui::arrangerzoom::visibleTicks(editor) / 2; }
+	if (anchor == QStringLiteral("view"))
+	{
+		const qint64 middle = static_cast<qint64>(start) + gui::arrangerzoom::visibleTicks(editor) / 2;
+		return static_cast<tick_t>(std::min<qint64>(middle, std::numeric_limits<tick_t>::max()));
+	}
 	if (anchor == QStringLiteral("playhead")) { return gui::arrangerzoom::playhead(editor); }
 	tick_t begin = 0;
 	tick_t end = 0;
@@ -152,6 +160,26 @@ int requestedZoom(gui::SongEditor* editor, const QJsonObject& args)
 	return static_cast<int>(std::clamp(value, static_cast<long long>(model->minValue()), static_cast<long long>(model->maxValue())));
 }
 
+/*! gui-1106-menu-navigate-zoom-in: a 'step' zoom already at the end it steps toward (Navigate > Zoom In
+ *  at 400 px per bar, a fresh project can inherit it from the saved UI settings) changes nothing; like
+ *  zoom_back with nothing to walk, it is refused with the reason instead of a silent success. Empty when
+ *  the zoom can move (a step clamped onto the bound still moves) or is not a step zoom. */
+QString stepBoundProblem(gui::SongEditor* editor, const QJsonObject& args)
+{
+	if (args.contains(QStringLiteral("pixels_per_bar"))) { return QString(); }
+	const int step = args.value(QStringLiteral("step")).toInt(1);
+	const IntModel* model = editor->zoomingModel();
+	if (step > 0 && model->value() >= model->maxValue())
+	{
+		return QStringLiteral("already at the maximum zoom (%1 px per bar); nothing to zoom in to").arg(editor->pixelsPerBar());
+	}
+	if (step < 0 && model->value() <= model->minValue())
+	{
+		return QStringLiteral("already at the minimum zoom (%1 px per bar); nothing to zoom out to").arg(editor->pixelsPerBar());
+	}
+	return QString();
+}
+
 ControlResult zoom(const QJsonObject& args)
 {
 	gui::SongEditor* editor = arranger();
@@ -164,7 +192,10 @@ ControlResult zoom(const QJsonObject& args)
 	{
 		// ED-008: the zoom tool's span fills the width.
 		const tick_t begin = args.value(QStringLiteral("start")).toInt();
-		const tick_t end = std::max(begin + 1, args.value(QStringLiteral("end")).toInt());
+		// A span at the maximum tick has no tick past its start: the one-tick floor saturates
+		// there instead of wrapping negative (begin + 1 overflowed signed tick_t).
+		const tick_t end = std::max(static_cast<tick_t>(std::min<qint64>(static_cast<qint64>(begin) + 1,
+			std::numeric_limits<tick_t>::max())), args.value(QStringLiteral("end")).toInt());
 		fitSpan(editor, begin, end);
 	}
 	else if (args.contains(QStringLiteral("fit")))
@@ -180,6 +211,10 @@ ControlResult zoom(const QJsonObject& args)
 	}
 	else
 	{
+		if (const QString bound = stepBoundProblem(editor, args); !bound.isEmpty())
+		{
+			return ControlResult::failure(ControlErrorKind::Refused, bound);
+		}
 		anchor = zoomAnchor(editor, args);
 		gui::arrangerzoom::zoomAround(editor, requestedZoom(editor, args), anchor);
 	}

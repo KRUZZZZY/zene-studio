@@ -117,8 +117,8 @@ void SideBar::appendTab( SideBarWidget *widget )
 
 	button->setToolTip(widget->title());
 
-	connect(widget, &SideBarWidget::closeButtonClicked,
-		[=]() { button->click(); });
+	connect(widget, &SideBarWidget::closeButtonClicked, button,
+		[button]() { button->click(); });
 }
 
 

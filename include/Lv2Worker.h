@@ -46,6 +46,11 @@ class Lv2Worker
 {
 public:
 	// CTOR/DTOR/feature access
+	//! @param threaded true: always queue work() to the worker thread (live
+	//!        playback). false: the render-only mode, which runs work() inline
+	//!        only while an offline (deterministic) render is active and queues
+	//!        it otherwise. The worker thread always exists, so scheduling from
+	//!        a real-time thread never has to allocate or start one.
 	Lv2Worker(Semaphore* commonWorkLock, bool threaded);
 	~Lv2Worker();
 	void setHandle(LV2_Handle handle);
@@ -56,12 +61,25 @@ public:
 	void emitResponses();
 	void notifyPluginThatRunFinished()
 	{
-		if(m_interface->end_run) { m_interface->end_run(m_scheduleFeature.handle); }
+		// A plug-in may ask for the scheduler and offer no worker interface.
+		if(m_interface && m_interface->end_run) { m_interface->end_run(m_handle); }
 	}
 
 	// to be called only by static functions
 	LV2_Worker_Status scheduleWork(uint32_t size, const void* data);
 	LV2_Worker_Status respond(uint32_t size, const void* data);
+
+#ifdef LMMS_TESTING
+	//! Test seam (cluster new-p20-63): queue raw reply bytes into the response
+	//! ring buffer through the producer's own write path, so a regression can
+	//! publish a reply's size header, stop there - the state a preempted worker
+	//! thread is in - and publish the payload afterwards. Returns false when the
+	//! bytes do not fit. Compiled out of the shipped build.
+	bool queueResponseBytesForTesting(const char* bytes, std::size_t count);
+	//! Test seam: the response ring size, so a regression can position the
+	//! writer at a chosen offset for a header or a payload that wraps the end.
+	std::size_t responseBufferSizeForTesting() const { return bufferSize(); }
+#endif
 
 private:
 	// functions
@@ -69,7 +87,7 @@ private:
 	std::size_t bufferSize() const;  //!< size of internal buffers
 
 	// parameters
-	const bool m_threaded;
+	const bool m_threaded;  //!< never execute work() inline (live audio thread)
 	const LV2_Worker_Interface* m_interface = nullptr;
 	LV2_Handle m_handle = nullptr;
 	LV2_Worker_Schedule m_scheduleFeature;

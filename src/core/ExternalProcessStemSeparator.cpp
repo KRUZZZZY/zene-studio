@@ -23,6 +23,7 @@
 
 #include "StemSeparation/ExternalProcessStemSeparator.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
@@ -58,6 +59,16 @@ void setError(QString* error, const QString& text)
 	{
 		*error = text;
 	}
+}
+
+//! True only for a path Python can run as a script: a readable regular file.
+//! QFileInfo::exists() alone accepts a directory (and a node), so an
+//! LMMS_STEM_CLI pointing at one passed availability and only failed once the
+//! child could not start the script.
+bool isReadableFile(const QString& path)
+{
+	const QFileInfo info(path);
+	return info.exists() && info.isFile() && info.isReadable();
 }
 
 bool writeMixFile(const QString& path, const SampleBuffer& mix)
@@ -135,60 +146,17 @@ bool readStems(const QString& outDir, int sampleRate, std::size_t frames, StemSe
 } // namespace
 
 
-
-
 ExternalProcessStemSeparator::ExternalProcessStemSeparator(QString pythonExecutable,
 	QString cliPath,
 	QString modelPath) :
-	m_python(pythonExecutable.isEmpty() ? locatePython() : std::move(pythonExecutable)),
+	// The interpreter is resolved by separate() (see the header): probing here
+	// let a hanging `import onnxruntime` freeze the thread that constructed the
+	// backend, which can be the GUI thread.
+	m_python(std::move(pythonExecutable)),
 	m_cli(cliPath.isEmpty() ? locateCli() : std::move(cliPath)),
 	m_model(modelPath.isEmpty() ? defaultModelPath() : std::move(modelPath))
 {
 }
-
-
-
-
-QString ExternalProcessStemSeparator::locatePython(QString* error)
-{
-	QStringList candidates;
-	const auto env = qEnvironmentVariable("LMMS_STEM_PYTHON");
-	if (!env.isEmpty())
-	{
-		candidates << env;
-	}
-	candidates << QStringLiteral("/usr/bin/python3")
-		<< QStringLiteral("python3")
-		<< QStringLiteral("/usr/local/bin/python3");
-
-	QStringList tried;
-	for (const auto& candidate : candidates)
-	{
-		tried << candidate;
-		QProcess probe;
-		probe.start(candidate, { QStringLiteral("-c"), QStringLiteral("import onnxruntime") });
-		if (!probe.waitForStarted(5000))
-		{
-			continue;
-		}
-		if (!probe.waitForFinished(30000))
-		{
-			probe.kill();
-			probe.waitForFinished(2000);
-			continue;
-		}
-		if (probe.exitStatus() == QProcess::NormalExit && probe.exitCode() == 0)
-		{
-			return candidate;
-		}
-	}
-	setError(error, QStringLiteral("No Python interpreter with the 'onnxruntime' module "
-		"found (tried: %1). Install onnxruntime or set LMMS_STEM_PYTHON.")
-		.arg(tried.join(QStringLiteral(", "))));
-	return QString();
-}
-
-
 
 
 QString ExternalProcessStemSeparator::locateCli(QString* error)
@@ -196,11 +164,11 @@ QString ExternalProcessStemSeparator::locateCli(QString* error)
 	const auto env = qEnvironmentVariable("LMMS_STEM_CLI");
 	if (!env.isEmpty())
 	{
-		if (QFileInfo::exists(env))
+		if (isReadableFile(env))
 		{
 			return env;
 		}
-		setError(error, QStringLiteral("LMMS_STEM_CLI does not exist: %1").arg(env));
+		setError(error, QStringLiteral("LMMS_STEM_CLI is not a readable file: %1").arg(env));
 		return QString();
 	}
 
@@ -214,7 +182,7 @@ QString ExternalProcessStemSeparator::locateCli(QString* error)
 
 	for (const auto& candidate : candidates)
 	{
-		if (QFileInfo::exists(candidate))
+		if (isReadableFile(candidate))
 		{
 			return QDir::cleanPath(candidate);
 		}
@@ -238,7 +206,9 @@ QString ExternalProcessStemSeparator::defaultModelPath()
 bool ExternalProcessStemSeparator::isAvailable(QString* error) const
 {
 	QString localError;
-	const auto python = locatePython(&localError);
+	// A caller-supplied interpreter needs no discovery (and no waiting); only an
+	// instance without one waits for the per-process discovery service.
+	const auto python = m_python.isEmpty() ? waitForPythonDiscovery(&localError) : m_python;
 	if (python.isEmpty())
 	{
 		setError(error, localError);
@@ -277,10 +247,24 @@ StemSeparator::Status ExternalProcessStemSeparator::separate(const SampleBuffer&
 	StemSet& out,
 	QString& error)
 {
+	// The caller may hand in the StemSet of an earlier run (StemSeparator.h). Only
+	// Success promises a full set, and every refusal below returns before readStems()
+	// has filled all NumStems entries, so nothing from that run may survive here.
+	out.fill(nullptr);
 	if (m_python.isEmpty())
 	{
-		error = QStringLiteral("No Python interpreter with onnxruntime available");
-		return Status::Failed;
+		// Deferred discovery: the constructor must stay cheap (it can run on the
+		// GUI thread), so the interpreter is resolved here, on the backend's
+		// worker thread, from the per-process discovery service (cached).
+		m_python = waitForPythonDiscovery(&error);
+		if (m_python.isEmpty())
+		{
+			if (error.isEmpty())
+			{
+				error = QStringLiteral("No Python interpreter with onnxruntime available");
+			}
+			return Status::Failed;
+		}
 	}
 	if (m_cli.isEmpty())
 	{

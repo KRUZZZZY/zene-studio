@@ -40,6 +40,7 @@
 #include <QLayout>
 #include <QLabel>
 #include <QDomDocument>
+#include <QMessageBox>
 
 #include "AudioEngine.h"
 #include "ConfigManager.h"
@@ -72,12 +73,37 @@
 namespace lmms
 {
 
+//! Where a forward loop reads its frames from; the test injects its own.
+struct GigLoopSource
+{
+	void* context;
+	long (*read)(void* context, void* destination, long frames);
+	long (*position)(void* context);
+	void (*seek)(void* context, long frame);
+};
+
 namespace
 {
 
 //! The hook that is called while a GIG file is opened, and its context.
 std::atomic<GigInstrument::FileLoadHook> g_fileLoadHook { nullptr };
 std::atomic<void*> g_fileLoadHookContext { nullptr };
+
+//! The message a failed open reports: which file, and libgig's own reason when
+//! it gives one. The name is the file's base name, like the soundfont player
+//! reports a soundfont it could not load.
+QString gigLoadFailureMessage( const QString & _file, const QString & _detail )
+{
+	QString message = GigInstrument::tr( "The GIG file %1 could not be loaded." )
+		.arg( QFileInfo( _file ).baseName() );
+
+	if( !_detail.isEmpty() )
+	{
+		message += QLatin1Char( ' ' ) + _detail;
+	}
+
+	return message;
+}
 
 } // namespace
 
@@ -364,10 +390,17 @@ void GigInstrument::openFile( const QString & _gigFile, bool updateTrackName )
 {
 	emit fileLoading();
 
+	m_loadFailure.clear();
+
 	// The file is opened and the instrument is selected before anything is
 	// published, so the audio thread never sees a half-loaded file and never
 	// waits for the file to be read.
 	GigFileState * state = new GigFileState();
+
+	// libgig reports a file it cannot read by throwing, and its message says
+	// why; keep it so the user is told instead of only seeing an empty player.
+	QString failureDetail;
+	bool opened = false;
 
 	try
 	{
@@ -382,11 +415,32 @@ void GigInstrument::openFile( const QString & _gigFile, bool updateTrackName )
 
 		state->instance = new GigInstance( PathUtil::toAbsolute( _gigFile ) );
 		m_filename = PathUtil::toShortestRelative( _gigFile );
+		opened = true;
+	}
+	catch( const RIFF::Exception & e )
+	{
+		failureDetail = QString::fromStdString( e.Message );
 	}
 	catch( ... )
 	{
+	}
+
+	if( !opened )
+	{
+		// Nothing is left open, as before: a file that could not be read must
+		// not stay published to the audio thread.
+		delete state->instance;
 		state->instance = nullptr;
 		m_filename = "";
+
+		// An instrument that names no file is empty by design, not broken: a
+		// new GIG player has no file, and reporting it would put a line in
+		// every project that creates one.
+		if( !_gigFile.isEmpty() )
+		{
+			m_loadFailure = gigLoadFailureMessage( _gigFile, failureDetail );
+			collectErrorForUI( m_loadFailure );
+		}
 	}
 
 	state->instrument.store( selectInstrument( state->instance ) );
@@ -1210,7 +1264,70 @@ bool repeatSampleFrame(gig::Sample& sample, std::int8_t* destination,
 	return true;
 }
 
+long readGigSample(void* context, void* destination, long frames)
+{
+	return static_cast<long>(static_cast<gig::Sample*>(context)->Read(destination, static_cast<unsigned long>(frames)));
 }
+
+long gigSamplePosition(void* context)
+{
+	return static_cast<long>(static_cast<gig::Sample*>(context)->GetPos());
+}
+
+void seekGigSample(void* context, long frame)
+{
+	static_cast<gig::Sample*>(context)->SetPos(static_cast<unsigned long>(frame));
+}
+
+}
+
+extern "C"
+{
+
+/*! \brief Fill \p buffer with \p samples frames of a forward loop that ends (exclusive) at \p loopEnd.
+ *
+ * Reading wraps to \p loopStart at the loop end. If the source runs out first (a
+ * loop that lies past the end of the sample data, or a short Read()), the
+ * frames that were not read are zeroed: the caller converts the whole buffer,
+ * and the buffer is uninitialised stack memory.
+ *
+ * \returns the number of frames that were actually read.
+ *
+ * Exported so that PluginPortsMigrationTest can drive a short read with an
+ * injected source. GigInstrument::loadSample() calls exactly this function.
+ */
+f_cnt_t PLUGIN_EXPORT gigplayerReadForwardLoop(const GigLoopSource* source, std::int8_t* buffer,
+		unsigned long frameSize, f_cnt_t samples, f_cnt_t loopStart, f_cnt_t loopEnd)
+{
+	long samplesToRead = samples;
+	long totalRead = 0;
+
+	while (samplesToRead > 0)
+	{
+		const long samplesToLoopEnd = static_cast<long>(loopEnd) - source->position(source->context);
+		if (samplesToLoopEnd <= 0) { break; }
+
+		const long readSamples = source->read(source->context,
+			&buffer[totalRead * frameSize], std::min(samplesToRead, samplesToLoopEnd));
+		if (readSamples <= 0) { break; }
+
+		samplesToRead -= readSamples;
+		totalRead += readSamples;
+
+		if (readSamples >= samplesToLoopEnd)
+		{
+			source->seek(source->context, loopStart);
+		}
+	}
+
+	if (samplesToRead > 0)
+	{
+		std::memset(&buffer[totalRead * frameSize], 0, samplesToRead * frameSize);
+	}
+	return static_cast<f_cnt_t>(totalRead);
+}
+
+} // extern "C"
 
 
 
@@ -1294,6 +1411,14 @@ void GigInstrument::loadSample( GigSample& sample, SampleFrame* sampleData, f_cn
 	{
 		for( uint32_t i = 0; i < sample.region->SampleLoops; ++i )
 		{
+			// A loop of zero length holds no frames, and the loop index
+			// helpers take the index modulo the loop length: ignore such a
+			// loop and play the sample straight through instead.
+			if( sample.region->pSampleLoops[i].LoopLength == 0 )
+			{
+				continue;
+			}
+
 			loop = true;
 			loopType = static_cast<gig::loop_type_t>( sample.region->pSampleLoops[i].LoopType );
 			loopStart = sample.region->pSampleLoops[i].LoopStart;
@@ -1323,26 +1448,9 @@ void GigInstrument::loadSample( GigSample& sample, SampleFrame* sampleData, f_cn
 			sample.sample->SetPos( sample.pos );
 
 			// Load samples around the exclusive end, wrapping to the loop start.
-			long samplestoread = samples;
-			long samplestoloopend = 0;
-			long readsamples = 0;
-			long totalreadsamples = 0;
-			long loopEnd = loopStart + loopLength;
-
-			do
-			{
-				samplestoloopend = loopEnd - sample.sample->GetPos();
-				readsamples = sample.sample->Read( &buffer[totalreadsamples * sample.sample->FrameSize],
-						std::min( samplestoread, samplestoloopend ) );
-				samplestoread -= readsamples;
-				totalreadsamples += readsamples;
-
-				if( readsamples >= samplestoloopend )
-				{
-					sample.sample->SetPos( loopStart );
-				}
-			}
-			while( samplestoread > 0 && readsamples > 0 );
+			GigLoopSource source { sample.sample, readGigSample, gigSamplePosition, seekGigSample };
+			gigplayerReadForwardLoop( &source, buffer, sample.sample->FrameSize, samples,
+					loopStart, loopStart + loopLength );
 		}
 	}
 	else
@@ -1369,7 +1477,9 @@ void GigInstrument::loadSample( GigSample& sample, SampleFrame* sampleData, f_cn
 
 			// Store the notes to this buffer before saving to output
 			// so we can fade them out as needed
-			sampleData[i][0] = 1.0 / 0x100000000 * sample.attenuation * valueLeft;
+			// The bytes are packed into the top 24 bits of a 32-bit value, so
+			// normalise by 0x80000000 (not 0x100000000) to reach full scale.
+			sampleData[i][0] = 1.0 / 0x80000000 * sample.attenuation * valueLeft;
 
 			if( sample.sample->Channels == 1 )
 			{
@@ -1382,7 +1492,7 @@ void GigInstrument::loadSample( GigSample& sample, SampleFrame* sampleData, f_cn
 							( pInt[ 3 * sample.sample->Channels * i + 4 ] << 16 ) |
 							( pInt[ 3 * sample.sample->Channels * i + 5 ] << 24 ) );
 
-				sampleData[i][1] = 1.0 / 0x100000000 * sample.attenuation * valueRight;
+				sampleData[i][1] = 1.0 / 0x80000000 * sample.attenuation * valueRight;
 			}
 		}
 	}
@@ -1621,8 +1731,12 @@ Dimension GigInstrument::getDimensions( gig::Region * pRegion, int velocity, boo
 			case gig::dimension_random:
 				// From LinuxSampler, untested
 				m_RandomSeed = m_RandomSeed * 1103515245 + 12345;
+				// zones is the zone count; bits is only the width that
+				// encodes it (3 bits encode 8 zones). The division is in
+				// double so the fraction stays below 1 for every seed,
+				// keeping the result inside [0, zones).
 				dim.DimValues[i] = uint(
-					m_RandomSeed / 4294967296.0f * pRegion->pDimensionDefinitions[i].bits );
+					m_RandomSeed / 4294967296.0 * pRegion->pDimensionDefinitions[i].zones );
 				break;
 			case gig::dimension_samplechannel:
 			case gig::dimension_channelaftertouch:
@@ -1831,7 +1945,15 @@ void GigInstrumentView::updateFilename()
 	QString file = i->m_filename.endsWith( ".gig", Qt::CaseInsensitive ) ?
 			i->m_filename.left( i->m_filename.length() - 4 ) :
 			i->m_filename;
+	// A file that could not be opened leaves the player with no name at all, so
+	// say that the load failed and keep the reason in the tooltip instead of
+	// showing a blank name (cluster new-p23-106).
+	if( !i->lastLoadFailure().isEmpty() )
+	{
+		file = tr( "load failed" );
+	}
 	m_filenameLabel->setText( fm.elidedText( file, Qt::ElideLeft, m_filenameLabel->width() ) );
+	m_filenameLabel->setToolTip( i->lastLoadFailure() );
 
 	m_patchDialogButton->setEnabled( !i->m_filename.isEmpty() );
 
@@ -1895,6 +2017,14 @@ void GigInstrumentView::showFileDialog()
 		{
 			k->openFile( f );
 			Engine::getSong()->setModified();
+
+			// The player looks the same whether the file failed or none was
+			// picked, so a file the user chose that cannot be opened is told
+			// to them here, where they asked for it (cluster new-p23-106).
+			if( !k->lastLoadFailure().isEmpty() )
+			{
+				QMessageBox::warning( this, tr( "Open GIG file" ), k->lastLoadFailure() );
+			}
 		}
 	}
 

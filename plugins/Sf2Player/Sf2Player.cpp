@@ -84,8 +84,8 @@ Plugin::Descriptor PLUGIN_EXPORT sf2player_plugin_descriptor =
 
 }
 
-// FluidVoice and Sf2PluginData live in the header: the instrument's per-note
-// state is part of its interface to the note stage and the render stage.
+// Sf2PluginData lives in the header: the instrument's per-note state is part of
+// its interface to the note stage and the render stage.
 
 
 namespace
@@ -552,6 +552,11 @@ void Sf2Instrument::openFile( const QString & _sf2File, bool updateTrackName )
 
 	const QString absolutePath = PathUtil::toAbsolute( _sf2File );
 	const QByteArray nativePath = QFile::encodeName( absolutePath );
+	// The bytes the player is playing now. loadFont() replaces them before the
+	// candidate synth is built, so a load that fails after that point has to put
+	// them back: the instrument must keep playing, and reloading, the font it
+	// still names.
+	const auto previousFontData = m_fontData;
 
 	// The soundfont is read into the instrument's own copy, which keeps it
 	// alive: a synth that plays it can be replaced without reading the file
@@ -597,6 +602,7 @@ void Sf2Instrument::openFile( const QString & _sf2File, bool updateTrackName )
 		else
 		{
 			destroySynth( candidate.synth );
+			m_fontData = previousFontData;
 			collectErrorForUI( Sf2Instrument::tr( "A soundfont %1 could not be loaded." )
 				.arg( QFileInfo( _sf2File ).baseName() ) );
 		}
@@ -604,6 +610,7 @@ void Sf2Instrument::openFile( const QString & _sf2File, bool updateTrackName )
 	else
 	{
 		destroySynth( candidate.synth );
+		m_fontData = previousFontData;
 		collectErrorForUI( Sf2Instrument::tr( "A soundfont %1 could not be loaded." )
 			.arg( QFileInfo( _sf2File ).baseName() ) );
 	}
@@ -872,7 +879,9 @@ Sf2PluginDataSlot* Sf2Instrument::acquirePluginDataSlot(std::uint32_t& generatio
 					std::memory_order_acq_rel, std::memory_order_acquire))
 			{
 				generation = claimed >> 1;
-				slot.data.fluidVoices.clear();
+				slot.data.hasVoices = false;
+				slot.data.voiceId = 0;
+				slot.data.appliedPitch = 0.f;
 				slot.data.noteOffSent = false;
 				slot.data.lastPanning = 0;
 				return &slot;
@@ -944,6 +953,21 @@ int Sf2Instrument::fillNoteEventQueueForTest()
 	int queued = 0;
 	while( m_noteEvents.push( event ) ) { ++queued; }
 	return queued;
+}
+
+
+
+
+void Sf2Instrument::applyPitchForVoiceIdForTest( qulonglong voiceId, double deltaSemitones )
+{
+	if( m_synth == nullptr ) { return; }
+
+	// The note has applied nothing yet, so the update writes the whole
+	// difference on top of whatever the voices of that id already carry.
+	Sf2PluginData note{};
+	note.voiceId = static_cast<unsigned int>( voiceId );
+	note.hasVoices = true;
+	applyPitchToNoteVoices( note, static_cast<float>( deltaSemitones ) );
 }
 
 
@@ -1020,18 +1044,17 @@ void Sf2Instrument::playNoteImpl(NotePlayHandle* _n, std::span<SampleFrame>)
 
 	// Update the pitch of all the voices
 	if (const auto slot = static_cast<Sf2PluginDataSlot*>(_n->m_pluginData)) {
-		const auto detuning = _n->currentDetuning();
 		// The scale of the microtuner shifts this key away from the equal
 		// temperament. FluidSynth's coarse tune counts semitones, so the cents
 		// of the offset are divided by 100. This is the same shift that
 		// fluid_synth_activate_key_tuning() would make, without its tuning
 		// object: the audio thread must not allocate.
 		const auto tuning = static_cast<float>( tuningOffsetForKey( slot->data.midiNote ) / 100. );
-		for (const auto& voice : slot->data.fluidVoices) {
-			if (voice.isValid()) {
-				fluid_voice_gen_set(voice.get(), GEN_COARSETUNE, voice.coarseTune() + detuning + tuning);
-				fluid_voice_update_param(voice.get(), GEN_COARSETUNE);
-			}
+		const auto pitch = _n->currentDetuning() + tuning;
+		// Only a change walks the voice list: a steady note costs one compare.
+		// The threshold is a thousandth of a cent, far below audibility.
+		if (slot->data.hasVoices && std::abs(pitch - slot->data.appliedPitch) > 1e-5f) {
+			applyPitchToNoteVoices(slot->data, pitch);
 		}
 	}
 }
@@ -1041,8 +1064,6 @@ void Sf2Instrument::noteOn( Sf2PluginData * n )
 {
 	if( m_synth == nullptr ) { return; }
 
-	// get list of current voice IDs so we can easily spot the new
-	// voice after the fluid_synth_noteon() call
 	const int poly = fluid_synth_get_polyphony( m_synth );
 #ifndef _MSC_VER
 	fluid_voice_t* voices[poly];
@@ -1052,20 +1073,11 @@ void Sf2Instrument::noteOn( Sf2PluginData * n )
 
 	fluid_synth_noteon( m_synth, m_channel, n->midiNote, n->lastVelocity );
 
-	// Get any new voices and store them in the plugin data
+	// FluidSynth gives every voice it starts for one note-on the same note id,
+	// however many a layered preset makes of them. Remember the id, so a later
+	// update reaches the whole set instead of a fixed number of voices.
+	n->hasVoices = false;
 	fluid_synth_get_voicelist(m_synth, voices, poly, -1);
-	for (int i = 0; i < poly && voices[i] && !n->fluidVoices.full(); ++i)
-	{
-		const auto voice = voices[i];
-		// FluidSynth stops voices with the same channel and pitch upon note-on,
-		// so voices with the current channel and pitch are playing this note.
-		if (fluid_voice_get_channel(voice) == m_channel
-			&& fluid_voice_get_key(voice) == n->midiNote
-			&& fluid_voice_is_on(voice)
-		) {
-			n->fluidVoices.emplace_back(voices[i]);
-		}
-	}
 
 #if FLUIDSYNTH_VERSION_MAJOR >= 2
 	// Smallest balance value that results in full attenuation of one channel.
@@ -1078,13 +1090,6 @@ void Sf2Instrument::noteOn( Sf2PluginData * n )
 		factor <= 0 ? maxBalance : std::min(-200.f * std::log10(factor), maxBalance),
 		panning
 	);
-	// Set note panning on all the voices
-	for (const auto& voice : n->fluidVoices) {
-		if (voice.isValid()) {
-			fluid_voice_gen_set(voice.get(), GEN_CUSTOM_BALANCE, balance);
-			fluid_voice_update_param(voice.get(), GEN_CUSTOM_BALANCE);
-		}
-	}
 #endif
 
 	// The scale of the microtuner shifts this key away from the equal
@@ -1092,15 +1097,65 @@ void Sf2Instrument::noteOn( Sf2PluginData * n )
 	// the voice's coarse tune (FluidSynth counts semitones there) instead of
 	// into a FluidSynth tuning object.
 	const auto tuning = static_cast<float>( tuningOffsetForKey( n->midiNote ) / 100. );
-	for (const auto& voice : n->fluidVoices) {
-		if (voice.isValid()) {
-			fluid_voice_gen_set(voice.get(), GEN_COARSETUNE, voice.coarseTune() + tuning);
-			fluid_voice_update_param(voice.get(), GEN_COARSETUNE);
+
+	// Every voice of the note gets the note's panning and pitch, not just the
+	// first few: the loop covers the whole list FluidSynth just returned.
+	for (int i = 0; i < poly && voices[i]; ++i)
+	{
+		const auto voice = voices[i];
+		// FluidSynth stops voices with the same channel and pitch upon note-on,
+		// so voices with the current channel and pitch are playing this note.
+		if (fluid_voice_get_channel(voice) != m_channel
+			|| fluid_voice_get_key(voice) != n->midiNote
+			|| !fluid_voice_is_on(voice)
+		) {
+			continue;
 		}
+		n->voiceId = fluid_voice_get_id(voice);
+		n->hasVoices = true;
+#if FLUIDSYNTH_VERSION_MAJOR >= 2
+		fluid_voice_gen_set(voice, GEN_CUSTOM_BALANCE, balance);
+		fluid_voice_update_param(voice, GEN_CUSTOM_BALANCE);
+#endif
+		fluid_voice_gen_set(voice, GEN_COARSETUNE, fluid_voice_gen_get(voice, GEN_COARSETUNE) + tuning);
+		fluid_voice_update_param(voice, GEN_COARSETUNE);
 	}
+	n->appliedPitch = tuning;
 
 	n->noteOnDone.store( true, std::memory_order_release );
 	m_notesRunning[ n->midiNote ].fetch_add(1, std::memory_order_relaxed);
+}
+
+
+void Sf2Instrument::applyPitchToNoteVoices( Sf2PluginData& note, float pitch ) noexcept
+{
+	if( m_synth == nullptr ) { return; }
+
+	// The offset is written as the difference to the one this note asked for
+	// last time: every voice already carries that offset, and its own preset
+	// coarse tune stays underneath it.
+	const auto delta = pitch - note.appliedPitch;
+	const int poly = fluid_synth_get_polyphony( m_synth );
+#ifndef _MSC_VER
+	fluid_voice_t* voices[poly];
+#else
+	const auto voices = static_cast<fluid_voice_t**>(_alloca(poly * sizeof(fluid_voice_t*)));
+#endif
+	// FluidSynth reads the filter as a signed id and takes a negative one as
+	// "every playing voice", while the note id is unsigned: converting a high
+	// id to int would hand back the whole synth, and the conversion itself is
+	// implementation-defined once the id leaves the signed range. The list is
+	// taken unfiltered and the voices are matched by their own unsigned id, so
+	// only the voices this note's note-on created are ever touched.
+	fluid_synth_get_voicelist( m_synth, voices, poly, -1 );
+	for (int i = 0; i < poly && voices[i]; ++i)
+	{
+		if (fluid_voice_get_id(voices[i]) != note.voiceId) { continue; }
+		fluid_voice_gen_set( voices[i], GEN_COARSETUNE,
+			fluid_voice_gen_get( voices[i], GEN_COARSETUNE ) + delta );
+		fluid_voice_update_param( voices[i], GEN_COARSETUNE );
+	}
+	note.appliedPitch = pitch;
 }
 
 
@@ -1135,12 +1190,12 @@ void Sf2Instrument::serviceSynthHandoff() noexcept
 		// the old synth had already seen.
 		resetAppliedControls();
 
-		// The old synth owned the voices the notes referenced. Clearing the
-		// references is enough: the old synth is retired whole and the notes
-		// continue on the new one.
+		// The old synth owned the voices the notes referenced, and the note ids
+		// belong to that synth. Forgetting them is enough: the old synth is
+		// retired whole and the notes continue on the new one.
 		for( auto& slot : m_pluginDataSlots )
 		{
-			slot.data.fluidVoices.clear();
+			slot.data.hasVoices = false;
 		}
 		return true;
 	};

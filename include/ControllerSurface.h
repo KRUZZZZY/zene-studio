@@ -24,6 +24,8 @@
 #ifndef LMMS_CONTROLLER_SURFACE_H
 #define LMMS_CONTROLLER_SURFACE_H
 
+#include <functional>
+
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QString>
@@ -99,6 +101,13 @@ public:
 	 *  soft-takeover and feedback flags. Returns the count bound; the ones it
 	 *  could not resolve are simply not bound (controller.template_apply
 	 *  reports them).
+	 *
+	 *  A target name that cannot be bound uniquely - it occurs more than
+	 *  once in the template, or more than one live control answers to it -
+	 *  is ambiguous, and applying resolves nothing at all: the call binds
+	 *  nothing and returns 0 (cluster new-p17-268). Resolving both copies
+	 *  to the first match would let the later binding replace the earlier
+	 *  one on a single model while the count reported two bindings.
 	 */
 	int applyTemplate(const QString& name);
 
@@ -109,15 +118,31 @@ public:
 	//! fullDisplayName() of the model it drives.
 	QVector<ControllerTemplateBinding> currentBindings() const;
 
-	//! Resolve a target name to a live AutomatableModel, or nullptr.
+	//! Resolve a target name to a live AutomatableModel, or nullptr when no
+	//! model - or more than one model - answers to the name. A display name
+	//! is not unique, so an ambiguous name resolves to nothing rather than
+	//! to whichever match the tree walk meets first.
 	AutomatableModel* resolveTarget(const QString& targetName) const;
+	//! The first model of the project that is @a wanted: the song's own object tree, then every journalled model outside it.
+	static AutomatableModel* findModel(const std::function<bool(const AutomatableModel&)>& wanted);
+
+	//! How many live AutomatableModels in the open project answer to
+	//! \a targetName (0 when the song or the name is absent).
+	int countTargetMatches(const QString& targetName) const;
+
+	//! The target names in \a loaded that cannot be bound uniquely in the
+	//! open project: a name that occurs more than once in the template, or
+	//! that more than one live control answers to, while at least one live
+	//! control does answer to it. Names with no match at all are not
+	//! ambiguous - they are simply skipped, as a template saved against
+	//! another song has always been. Unique, in first-appearance order.
+	QStringList ambiguousTemplateTargets(const ControllerTemplate& loaded) const;
+
+	//! The model a connection drives, found by the connection's identity (a display name is not unique).
+	static AutomatableModel* modelOfConnection(const class ControllerConnection* connection);
 
 private:
 	ControllerSurface() = default;
-
-	//! The model a connection drives, found by the connection's identity in the
-	//! song's object tree (a display name is not unique).
-	static AutomatableModel* modelOfConnection(const class ControllerConnection* connection);
 };
 
 } // namespace lmms

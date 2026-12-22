@@ -29,6 +29,12 @@
 
 #include <atomic>
 
+extern "C"
+{
+#include <lua.h>
+#include <lauxlib.h>
+}
+
 #include "ScriptEngine.h"
 
 namespace lmms
@@ -43,7 +49,7 @@ namespace
 //! diagnostic switch, never a synchronisation point, and a reader on any thread
 //! (including a future one on the audio side) must not be able to block.
 std::atomic<bool> s_enabled{true};
-constexpr qsizetype CaptureCharacterLimit = 1024 * 1024;
+constexpr qsizetype CaptureCharacterLimit = CaptureBuffer::characterLimit();
 constexpr qsizetype CaptureLineLimit = 4096;
 const QString s_captureLimitNotice =
 	QStringLiteral("[script output truncated: further lines dropped]");
@@ -106,14 +112,69 @@ void streamLine(const QString& line)
 	qInfo().noquote() << QStringLiteral("lua:") << line;
 }
 
+namespace
+{
+
+//! Body of the protected conversion: the value's `__tostring`, or its default
+//! text. Trivially destructible locals only, because it runs under lua_pcall -
+//! a raise from a script `__tostring` unwinds to that pcall and skips no C++
+//! destructor here.
+int tostringArgument(lua_State* L)
+{
+	luaL_tolstring(L, 1, nullptr);
+	return 1;
+}
+
+} // namespace
+
+int appendPrintArguments(lua_State* L, QString& message, int count)
+{
+	const qsizetype limit = CaptureBuffer::characterLimit();
+	for (int i = 1; i <= count; ++i)
+	{
+		if (message.size() >= limit)
+		{
+			break;
+		}
+		lua_pushcfunction(L, &tostringArgument);
+		lua_pushvalue(L, i);
+		const int status = lua_pcall(L, 1, 1, 0);
+		if (status != LUA_OK)
+		{
+			return status;
+		}
+		std::size_t length = 0;
+		const char* text = lua_tolstring(L, -1, &length);
+		if (i > 1 && message.size() < limit)
+		{
+			message += QLatin1Char('\t');
+		}
+		const auto room = static_cast<std::size_t>(limit - message.size());
+		message += QString::fromUtf8(text,
+			static_cast<int>(qMin<std::size_t>(length, room)));
+		lua_pop(L, 1);
+	}
+	return LUA_OK;
+}
+
 } // namespace ScriptConsole
 
 void ScriptEngine::logMessage(const QString& message)
 {
+	bool streamMessage = false;
 	bool reportCaptureLimit = false;
 	{
 		QMutexLocker locker(&m_stateMutex);
+		// Read before the append: the line that trips the limit is still output,
+		// the notice follows it, and nothing after the notice is. Without this
+		// the console would carry the whole flood the limit exists to stop, one
+		// line at a time, into Qt's message handler.
+		streamMessage = !m_logCapture.limitReached();
 		reportCaptureLimit = m_logCapture.append(m_logMessages, message);
+	}
+	if (!streamMessage)
+	{
+		return;
 	}
 	emit logged(message);
 	// The console is the part a script author sees while debugging: without it

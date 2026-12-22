@@ -34,7 +34,11 @@
 #include <QTemporaryFile>
 #include <QtEndian>
 
+#include "ConfigManager.h"
 #include "ControlExportPresetSupport.h"
+#include "ControlHardwareIoSupport.h"
+#include "ControlRenderJob.h"
+#include "ControlRenderStaging.h"
 #include "ControlRegistry.h"
 
 #include "ControlReversibility.h"
@@ -99,8 +103,6 @@ QJsonArray renderableFormatNames()
 	return names;
 }
 
-//! How much of a failed render child's own output a refusal may quote.
-constexpr qint64 RENDER_DIAGNOSTIC = 512;
 
 //! What a RIFF/WAVE header tells us. `-1`/`0` mean "not present".
 struct WavInfo
@@ -177,14 +179,18 @@ WavInfo readWavInfo(const QString& path)
 	return info;
 }
 
-//! Frames in a WAV file, from the real file size rather than the RIFF data size
-//! (the writer may still be finalising the header when the file is read).
+//! Frames in a WAV file: the audio the `data` chunk declares, bounded by what the
+//! file actually holds (a writer may still be finalising the header, and a header
+//! must never promise more frames than were written).
 qint64 wavFrameCount(const QString& path)
 {
 	const WavInfo info = readWavInfo(path);
 	if (info.dataOffset < 0) { return -1; }
 	QFileInfo fileInfo(path);
-	const qint64 audioBytes = fileInfo.size() - info.dataOffset;
+	const qint64 available = qMax<qint64>(0, fileInfo.size() - info.dataOffset);
+	// Everything after the data chunk - a LIST/INFO tag, the RIFF pad byte - is not
+	// audio, so the declared size is the count; the file bounds a stale header.
+	const qint64 audioBytes = info.declaredDataSize >= 0 ? qMin(info.declaredDataSize, available) : available;
 	const qint64 stride = info.bytesPerFrame > 0 ? info.bytesPerFrame : 4;
 	return audioBytes > 0 ? audioBytes / stride : 0;
 }
@@ -273,6 +279,8 @@ QString parseRenderArgs(const QJsonObject& args, QString* out, QString* formatNa
 	// its own command line, so an apply changes the render's OPTIONS rather than
 	// its renderer.
 	*settings = ControlExportPresetSettings::effective();
+	const QString refusedOption = controlReadRenderOptions(args, *formatName, &settings->options);
+	if (!refusedOption.isEmpty()) { return refusedOption; }
 	return parseRenderChannels(args, *format, channels);
 }
 
@@ -315,32 +323,6 @@ QString parseRenderRange(const QJsonObject& args, int* begin, int* end)
 	return QString();
 }
 
-/*! The child's own closing words, for a refusal to quote.
- *
- *  The whole tail while it fits RENDER_DIAGNOSTIC characters, because the cause
- *  and the advice are separate lines - the CLI renderer writes "Could not open
- *  file <path> for writing." and THEN tells you to check write permission - and
- *  quoting only the last of them drops the one that names the path. A child that
- *  said more than that gets its last line alone.
- *
- *  Read from the tail of a FILE rather than a pipe: a pipe QProcess does not
- *  drain while nobody reads it can fill and block the child, and a failed render
- *  is exactly when the child has the most to say.
- */
-QString lastWordsOf(const QString& path)
-{
-	QFile file(path);
-	if (!file.open(QIODevice::ReadOnly)) { return QString(); }
-	const qint64 size = file.size();
-	if (size <= 0) { return QString(); }
-	if (!file.seek(qMax<qint64>(0, size - RENDER_DIAGNOSTIC))) { return QString(); }
-	QString text = QString::fromUtf8(file.readAll()).trimmed();
-	text.replace(QLatin1Char('\r'), QLatin1Char('\n'));
-	if (text.size() <= RENDER_DIAGNOSTIC) { return text; }
-	const QStringList lines = text.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-	return lines.isEmpty() ? QString() : lines.last().trimmed();
-}
-
 //! Runs the shipped CLI render path as a child process. The loudness report
 //! (feature row 24) travels with it when the process-wide selection asks for
 //! one: the child is a fresh process whose own ExportRenderSettings start at
@@ -367,44 +349,66 @@ QString renderFailureMessage(int exitCode, const QString& diagnostics)
 	return QStringLiteral("the render failed (exit %1): %2").arg(exitCode).arg(diagnostics);
 }
 
+//! The request for one render of \a projectPath into \a out (ControlRenderJob.h): the child writes a file
+//! of this render's own (stagedRenderPath) beside the file `out` resolves to, and the finished one is
+//! published there, so a render that does not finish normally leaves the caller's file exactly as it
+//! was (cluster 5735). False, with the reason, when `out` cannot be resolved.
+bool prepareCliRender(const QString& projectPath, const QString& out, const QString& formatName,
+	const ControlExportPreset& settings, int rangeBegin, int rangeEnd, OutputSettings::ChannelMode channels,
+	control::CliRenderRequest* request, QString* diagnostics)
+{
+	if (!resolveRenderTarget(out, &request->target))
+	{
+		*diagnostics = QStringLiteral("%1 is a chain of more than %2 symbolic links")
+			.arg(out).arg(MaxRenderSymlinkHops);
+		return false;
+	}
+	request->out = out;
+	request->staged = stagedRenderPath(request->target, formatName);
+	request->title = QObject::tr("Render %1").arg(QFileInfo(out).fileName());
+	request->arguments = controlRenderCliArguments(projectPath, request->staged, formatName, settings, rangeBegin, rangeEnd);
+	// 0.5.0 F7: only a surround render passes --channels, so a stereo child's command line is unchanged.
+	if (channels == OutputSettings::ChannelMode::Surround)
+	{
+		request->arguments << QStringLiteral("--channels") << surroundexport::channelModeName(channels);
+	}
+	return true;
+}
+
+//! The blocking render every caller but render.render itself uses: the job, waited for here.
 bool runCliRender(const QString& projectPath, const QString& out, const QString& formatName,
 	const ControlExportPreset& settings, int rangeBegin, int rangeEnd, int* exitCode,
 	QString* diagnostics, OutputSettings::ChannelMode channels = OutputSettings::ChannelMode::Stereo)
 {
-	QStringList arguments = controlRenderCliArguments(projectPath, out, formatName, settings, rangeBegin, rangeEnd);
-	// 0.5.0 F7: only a surround render passes --channels, so a stereo child's command line is unchanged.
-	if (channels == OutputSettings::ChannelMode::Surround)
+	control::CliRenderRequest request;
+	*exitCode = -1;
+	if (!prepareCliRender(projectPath, out, formatName, settings, rangeBegin, rangeEnd, channels, &request, diagnostics))
 	{
-		arguments << QStringLiteral("--channels") << surroundexport::channelModeName(channels);
+		return false;
 	}
-
-	// The child's stderr is kept, to be read back only if the render fails: it
-	// is where the CLI renderer says WHY ("Could not open file ... for
-	// writing", an encoder it could not start), and an exit code alone left the
-	// caller with nothing to act on. Its stdout stays discarded - the CLI
-	// reports progress there, which is not a refusal.
-	QTemporaryFile errorLog(QDir::tempPath() + QStringLiteral("/zene-render-XXXXXX.log"));
-	errorLog.setAutoRemove(true);
-	if (!errorLog.open()) { errorLog.setAutoRemove(false); }
-
-	QProcess renderer;
-	renderer.setStandardOutputFile(QProcess::nullDevice());
-	if (errorLog.isOpen())
-	{
-		errorLog.flush();
-		renderer.setStandardErrorFile(errorLog.fileName());
-	}
-	else
-	{
-		renderer.setStandardErrorFile(QProcess::nullDevice());
-	}
-	renderer.start(QCoreApplication::applicationFilePath(), arguments);
-	const bool finished = renderer.waitForStarted(30000) && renderer.waitForFinished(600000);
-	if (!finished) { renderer.kill(); }
-	*exitCode = finished ? renderer.exitCode() : -1;
-	*diagnostics = finished ? lastWordsOf(errorLog.fileName()) : QString();
-	return finished;
+	control::CliRenderOutcome seen;
+	control::startCliRender(request, [&seen](const control::CliRenderOutcome& outcome) {
+		seen = outcome;
+		return ControlResult::success();
+	})->wait();
+	*exitCode = seen.exitCode;
+	*diagnostics = seen.diagnostics;
+	return seen.finished;
 }
+
+//! What render.render's reply is built from once its child has ended.
+struct RenderReply
+{
+	QString out;
+	QString formatName;
+	ProjectRenderer::ExportFileFormat format;
+	ControlExportPreset settings;
+	OutputSettings::ChannelMode channels;
+	int rangeBegin;
+	int rangeEnd;
+};
+
+ControlResult renderSessionResult(const RenderReply& reply, const control::CliRenderOutcome& outcome);
 
 ControlResult renderSession(const QJsonObject& args)
 {
@@ -438,26 +442,47 @@ ControlResult renderSession(const QJsonObject& args)
 	// thread) and that leaves the running instance's event loop unable to quit
 	// cleanly. The session is serialised first, so the render is the audio truth
 	// of exactly the state an agent has built.
-	const QString tempProject = QDir::tempPath() +
-		QStringLiteral("/zene-render-%1-%2.mmp").arg(QCoreApplication::applicationPid())
-			.arg(QDateTime::currentMSecsSinceEpoch());
+	const QString tempProject = renderTempProjectPath(QCoreApplication::applicationPid(),
+		QDateTime::currentMSecsSinceEpoch());
 	if (!Engine::getSong()->saveProjectFile(tempProject))
 	{
 		return ControlResult::failure(ControlErrorKind::Refused,
 			QStringLiteral("could not serialise the session for rendering"));
 	}
 
-	int exitCode = -1;
-	QString diagnostics;
-	const bool finished = runCliRender(tempProject, out, formatName, settings, rangeBegin,
-		rangeEnd, &exitCode, &diagnostics, channels);
-	QFile::remove(tempProject);
+	// Q050-518: the child is started here and waited for elsewhere (ControlRenderJob.h). Over the
+	// socket the reply below is sent when the child ends and other connections are served meanwhile;
+	// an in-process caller blocks for it as before. Either way it is the same reply.
+	RenderReply reply{out, formatName, format, settings, channels, rangeBegin, rangeEnd};
+	control::CliRenderRequest request;
+	QString unresolved;
+	if (!prepareCliRender(tempProject, out, formatName, settings, rangeBegin, rangeEnd, channels, &request, &unresolved))
+	{
+		QFile::remove(tempProject);
+		return ControlResult::failure(ControlErrorKind::Refused, renderFailureMessage(-1, unresolved));
+	}
+	return control::deferReply(control::startCliRender(request,
+		[reply, tempProject](const control::CliRenderOutcome& outcome) {
+			QFile::remove(tempProject);
+			return renderSessionResult(reply, outcome);
+		}));
+}
+
+ControlResult renderSessionResult(const RenderReply& reply, const control::CliRenderOutcome& outcome)
+{
+	const QString& out = reply.out;
+	const QString& formatName = reply.formatName;
+	const ProjectRenderer::ExportFileFormat format = reply.format;
+	const ControlExportPreset& settings = reply.settings;
+	const OutputSettings::ChannelMode channels = reply.channels;
+	const int rangeBegin = reply.rangeBegin;
+	const int rangeEnd = reply.rangeEnd;
 
 	QFileInfo info(out);
-	if (!finished || exitCode != 0 || !info.exists() || info.size() == 0)
+	if (!outcome.finished || outcome.exitCode != 0 || !info.exists() || info.size() == 0)
 	{
 		return ControlResult::failure(ControlErrorKind::Refused,
-			renderFailureMessage(exitCode, diagnostics));
+			renderFailureMessage(outcome.exitCode, outcome.diagnostics));
 	}
 
 	QJsonObject result;
@@ -470,6 +495,9 @@ ControlResult renderSession(const QJsonObject& args)
 		QString::fromLatin1(controlExportPresetStereoModeName(settings.stereoMode)));
 	result.insert(QStringLiteral("applied_preset"),
 		ControlExportPresetSettings::activeName());
+	controlInsertEncoderJson(&result, settings.options, formatName);
+	result.insert(QStringLiteral("loop_repeats"), settings.options.loopRepeats);
+	result.insert(QStringLiteral("as_loop"), settings.options.asLoop);
 	result.insert(QStringLiteral("bytes"), static_cast<qint64>(info.size()));
 	insertRenderChannels(result, channels);
 	const bool wave = format == ProjectRenderer::ExportFileFormat::Wave;
@@ -491,6 +519,8 @@ ControlResult renderSession(const QJsonObject& args)
 		result.insert(QStringLiteral("range"), QJsonValue());
 	}
 	result.insert(QStringLiteral("sha256"), sha256OfFile(out));
+	// Q050-089.2: the child renders offline, with no device - the hardware inserts that are on were bypassed.
+	result.insert(QStringLiteral("hardware_inserts"), offlineHardwareInsertsJson());
 	return ControlResult::success(result);
 }
 
@@ -503,18 +533,25 @@ void registerRenderRender(ControlRegistry& registry)
 	cmd.description = QStringLiteral("Render the current session to a file and return its hash "
 		"(headless). Whole project by default; pass start_ticks and end_ticks TOGETHER to render "
 		"only that span of the song (a selection), in which case the span is rendered exactly - "
-		"no tail bar and no loop repetition - and the reply reports the range and the frame "
+		"no tail bar, and once unless `loop_repeats` says otherwise - and the reply reports the range and the frame "
 		"count. The render is started with the export settings in force: the preset applied "
 		"through export.preset_apply (sample rate, bit depth, stereo mode), or the render path's "
-		"own defaults when none is applied. `channels`: 'stereo' (the default; a surround master is "
+		"own defaults when none is applied. `bit_rate` (kbit/s, mp3 and ogg), `compression_level` (flac, 0 fastest to 8 smallest) "
+		"set the encoder for this render, over the preset's; one the format has no use for is refused. `loop_repeats` plays "
+		"the song's loop section, or the range given, that many times; `as_loop` leaves out the bar after the end that a "
+		"whole-song render keeps for the tail. `channels`: 'stereo' (the default; a surround master is "
 		"folded with the ITU-R BS.775 downmix) or 'surround' - one WAV channel per speaker of the "
 		"surround master (6 for 5.1, 8 for 7.1, WAVE_FORMAT_EXTENSIBLE with its channel mask), refused "
 		"on a stereo master, for a format other than wav, and with the loudness report on; the reply's "
-		"`channels` and `channel_layout` say what the file holds. Runs in a CHILD process, so the declared bound "
-		"applies: this surface does not answer - not even control.ping - until it finishes "
-		"(docs/KNOWN-LIMITATIONS.md).");
-	cmd.argsSchema = objectSchema(
-		{{QStringLiteral("out"), stringProperty()},
+		"`channels` and `channel_layout` say what the file holds. The render is OFFLINE (no audio device), so hardware "
+		"inserts are bypassed and the dry signal is rendered: the reply's `hardware_inserts` says so (hardware "
+		"'unavailable', `bypassed`, the inserts that are on); render.realtime plays the song through them. "
+		"Runs in a CHILD process. The reply is sent when the child ends; OTHER connections are "
+		"answered while it runs (the connection that sent it gets nothing else first), and the render is "
+		"listed, with a cancel, in task.list and app.tasks (docs/RENDER-CHILD-WAIT.md).");
+	QJsonObject properties{{QStringLiteral("out"), stringProperty()},
+			{QStringLiteral("loop_repeats"), controlLoopRepeatsProperty()},
+			{QStringLiteral("as_loop"), booleanProperty()},
 			{QStringLiteral("format"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
 				// BUILT-CAPABILITY list, not the format vocabulary: a build
 				// without LAME/libvorbis must not advertise mp3/ogg
@@ -523,8 +560,9 @@ void registerRenderRender(ControlRegistry& registry)
 			{QStringLiteral("start_ticks"), tickProperty()},
 			{QStringLiteral("end_ticks"), tickProperty()},
 			{QStringLiteral("channels"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
-				{QStringLiteral("enum"), QJsonArray::fromStringList(surroundexport::channelModeNames())}}}},
-		{QStringLiteral("out")});
+				{QStringLiteral("enum"), QJsonArray::fromStringList(surroundexport::channelModeNames())}}}};
+	controlAddEncoderProperties(&properties);
+	cmd.argsSchema = objectSchema(properties, {QStringLiteral("out")});
 	cmd.resultSchema = objectSchema({
 		{QStringLiteral("path"), stringProperty()},
 		{QStringLiteral("frames"), QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")}}},
@@ -533,17 +571,29 @@ void registerRenderRender(ControlRegistry& registry)
 		{QStringLiteral("bit_depth"), stringProperty()},
 		{QStringLiteral("stereo_mode"), stringProperty()},
 		{QStringLiteral("applied_preset"), stringProperty()},
+		{QStringLiteral("bit_rate"), nullable(integerProperty())},
+		{QStringLiteral("compression_level"), nullable(integerProperty())},
+		{QStringLiteral("loop_repeats"), integerProperty()},
+		{QStringLiteral("as_loop"), booleanProperty()},
 		{QStringLiteral("range"), nullable(objectProperty())},
 		{QStringLiteral("bytes"), numberProperty()},
 		{QStringLiteral("format"), stringProperty()},
 		{QStringLiteral("channels"), integerProperty()},
 		{QStringLiteral("channel_layout"), stringProperty()},
+		{QStringLiteral("hardware_inserts"), objectProperty()},
 	});
 	cmd.handler = [](const QJsonObject& args) { return renderSession(args); };
 	registry.registerCommand(cmd);
 }
 
 } // namespace
+
+QStringList controlRenderChildConfigArgs()
+{
+	const QString& file = ConfigManager::inst()->configFile();
+	if (file.isEmpty()) { return {}; }
+	return {QStringLiteral("-c"), file};
+}
 
 QStringList controlRenderCliArguments(const QString& project, const QString& out, const QString& format,
 	const ControlExportPreset& settings, int rangeBegin, int rangeEnd)
@@ -559,7 +609,21 @@ QStringList controlRenderCliArguments(const QString& project, const QString& out
 	{
 		arguments << QStringLiteral("--loudness-report");
 	}
+	// The child renders with this instance's settings, and keeps its files where this instance keeps them.
+	arguments += controlRenderChildConfigArgs();
 	return arguments;
+}
+
+QStringList controlInheritedConfigArguments(const QStringList& own)
+{
+	for (int i = 0; i + 1 < own.size(); ++i)
+	{
+		if (own.at(i) == QLatin1String("--config") || own.at(i) == QLatin1String("-c"))
+		{
+			return {QStringLiteral("-c"), own.at(i + 1)};
+		}
+	}
+	return QStringList();
 }
 
 bool controlRenderProjectFile(const QString& project, const QString& out, int* exitCode)
@@ -579,6 +643,7 @@ QStringList controlRenderableFormats()
 void registerProjectCommands(ControlRegistry& registry)
 {
 	registerRenderRender(registry);
+	registerRenderRealtimeCommand(registry);  // Q050-089.2
 	registerProjectFilesCommands(registry);
 }
 

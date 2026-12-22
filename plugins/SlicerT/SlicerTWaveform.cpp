@@ -24,6 +24,10 @@
 
 #include "SlicerTWaveform.h"
 
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
 #include <QBitmap>
 #include <QMouseEvent>
 #include <QPainter>
@@ -39,6 +43,29 @@ namespace lmms {
 
 namespace gui {
 
+namespace {
+
+//! Smallest allowed distance between two slice points: one sample frame (slice points are normalised to 0..1).
+float minSliceGap(std::size_t sampleFrames)
+{
+	return std::max(1.0f / static_cast<float>(std::max<std::size_t>(sampleFrames, 1)), 1e-6f);
+}
+
+//! Keeps points[index] strictly between its neighbours; a point squeezed between two already-adjacent ones stays put.
+float clampBetweenNeighbours(const std::vector<float>& points, std::size_t index, float wanted, float gap)
+{
+	const float low = points[index - 1] + gap;
+	const float high = points[index + 1] - gap;
+	return low > high ? points[index] : std::clamp(wanted, low, high);
+}
+
+bool isTooCloseToAPoint(const std::vector<float>& points, float position, float gap)
+{
+	return std::any_of(points.begin(), points.end(), [&](float point) { return std::abs(point - position) < gap; });
+}
+
+} // namespace
+
 // waveform colors
 static QColor s_emptyColor = QColor(0, 0, 0, 0);
 static QColor s_waveformColor = QColor(123, 49, 212); // color of outer waveform
@@ -50,6 +77,7 @@ static QColor s_waveformInnerColor = QColor(183, 124, 255); // color of inner wa
 // now playing colors
 static QColor s_playColor = QColor(255, 255, 255, 200);			// now playing line
 static QColor s_playHighlightColor = QColor(255, 255, 255, 70); // now playing note marker
+static QColor s_selectedSliceColor = QColor(159, 124, 223, 55); // slice the per-slice controls edit (Q050-263)
 
 // slice markers
 static QColor s_sliceColor = QColor(218, 193, 255);			 // color of slice marker
@@ -244,6 +272,15 @@ void SlicerTWaveform::drawEditor()
 	brush.drawLine(noteCurrentPos, s_arrowHeight, noteCurrentPos, m_editorHeight);
 	brush.fillRect(noteStartPos, s_arrowHeight, noteLength, m_editorHeight, s_playHighlightColor);
 
+	// the slice the per-slice controls edit
+	if (m_selectedSlice >= 0 && static_cast<std::size_t>(m_selectedSlice) + 1 < m_slicerTParent->m_slicePoints.size())
+	{
+		const float selectedStart = (m_slicerTParent->m_slicePoints.at(m_selectedSlice) - startFrame) / numFramesToDraw;
+		const float selectedEnd = (m_slicerTParent->m_slicePoints.at(m_selectedSlice + 1) - startFrame) / numFramesToDraw;
+		brush.fillRect(QRectF(selectedStart * m_editorWidth, s_arrowHeight,
+			(selectedEnd - selectedStart) * m_editorWidth, m_editorHeight), s_selectedSliceColor);
+	}
+
 	brush.setPen(QPen(s_sliceColor, 2));
 
 	for (auto i = std::size_t{0}; i < m_slicerTParent->m_slicePoints.size(); i++)
@@ -271,6 +308,14 @@ void SlicerTWaveform::drawEditor()
 	brush.setPen(s_editorBounding);
 	brush.drawLine(0, s_arrowHeight, m_editorWidth, s_arrowHeight);
 	brush.drawLine(0, m_editorHeight - 1, m_editorWidth, m_editorHeight - 1);
+}
+
+void SlicerTWaveform::setSelectedSlice(int slice)
+{
+	if (slice == m_selectedSlice) { return; }
+	m_selectedSlice = slice;
+	drawEditor();
+	update();
 }
 
 void SlicerTWaveform::isPlaying(float current, float start, float end)
@@ -383,6 +428,8 @@ void SlicerTWaveform::mousePressEvent(QMouseEvent* me)
 			&& static_cast<std::size_t>(m_closestSlice) < m_slicerTParent->m_slicePoints.size() - 1)
 		{
 			m_slicerTParent->m_slicePoints.erase(m_slicerTParent->m_slicePoints.begin() + m_closestSlice);
+			m_slicerTParent->sliceMerged(m_closestSlice); // the per-slice controls follow their slices
+			m_slicerTParent->publishPlaybackSnapshot();
 			emit m_slicerTParent->dataChanged();
 		}
 		break;
@@ -404,7 +451,11 @@ void SlicerTWaveform::mouseReleaseEvent(QMouseEvent* me)
 		&& m_slicerTParent->m_slicePoints.at(m_draggedSlice) != m_dragStartSlicePosition;
 	std::sort(m_slicerTParent->m_slicePoints.begin(), m_slicerTParent->m_slicePoints.end());
 	m_draggedSlice = -1;
-	if (slicePointChanged) { emit m_slicerTParent->dataChanged(); }
+	if (slicePointChanged)
+	{
+		m_slicerTParent->publishPlaybackSnapshot();
+		emit m_slicerTParent->dataChanged();
+	}
 	updateClosest(me);
 }
 
@@ -455,10 +506,9 @@ void SlicerTWaveform::mouseMoveEvent(QMouseEvent* me)
 	case UIObjects::SlicePoint:
 		if (m_slicerTParent->m_slicePoints.size() <= 2 || m_closestSlice <= 0
 			|| static_cast<std::size_t>(m_closestSlice) >= m_slicerTParent->m_slicePoints.size() - 1) { break; }
-		m_slicerTParent->m_slicePoints.at(m_closestSlice)
-			= startFrame + normalizedClickEditor * (endFrame - startFrame);
-		m_slicerTParent->m_slicePoints.at(m_closestSlice)
-			= std::clamp(m_slicerTParent->m_slicePoints.at(m_closestSlice), 0.0f, 1.0f);
+		m_slicerTParent->m_slicePoints.at(m_closestSlice) = clampBetweenNeighbours(m_slicerTParent->m_slicePoints,
+			static_cast<std::size_t>(m_closestSlice), startFrame + normalizedClickEditor * (endFrame - startFrame),
+			minSliceGap(m_slicerTParent->m_originalSample.sampleSize()));
 		break;
 	case UIObjects::Nothing:
 		break;
@@ -480,8 +530,15 @@ void SlicerTWaveform::mouseDoubleClickEvent(QMouseEvent* me)
 	float endFrame = m_seekerEnd;
 	float slicePosition = startFrame + normalizedClickEditor * (endFrame - startFrame);
 
-	m_slicerTParent->m_slicePoints.insert(m_slicerTParent->m_slicePoints.begin(), slicePosition);
-	std::sort(m_slicerTParent->m_slicePoints.begin(), m_slicerTParent->m_slicePoints.end());
+	auto& points = m_slicerTParent->m_slicePoints;
+	std::sort(points.begin(), points.end());
+	// a boundary on top of (or within a frame of) an existing one would make a silent zero-width slice
+	if (isTooCloseToAPoint(points, slicePosition, minSliceGap(m_slicerTParent->m_originalSample.sampleSize()))) { return; }
+	const auto insertAt = std::lower_bound(points.begin(), points.end(), slicePosition);
+	const auto insertIndex = static_cast<int>(insertAt - points.begin());
+	points.insert(insertAt, slicePosition);
+	m_slicerTParent->sliceSplit(insertIndex); // both halves of the slice keep its per-slice controls
+	m_slicerTParent->publishPlaybackSnapshot();
 	emit m_slicerTParent->dataChanged();
 }
 

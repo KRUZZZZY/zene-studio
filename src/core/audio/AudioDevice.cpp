@@ -29,6 +29,7 @@
 #include "AudioInputPath.h"
 
 #include <algorithm>
+#include <thread>
 
 namespace lmms
 {
@@ -127,6 +128,8 @@ void AudioDevice::startProcessing()
 {
 	// The capture of a device that is (re)starting has delivered nothing yet (BUGS_FOUND 11.29).
 	if (m_audioEngine != nullptr) { m_audioEngine->resetInputStream(); }
+	// A restart is a fresh start: the previous run's fatal failure no longer describes it.
+	m_backendFailure.store(0, std::memory_order_relaxed);
 	m_running.test_and_set(std::memory_order_acquire);
 	startProcessingImpl();
 }
@@ -135,6 +138,21 @@ void AudioDevice::stopProcessing()
 {
 	m_running.clear(std::memory_order_release);
 	stopProcessingImpl();
+	waitForOpenCallbacks();
+}
+
+void AudioDevice::waitForOpenCallbacks()
+{
+	// Dekker pair with CallbackScope. The clear of m_running above is ordered before the read of
+	// m_openCallbacks below. A callback whose scope opened before that read is waited for here; a
+	// callback that opens after it reads m_running as false in its body, because its isRunning()
+	// read is ordered after its scope opened.
+	std::atomic_thread_fence(std::memory_order_seq_cst);
+	while (m_openCallbacks.load(std::memory_order_seq_cst) != 0)
+	{
+		onStopWait();
+		std::this_thread::yield();
+	}
 }
 
 void AudioDevice::stopProcessingThread( QThread * thread )

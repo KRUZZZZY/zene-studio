@@ -38,6 +38,8 @@
 #include <memory>
 #include <vector>
 
+#include <cstdint>
+
 #include <QClipboard>
 #include <QFileInfo>
 #include <QGuiApplication>
@@ -200,6 +202,8 @@ const QString SourceChannel = QStringLiteral("source-mixch");
 const QString TracksMime = QStringLiteral("application/x-zene-tracks");
 //! The largest clipboard document copy_tracks writes (a track carries its clips' notes).
 constexpr int MaxClipboardChars = 8 * 1024 * 1024;
+//! The largest payload copy_tracks answers: what still fits in one request line of paste_tracks.
+constexpr int MaxPayloadChars = 1000 * 1000;
 
 QClipboard* clipboard()
 {
@@ -207,10 +211,52 @@ QClipboard* clipboard()
 	return app != nullptr ? QGuiApplication::clipboard() : nullptr;
 }
 
-ControlResult copyTracks(const QJsonObject& args)
+//! A copied track list as one line of text a client can keep, hand to another instance or put on the OS clipboard:
+//! the document compressed, in base64. Empty when it would not fit in a request line (ControlServer caps those at 1 MiB).
+QString payloadOf(const QString& text)
+{
+	const QByteArray packed = qCompress(text.toUtf8(), 9).toBase64();
+	return packed.size() <= MaxPayloadChars ? QString::fromLatin1(packed) : QString();
+}
+
+//! The document \a payload carries, or an empty text for one that is no payload. qCompress writes the unpacked size in
+//! the first four bytes; one over the clipboard's own bound is refused before anything is unpacked.
+QString documentOf(const QString& payload)
+{
+	const QByteArray packed = QByteArray::fromBase64(payload.toLatin1());
+	if (packed.size() < 5) { return QString(); }
+	std::uint32_t size = 0;
+	for (int i = 0; i < 4; ++i) { size = (size << 8U) | static_cast<unsigned char>(packed.at(i)); }
+	if (size == 0 || size > static_cast<std::uint32_t>(MaxClipboardChars) * 4U) { return QString(); }
+	return QString::fromUtf8(qUncompress(packed));
+}
+
+void putOnClipboard(QClipboard* board, const QString& text, int tracks)
+{
+	auto* data = new QMimeData;
+	data->setData(TracksMime, text.toUtf8());
+	data->setText(QStringLiteral("%1 Zene Studio track(s)").arg(tracks));
+	board->setMimeData(data);
+}
+
+//! The answer of project.copy_tracks: the tracks as a payload, and on the clipboard where there is one.
+ControlResult handOver(const QString& text, int copied)
 {
 	QClipboard* board = clipboard();
-	if (board == nullptr) { return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("this instance has no clipboard")); }
+	const QString payload = payloadOf(text);
+	if (board == nullptr && payload.isEmpty())
+	{
+		return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("these tracks are too large for a payload (at most "
+			"%1 characters) and this instance has no clipboard: save the project and use project.import_tracks").arg(MaxPayloadChars));
+	}
+	if (board != nullptr) { putOnClipboard(board, text, copied); }
+	QJsonObject result{{QStringLiteral("copied"), copied}, {QStringLiteral("clipboard"), board != nullptr}};
+	if (!payload.isEmpty()) { result.insert(QStringLiteral("payload"), payload); }
+	return ControlResult::success(result);
+}
+
+ControlResult copyTracks(const QJsonObject& args)
+{
 	QDomDocument doc;
 	QDomElement root = doc.createElement(QStringLiteral("zene-tracks"));
 	doc.appendChild(root);
@@ -238,26 +284,39 @@ ControlResult copyTracks(const QJsonObject& args)
 		return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("name the 'tracks' to copy (and at most %1 characters of them)")
 			.arg(MaxClipboardChars));
 	}
-	auto* data = new QMimeData;
-	data->setData(TracksMime, text.toUtf8());
-	data->setText(QStringLiteral("%1 Zene Studio track(s)").arg(args.value(QStringLiteral("tracks")).toArray().size()));
-	board->setMimeData(data);
-	return ControlResult::success({{QStringLiteral("copied"), args.value(QStringLiteral("tracks")).toArray().size()}});
+	return handOver(text, static_cast<int>(args.value(QStringLiteral("tracks")).toArray().size()));
 }
 
-ControlResult pasteTracks(const QJsonObject&)
+//! The track document a paste works from: the 'payload' given, else the clipboard's. False with \a error filled.
+bool documentToPaste(const QJsonObject& args, QDomDocument* doc, ControlResult* error)
 {
-	QClipboard* board = clipboard();
-	const QMimeData* data = board != nullptr ? board->mimeData() : nullptr;
-	if (data == nullptr || !data->hasFormat(TracksMime))
+	const bool given = args.contains(QStringLiteral("payload"));
+	QString text;
+	if (given) { text = documentOf(args.value(QStringLiteral("payload")).toString()); }
+	else
 	{
-		return ControlResult::failure(ControlErrorKind::NotFound, QStringLiteral("the clipboard holds no tracks (project.copy_tracks puts them there)"));
+		QClipboard* board = clipboard();
+		const QMimeData* data = board != nullptr ? board->mimeData() : nullptr;
+		if (data == nullptr || !data->hasFormat(TracksMime))
+		{
+			*error = ControlResult::failure(ControlErrorKind::NotFound,
+				QStringLiteral("the clipboard holds no tracks (project.copy_tracks puts them there; its reply's 'payload' works without one)"));
+			return false;
+		}
+		text = QString::fromUtf8(data->data(TracksMime));
 	}
+	if (doc->setContent(text) && doc->documentElement().tagName() == QLatin1String("zene-tracks")) { return true; }
+	*error = ControlResult::failure(ControlErrorKind::InvalidArgs, given
+		? QStringLiteral("'payload' is not one project.copy_tracks answered")
+		: QStringLiteral("the clipboard's track data is not a project.copy_tracks document"));
+	return false;
+}
+
+ControlResult pasteTracks(const QJsonObject& args)
+{
 	QDomDocument doc;
-	if (!doc.setContent(QString::fromUtf8(data->data(TracksMime))) || doc.documentElement().tagName() != QLatin1String("zene-tracks"))
-	{
-		return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("the clipboard's track data is not a project.copy_tracks document"));
-	}
+	ControlResult error;
+	if (!documentToPaste(args, &doc, &error)) { return error; }
 	transplant::TrackPlan plan;
 	transplant::ChannelNeeds needs(doc.documentElement().firstChildElement(QStringLiteral("zene-mixer")), &plan);
 	// Two unsaved projects both name no file, so an empty == empty match would call every
@@ -301,8 +360,9 @@ void registerImportTracksCommand(ControlRegistry& registry)
 	copy.group = QStringLiteral("project");
 	copy.verb = QStringLiteral("copy_tracks");
 	copy.description = QStringLiteral("Copy 'tracks' (trk-<n> ids) - device, effects, clips and automation - to the system "
-		"clipboard, for project.paste_tracks in another open project (another instance) or in this one. Writes the clipboard, "
-		"not the project.");
+		"clipboard, for project.paste_tracks in another open project (another instance) or in this one, and as `payload`, one "
+		"line of text project.paste_tracks takes instead of the clipboard - the only way on an instance without a clipboard "
+		"(`clipboard` false). A payload over 1000000 characters is left out. Does not change the project.");
 	copy.argsSchema = objectSchema({{QStringLiteral("tracks"), arrayProperty()}}, {QStringLiteral("tracks")});
 	copy.resultSchema = objectProperty();
 	copy.handler = copyTracks;
@@ -311,11 +371,12 @@ void registerImportTracksCommand(ControlRegistry& registry)
 	paste.id = QStringLiteral("project.paste_tracks");
 	paste.group = QStringLiteral("project");
 	paste.verb = QStringLiteral("paste_tracks");
-	paste.description = QStringLiteral("Paste the tracks project.copy_tracks put on the clipboard into this project, each keeping "
+	paste.description = QStringLiteral("Paste the tracks of 'payload' (as project.copy_tracks answered it) or, without it, the "
+		"tracks project.copy_tracks put on the clipboard, into this project, each keeping "
 		"its mixer channel: the channel of the same name in this project, or a new one made with the source channel's name, colour, "
 		"volume, pan and hardware routing (direct out, cue sends, insert send and return); 'created_channels' lists the new ones. "
 		"A track on the master stays on it. Tracks get ids of their own. One undo step removes the tracks and the channels made for them.");
-	paste.argsSchema = objectSchema();
+	paste.argsSchema = objectSchema({{QStringLiteral("payload"), stringProperty()}});
 	paste.resultSchema = objectProperty();
 	paste.mutating = true;
 	paste.handler = pasteTracks;

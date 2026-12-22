@@ -27,6 +27,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 
@@ -69,16 +70,26 @@ public:
 	~PluginEditorHost() override;
 
 	//! Watch @a fd for @a flags (FdFlag bits). False for a descriptor already registered,
-	//! a negative one, or no flags.
+	//! a negative one, or no flags. On Unix, Error is reported for a descriptor error
+	//! or hangup (poll's POLLERR/POLLHUP), including when only Error was registered -
+	//! never for urgent out-of-band data, which is delivered as Read where a Read
+	//! watch exists.
 	bool registerFd(int fd, unsigned flags, FdCallback callback);
 	//! Change the flags a registered descriptor is watched for. False when it is not.
 	bool modifyFd(int fd, unsigned flags);
 	bool unregisterFd(int fd);
 
-	//! Run @a callback every @a periodMs (at least 1). The id goes to @a id; ids are never
-	//! reused while this host lives.
+	//! Run @a callback every @a periodMs (at least 1, at most MaxTimerPeriodMs). The id goes to
+	//! @a id; ids are never reused while this host lives. False for a period past
+	//! MaxTimerPeriodMs: Qt's interval is a signed int, so a longer one reaches it negative and
+	//! the timer never runs at the period asked for.
 	bool registerTimer(std::uint32_t periodMs, TimerCallback callback, std::uint32_t* id);
 	bool unregisterTimer(std::uint32_t id);
+
+	//! The longest period a timer can honour: QTimer::interval() is an int, and Qt answers a
+	//! negative interval with a timer that never starts (6.10 and later: a warning and a 1 ms
+	//! timer), so a longer period could only be run short.
+	static constexpr std::uint32_t MaxTimerPeriodMs = static_cast<std::uint32_t>(std::numeric_limits<int>::max());
 
 	int fdCount() const { return static_cast<int>(m_fds.size()); }
 	int timerCount() const { return static_cast<int>(m_timers.size()); }
@@ -88,6 +99,14 @@ private:
 	struct TimerEntry;
 	void applyFlags(int fd, FdEntry& entry);
 	void fire(int fd, unsigned flag);
+	//! new-p20-97: a notifier activation, classified before delivery so Error
+	//! means a real error/hangup and never urgent (out-of-band) data, on every
+	//! supported Qt/platform combination (see PluginEditorHost.cpp).
+	void onActivated(int fd, unsigned notifierBit);
+	void onErrorRecheck(int fd);
+	void suspendErrorWatch(int fd);
+	void syncNotifier(int fd, FdEntry& entry, unsigned bit, bool wanted);
+	void syncErrorWake(int fd, FdEntry& entry);
 
 	std::map<int, std::unique_ptr<FdEntry>> m_fds;
 	std::map<std::uint32_t, std::unique_ptr<TimerEntry>> m_timers;

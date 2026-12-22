@@ -29,11 +29,14 @@
 
 #include "endian_handling.h"
 #include "AudioEngine.h"
+#include "AudioAlsaRecovery.h"
 #include "AudioAlsaWrite.h"
 #include "AudioInputPath.h"
 #include "AudioIoSetup.h"
 #include "ConfigManager.h"
 #include "CrashReporter.h"
+
+#include <chrono>
 
 namespace lmms
 {
@@ -46,6 +49,14 @@ namespace
 //! device that has stopped delivering would never return, and the join in
 //! closeCapture() would hang on it.
 constexpr int kCaptureWaitMs = 200;
+
+//! The suspend recovery's budget, shared by playback and capture (cluster 5490):
+//! at most this many snd_pcm_resume() attempts, waiting between them, before the
+//! recovery falls back to snd_pcm_prepare(). Bounded because a device that stays
+//! suspended answers -EAGAIN forever; the caller's stop flag is checked before
+//! every attempt, so a shutdown never waits for the whole budget.
+constexpr int kSuspendResumeAttempts = 20;
+constexpr int kSuspendResumeWaitMs = 100;
 
 } // namespace
 
@@ -236,28 +247,42 @@ int AudioAlsa::handleError( int _err )
 {
 	if( _err == -EPIPE )
 	{
-		// under-run
-		_err = snd_pcm_prepare( m_handle );
-		if( _err < 0 )
+		// under-run: the device ran dry - counted for the diagnostics (Q050-074.2), one relaxed add
+		countBackendXrun();
+		if( int err = snd_pcm_prepare( m_handle ); err < 0 )
+		{
 			printf( "Can't recover from underrun, prepare "
-					"failed: %s\n", snd_strerror( _err ) );
+					"failed: %s\n", snd_strerror( err ) );
+			// Unrecoverable: the caller must stop playback, not keep writing.
+			return err;
+		}
 		return ( 0 );
 	}
 #ifdef ESTRPIPE
 	else if( _err == -ESTRPIPE )
 	{
-		while( ( _err = snd_pcm_resume( m_handle ) ) == -EAGAIN )
+		// A device that has not finished suspending answers -EAGAIN on every resume.
+		// The retry is bounded, and it stops when the device is stopping: the old
+		// unbounded sleep loop blocked the shutdown for as long as the device stayed
+		// suspended (cluster 5490).
+		const auto outcome = alsa::detail::resumePcmWithBudget(
+			[this]() { return snd_pcm_resume( m_handle ); },
+			[]() { std::this_thread::sleep_for( std::chrono::milliseconds( kSuspendResumeWaitMs ) ); },
+			[this]() { return !AudioDevice::isRunning(); },
+			kSuspendResumeAttempts );
+		if( outcome.stopped )
 		{
-			sleep( 1 );	// wait until the suspend flag
-					// is released
+			return 0;  // stopping: there is nothing left to recover
 		}
-
-		if( _err < 0 )
+		if( outcome.error < 0 )
 		{
-			_err = snd_pcm_prepare( m_handle );
-			if( _err < 0 )
+			if( int err = snd_pcm_prepare( m_handle ); err < 0 )
+			{
 				printf( "Can't recover from suspend, prepare "
-					"failed: %s\n", snd_strerror( _err ) );
+					"failed: %s\n", snd_strerror( err ) );
+				// Unrecoverable: the caller must stop playback, not keep writing.
+				return err;
+			}
 		}
 		return ( 0 );
 	}
@@ -307,8 +332,15 @@ void AudioAlsa::run()
 				return snd_pcm_writei(m_handle, data, frames);
 			}); framesWritten < 0)
 		{
-			handleError(static_cast<int>(framesWritten));
-			continue;
+			const int err = handleError(static_cast<int>(framesWritten));
+			if (err < 0)
+			{
+				// The recovery could not handle this one (a removed device: -ENODEV forever):
+				// no later write can succeed, so stop here and publish the errno on the device
+				// status instead of rendering into silence while the device says it runs.
+				stopAfterBackendFailure(-err);
+				break;
+			}
 		}
 	}
 }
@@ -361,7 +393,20 @@ bool AudioAlsa::openCapture()
 		return false;
 	}
 
-	snd_pcm_hw_params_malloc( &m_captureHwParams );
+	// CLUSTER new-p12-321: the allocation RESULT is checked. A failed allocation leaves
+	// m_captureHwParams NULL, and every snd_pcm_hw_params_*() call below writes through
+	// that pointer - so the failure is published as "capture unavailable" here, like
+	// every other failure on this path, instead of crashing inside alsa-lib.
+	if( int allocErr = snd_pcm_hw_params_malloc( &m_captureHwParams ); allocErr < 0 )
+	{
+		printf( "Capture hwparams allocation failed on %s: %s\n",
+			deviceName.constData(), snd_strerror( allocErr ) );
+		closeCapture();
+		AudioInputPath::publishUnavailable( device,
+			QStringLiteral( "cannot allocate the capture hardware parameters: " )
+				+ QString::fromUtf8( snd_strerror( allocErr ) ) );
+		return false;
+	}
 	snd_pcm_hw_params_any( m_captureHandle, m_captureHwParams );
 	snd_pcm_hw_params_set_access( m_captureHandle, m_captureHwParams,
 		SND_PCM_ACCESS_RW_INTERLEAVED );
@@ -427,9 +472,10 @@ bool AudioAlsa::openCapture()
 	snd_pcm_hw_params_get_channels( m_captureHwParams, &grantedChannels );
 	snd_pcm_hw_params_get_rate( m_captureHwParams, &grantedRate, nullptr );
 	snd_pcm_hw_params_get_period_size( m_captureHwParams, &m_capturePeriodSize, nullptr );
-	if( grantedChannels == 0 ) { grantedChannels = 1; }
+	grantedChannels = std::max( grantedChannels, 1u );
 
 	m_captureChannels = static_cast<int>( grantedChannels );
+	m_captureGrantedRate = grantedRate;
 
 	// Everything the capture thread touches is allocated HERE, once, off that
 	// thread: the loop below must not allocate (the realtime rule).
@@ -445,7 +491,18 @@ bool AudioAlsa::openCapture()
 	// Software parameters, the read-side mirror of setSWParams(): start when a
 	// period is full, wake at a period's availability.
 	snd_pcm_sw_params_t* swParams = nullptr;
-	snd_pcm_sw_params_malloc( &swParams );
+	// CLUSTER new-p12-321: the same check as the hardware parameters above - a failed
+	// allocation leaves swParams NULL, and snd_pcm_sw_params_current() writes through it.
+	if( int allocErr = snd_pcm_sw_params_malloc( &swParams ); allocErr < 0 )
+	{
+		printf( "Capture swparams allocation failed on %s: %s\n",
+			deviceName.constData(), snd_strerror( allocErr ) );
+		closeCapture();
+		AudioInputPath::publishUnavailable( device,
+			QStringLiteral( "cannot allocate the capture software parameters: " )
+				+ QString::fromUtf8( snd_strerror( allocErr ) ) );
+		return false;
+	}
 	snd_pcm_sw_params_current( m_captureHandle, swParams );
 	snd_pcm_sw_params_set_start_threshold( m_captureHandle, swParams, m_capturePeriodSize );
 	snd_pcm_sw_params_set_avail_min( m_captureHandle, swParams, m_capturePeriodSize );
@@ -467,12 +524,13 @@ bool AudioAlsa::openCapture()
 		return false;
 	}
 
+	const QString sampleFormat = m_captureFloat ? QStringLiteral( "float" ) : QStringLiteral( "s16_le" );
 	printf( "ALSA capture: %s, %u channels at %u Hz (%s), period %lu\n",
 		deviceName.constData(), grantedChannels, grantedRate,
-		m_captureFloat ? "float" : "s16_le",
+		qPrintable( sampleFormat ),
 		static_cast<unsigned long>( m_capturePeriodSize ) );
 	AudioInputPath::publishOpen( plan, m_captureChannels, static_cast<int>( grantedRate ),
-		m_captureFloat ? QStringLiteral("float") : QStringLiteral("s16_le") );
+		sampleFormat );
 	return true;
 }
 
@@ -497,7 +555,12 @@ void AudioAlsa::closeCapture()
 			m_captureThread.join();
 		}
 		m_captureOpen.store( false, std::memory_order_release );
-		AudioInputPath::publishClosed( QStringLiteral("closed") );
+		// A capture thread that stopped on an unrecoverable error parked it
+		// (cluster 5489): the closure says so instead of a plain "closed".
+		const int failed = m_captureFailedError.load( std::memory_order_acquire );
+		AudioInputPath::publishClosed( failed < 0
+			? QStringLiteral( "capture failed: " ) + QString::fromUtf8( snd_strerror( failed ) )
+			: QStringLiteral( "closed" ) );
 	}
 	else if( m_captureThread.joinable() )
 	{
@@ -518,6 +581,7 @@ void AudioAlsa::closeCapture()
 		m_captureHwParams = nullptr;
 	}
 	m_captureChannels = 0;
+	m_captureGrantedRate = 0;
 
 	// The capture thread is gone by now, so the failures it parked are
 	// reported from here - the thread that closes the capture, which is not
@@ -541,29 +605,37 @@ int AudioAlsa::handleCaptureError( int _err )
 			// stdio call can block it. The code is parked instead, and the
 			// thread that closes the capture reports it (cluster 4584).
 			m_captureOverrunError.store( err, std::memory_order_release );
+			// Not recovered: the caller decides whether to retry (cluster 5489).
+			return err;
 		}
-		else
-		{
-			snd_pcm_start( m_captureHandle );
-		}
+		snd_pcm_start( m_captureHandle );
 		return 0;
 	}
 #ifdef ESTRPIPE
 	if( _err == -ESTRPIPE )
 	{
 		AudioInputPath::addOverrun();
-		int err = 0;
-		while( ( err = snd_pcm_resume( m_captureHandle ) ) == -EAGAIN )
+		// The capture sibling of the playback suspend recovery: bounded, and it stops
+		// at once when the capture is closing. closeCapture() sets m_captureStop and
+		// then joins this thread, so a retry that ignored the flag hung the shutdown
+		// (cluster 5490).
+		const auto outcome = alsa::detail::resumePcmWithBudget(
+			[this]() { return snd_pcm_resume( m_captureHandle ); },
+			[]() { std::this_thread::sleep_for( std::chrono::milliseconds( kSuspendResumeWaitMs ) ); },
+			[this]() { return m_captureStop.load( std::memory_order_acquire ); },
+			kSuspendResumeAttempts );
+		if( outcome.stopped )
 		{
-			sleep( 1 );
+			return 0;  // closing: there is nothing left to recover
 		}
-		if( err < 0 )
+		if( outcome.error < 0 )
 		{
-			err = snd_pcm_prepare( m_captureHandle );
+			const int err = snd_pcm_prepare( m_captureHandle );
 			if( err < 0 )
 			{
 				// Parked, not logged: see the overrun branch above.
 				m_captureSuspendError.store( err, std::memory_order_release );
+				return err;  // not recovered: see the overrun branch above
 			}
 		}
 		return 0;
@@ -593,6 +665,12 @@ void AudioAlsa::reportCaptureErrors()
 		printf( "Can't recover capture from suspend, prepare failed: %s\n",
 			snd_strerror( suspend ) );
 	}
+	const int failed = m_captureFailedError.exchange( 0, std::memory_order_acq_rel );
+	if( failed < 0 )
+	{
+		printf( "ALSA capture stopped after an unrecoverable error: %s\n",
+			snd_strerror( failed ) );
+	}
 }
 
 
@@ -603,12 +681,85 @@ void AudioAlsa::reportCaptureErrors()
 
 
 
+namespace
+{
+
+//! The errors handleCaptureError() runs a recovery for (overrun and suspend).
+bool isRecoverableCaptureError( int err )
+{
+#ifdef ESTRPIPE
+	if( err == -ESTRPIPE )
+	{
+		return true;
+	}
+#endif
+	return err == -EPIPE;
+}
+
+} // namespace
+
+
+bool AudioAlsa::recoverCaptureOrStop( int _err )
+{
+	// Capture thread: no allocation, no lock, no logging (cluster 5489).
+	if( m_captureStop.load( std::memory_order_acquire ) )
+	{
+		// closeCapture() drops the PCM, which fails a read that was waiting
+		// (-EBADFD): that is the closure, not a device failure.
+		return false;
+	}
+	const int err = handleCaptureError( _err );
+	if( err == 0 )
+	{
+		m_captureFailedRecoveries = 0;
+		return true;
+	}
+	// An overrun or suspend whose recovery failed (its prepare did) is retried a
+	// few times; any other error - a removed device answers -ENODEV forever -
+	// cannot be recovered from at all.
+	if( isRecoverableCaptureError( _err ) && ++m_captureFailedRecoveries < kCaptureRecoveryAttempts )
+	{
+		return true;
+	}
+	// Parked for closeCapture() to report, and published at once with one
+	// atomic store, so the input path stops claiming an open device.
+	m_captureFailedError.store( err, std::memory_order_release );
+	AudioInputPath::markCaptureFailed( err );
+	return false;
+}
+
+
+
+
+snd_pcm_sframes_t AudioAlsa::readCaptureBlock()
+{
+	if( m_captureFloat )
+	{
+		return snd_pcm_readi( m_captureHandle, m_captureWide.data(), m_capturePeriodSize );
+	}
+	const snd_pcm_sframes_t got = snd_pcm_readi( m_captureHandle, m_captureRaw16.data(), m_capturePeriodSize );
+	if( got > 0 )
+	{
+		const auto samples = static_cast<std::size_t>( got )
+			* static_cast<std::size_t>( m_captureChannels );
+		for( std::size_t i = 0; i < samples; ++i )
+		{
+			m_captureWide[i] = static_cast<float>( m_captureRaw16[i] ) / 32768.0f;
+		}
+	}
+	return got;
+}
+
+
+
+
 void AudioAlsa::captureLoop()
 {
 	crashreporter::installAlternateStackForCurrentThread();
 	// Realtime rules, kept: no allocation, no locks, no QString and no logging
 	// in this loop - the buffers were allocated in openCapture(), and the
 	// counters it touches are relaxed atomics.
+	m_captureFailedRecoveries = 0;
 	while( !m_captureStop.load( std::memory_order_acquire ) )
 	{
 		// A BOUNDED wait rather than a bare blocking read, so the stop flag is
@@ -621,7 +772,12 @@ void AudioAlsa::captureLoop()
 		}
 		if( ready < 0 )
 		{
-			handleCaptureError( ready );
+			// An error that cannot be recovered from ends the thread instead of
+			// spinning on the device (cluster 5489).
+			if( !recoverCaptureOrStop( ready ) )
+			{
+				break;
+			}
 			continue;
 		}
 		if( ready == 0 )
@@ -629,34 +785,20 @@ void AudioAlsa::captureLoop()
 			continue;  // timeout: nothing to read yet
 		}
 
-		snd_pcm_sframes_t got = 0;
-		if( m_captureFloat )
-		{
-			got = snd_pcm_readi( m_captureHandle, m_captureWide.data(), m_capturePeriodSize );
-		}
-		else
-		{
-			got = snd_pcm_readi( m_captureHandle, m_captureRaw16.data(), m_capturePeriodSize );
-			if( got > 0 )
-			{
-				const auto samples = static_cast<std::size_t>( got )
-					* static_cast<std::size_t>( m_captureChannels );
-				for( std::size_t i = 0; i < samples; ++i )
-				{
-					m_captureWide[i] = static_cast<float>( m_captureRaw16[i] ) / 32768.0f;
-				}
-			}
-		}
-
+		const snd_pcm_sframes_t got = readCaptureBlock();
 		if( got < 0 )
 		{
-			handleCaptureError( static_cast<int>( got ) );
+			if( !recoverCaptureOrStop( static_cast<int>( got ) ) )
+			{
+				break;
+			}
 			continue;
 		}
 		if( got == 0 )
 		{
 			continue;
 		}
+		m_captureFailedRecoveries = 0;
 		publishCaptured( m_captureWide.data(), m_captureChannels, static_cast<f_cnt_t>( got ) );
 	}
 }
@@ -747,8 +889,40 @@ int AudioAlsa::setHWParams( const ch_cnt_t _channels, snd_pcm_access_t _access )
 							snd_strerror( err ) );
 		return ( err );
 	}
+	// Q050-074.2: what the device granted, for the diagnostics.
+	dir = 0;
+	if (snd_pcm_hw_params_get_rate(m_hwParams, &m_grantedRate, &dir) < 0) { m_grantedRate = 0; }
 
 	return ( 0 );	// all ok
+}
+
+
+
+
+AudioDevice::DeviceTiming AudioAlsa::deviceTiming() const
+{
+	DeviceTiming timing;
+	timing.backend = name();
+	if (m_grantedRate > 0) { timing.sampleRate = static_cast<sample_rate_t>(m_grantedRate); }
+	if (m_periodSize > 0) { timing.periodFrames = static_cast<f_cnt_t>(m_periodSize); }
+	if (m_bufferSize > 0)
+	{
+		timing.bufferFrames = static_cast<f_cnt_t>(m_bufferSize);
+		timing.outputLatencyFrames = static_cast<f_cnt_t>(m_bufferSize);
+		timing.outputLatencyBasis = QStringLiteral("playback_buffer");
+	}
+	// The capture PCM's own rate: a separately selected capture interface negotiates its own.
+	if (m_captureOpen.load(std::memory_order_acquire) && m_captureGrantedRate > 0)
+	{
+		timing.inputSampleRate = static_cast<sample_rate_t>(m_captureGrantedRate);
+	}
+	if (timing.inputSampleRate.has_value() && m_capturePeriodSize > 0)
+	{
+		timing.inputLatencyFrames = static_cast<f_cnt_t>(m_capturePeriodSize);
+		timing.inputLatencyBasis = QStringLiteral("capture_period");
+	}
+	timing.countsXruns = true;
+	return timing;
 }
 
 

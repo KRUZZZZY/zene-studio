@@ -207,21 +207,30 @@ QString sha256OfFile(const QString& path)
  *  for the same reason: a stale autosave of something else is not this project's
  *  revision). A recovery with NO sidecar, or one that names no project, is
  *  reported: an upstream-written autosave cannot say whose it is, and hiding a
- *  real artefact would be the worse error.
+ *  real artefact would be the worse error. A sidecar over the identity bound
+ *  (ProjectRecovery::MaxRecoveryIdentityBytes) is malformed and counts as absent.
  */
 bool applyAutosaveIdentity(const QString& projectPath, RevisionEntry* entry)
 {
-	QFile sidecar(ProjectRecovery::recoveryInfoPath(entry->path));
-	if (!sidecar.open(QIODevice::ReadOnly)) { return true; }
+	QString identity;
+	if (!ProjectRecovery::readRecoveryIdentityText(
+			ProjectRecovery::recoveryInfoPath(entry->path), identity))
+	{
+		return true;
+	}
 	QString from;
 	QDateTime savedAt;
-	const bool parsed = ProjectRecovery::parseRecoveryIdentity(
-		QString::fromUtf8(sidecar.readAll()), from, savedAt);
+	const bool parsed = ProjectRecovery::parseRecoveryIdentity(identity, from, savedAt);
 	if (!parsed) { return true; }
 	if (savedAt.isValid()) { entry->timestamp = savedAt.toUTC(); }
 	entry->note = QStringLiteral("autosave of %1").arg(from);
 	if (from.isEmpty()) { return true; }
-	return QFileInfo(from).absoluteFilePath() == QFileInfo(projectPath).absoluteFilePath();
+	// The same path rule decideRecovery() applies, decided by the file system's
+	// case rule: two spellings of one file are one project, and reading them as
+	// two hides this project's own autosave from its timeline. The SAME file
+	// reached through a symlink is that one project too - a link is not a copy.
+	return ProjectRecovery::sameProjectPath(from, projectPath, ProjectRecovery::platformPathCase())
+			|| ProjectRecovery::pathsResolveToTheSameFile(from, projectPath);
 }
 
 //! Newest first; ties keep the artefact order the list was built in, so the
@@ -234,6 +243,20 @@ bool entryIsNewer(const RevisionEntry& left, const RevisionEntry& right)
 		return left.bytes > right.bytes;
 	}
 	return left.timestamp > right.timestamp;
+}
+
+//! The bytes a restore may install: readRevisionBytes() and, on top of it, the
+//! refusal of a zero-byte artefact. Zero bytes read back as success (the file
+//! exists and reads), but a zero-byte file is not a project revision, so it is
+//! refused here rather than staged, rotated in and installed over a valid project.
+bool readRestorableBytes(const QString& projectPath, const QString& recoveryFile, const QString& id,
+	QByteArray* bytes, RevisionEntry* entry, QString* error)
+{
+	if (!readRevisionBytes(projectPath, recoveryFile, id, bytes, entry, error)) { return false; }
+	if (!bytes->isEmpty()) { return true; }
+	*error = QStringLiteral("'%1' is empty: a zero-byte file is not a project revision, so "
+		"it is refused rather than restored over %2").arg(id).arg(projectPath);
+	return false;
 }
 
 } // namespace
@@ -281,8 +304,24 @@ RevisionEntry findRevision(const QString& projectPath, const QString& recoveryFi
 	return entry;
 }
 
+namespace
+{
+
+//! The project file as it is on disk, as the entry the older revisions are chosen against.
+void appendCurrentEntry(const QString& projectPath, const QString& recoveryFile,
+	QVector<RevisionEntry>* entries)
+{
+	if (projectPath.isEmpty() || !QFileInfo(projectPath).isFile()) { return; }
+	RevisionEntry entry = findRevision(projectPath, recoveryFile, revisionLiveId());
+	if (entry.bytes <= Bounds::MaxRevisionBytes) { entry.sha256 = sha256OfFile(projectPath); }
+	entry.note = QStringLiteral("the project file as it is on disk now");
+	entries->append(entry);
+}
+
+} // namespace
+
 QVector<RevisionEntry> listProjectRevisions(const QString& projectPath,
-	const QString& recoveryFile, bool includeGit, QJsonObject* gitReport)
+	const QString& recoveryFile, bool includeGit, QJsonObject* gitReport, bool includeCurrent)
 {
 	QVector<RevisionEntry> entries;
 	const QStringList ids{QStringLiteral("rev0"), QStringLiteral("rev1"), QStringLiteral("rev2"),
@@ -292,6 +331,7 @@ QVector<RevisionEntry> listProjectRevisions(const QString& projectPath,
 		const RevisionEntry entry = findRevision(projectPath, recoveryFile, id);
 		if (!entry.id.isEmpty()) { entries.append(entry); }
 	}
+	if (includeCurrent) { appendCurrentEntry(projectPath, recoveryFile, &entries); }
 	if (includeGit)
 	{
 		if (projectPath.isEmpty())
@@ -339,13 +379,13 @@ QJsonObject revisionEntryJson(const RevisionEntry& entry)
 }
 
 QJsonObject revisionTimelineState(const QString& projectPath, const QString& recoveryFile,
-	bool includeGit)
+	bool includeGit, bool includeCurrent)
 {
 	QJsonObject gitReport;
 	gitReport.insert(QStringLiteral("in_repository"), false);
 	gitReport.insert(QStringLiteral("reason"), QString());
 	QVector<RevisionEntry> entries =
-		listProjectRevisions(projectPath, recoveryFile, includeGit, &gitReport);
+		listProjectRevisions(projectPath, recoveryFile, includeGit, &gitReport, includeCurrent);
 
 	QJsonObject sourceCounts;
 	QJsonArray revisions;
@@ -421,7 +461,7 @@ bool restoreTimelineRevision(const QString& projectPath, const QString& recovery
 	// Stage FIRST, so nothing is written before the bytes are known readable.
 	QByteArray bytes;
 	RevisionEntry entry;
-	if (!readRevisionBytes(projectPath, recoveryFile, id, &bytes, &entry, error)) { return false; }
+	if (!readRestorableBytes(projectPath, recoveryFile, id, &bytes, &entry, error)) { return false; }
 	const QString staging = projectPath + QStringLiteral(".timeline-stage");
 	QFile::remove(staging);
 	QFile stage(staging);

@@ -26,6 +26,7 @@
 #include "Vst3MidiMapping.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include "Midi.h"
 
@@ -137,6 +138,11 @@ auto midiToVst3Event(const MidiEventIn& midi, int32 busIndex, int32 noteId, Even
 		case kNoteExpressionMidiType:
 			// An expression names its voice: with no note id there is no voice to address.
 			if (noteId < 0) { return false; }
+			// std::clamp orders the value, and nothing orders a NaN: both of its comparisons are
+			// false, so a NaN would pass through it unchanged and reach the plug-in outside the
+			// [0,1] an expression value is defined on (ivstnoteexpression.h). A NaN names no
+			// value, so it is not carried - the same refusal as an expression with no note id.
+			if (std::isnan(midi.expressionValue)) { return false; }
 			event->type = Event::kNoteExpressionValueEvent;
 			event->noteExpressionValue.typeId = midi.expressionType;
 			event->noteExpressionValue.noteId = noteId;
@@ -164,6 +170,15 @@ void flushMappedParameters(MidiControllerMap* controllers, IParameterChanges* ch
 	if (controllers != nullptr) { controllers->flush(changes); }
 }
 
+//! A drain that stopped at its capacity left events queued with the frame offsets of the block it
+//! ran for, and those name a different instant in the next block (cluster 1786): hand them to the
+//! queue, which delivers them at the next block's first frame.
+void carryWhatTheBlockCouldNotTake(MidiQueue& queue, std::size_t taken, std::size_t capacity)
+{
+	if (taken != capacity) { return; }
+	queue.carryRemainingToNextBlock();
+}
+
 } // namespace
 
 auto drainMidiIntoEventList(MidiQueue& queue, std::vector<MidiEventIn>& scratch,
@@ -189,6 +204,9 @@ auto drainMidiIntoEventList(MidiQueue& queue, std::vector<MidiEventIn>& scratch,
 		scratch[position] = midi;
 		++count;
 	}
+	// A block that could not take everything queued leaves the rest behind with the frame offsets
+	// of THIS block, which name a different instant in the next one.
+	carryWhatTheBlockCouldNotTake(queue, count, capacity);
 	// A parameter point must lie inside the request ([0, frames), ivstparameterchanges.h), so a
 	// mapped controller is bounded to its last frame; an event keeps the inherited [0, frames] rule.
 	const int lastFrame = std::max(frames - 1, 0);

@@ -165,6 +165,17 @@ parameter= depth=/>` per route.
   three shapes. A boolean (`unipolar`, `active`, `pervoice`, or `persample` on a named route) that is
   present and is not `0` or `1` refuses its modulator, as a malformed phase does; `active="bad"` must
   not load as an inactive modulator. `ModulationLayerTest::aMalformedBooleanIsRefused` measures it.
+  A route's `channel`, `chain`, `effect` or `track` that is present and is not a number refuses its
+  modulator, as a malformed boolean does; `ModulationLayerTest::aMalformedRouteAddressIsRefused` measures it.
+  A `trigger` track that is present and is not a number refuses its modulator for the same reason:
+  `toInt()` read `trigger="bad"` as `0`, and track 0 is a real track, so the modulator restarted on
+  track 0's notes. `ModulationLayerTest::aMalformedTriggerTrackIsRefused` measures it.
+  The envelope's `attack` that is present and is not a **finite** number refuses its modulator the same
+  way, because a failed conversion reads as 0 and an attack of 0 is an immediate peak nobody authored
+  (`ModulationLayerTest::aMalformedAttackIsRefused`); a numeric one is still clamped to `0`..`1`.
+  The envelope is the only shape that reads that attribute, so a shape that does not read it keeps the
+  parse it always had — `bad` as 0, `nan` as the fallback 0.1 — and still loads
+  (`ModulationLayerTest::unusedAttackDoesNotRejectOtherShapes`).
   Nothing is guessed, so a truncated block degrades to "no modulation" rather than to something
   nobody authored.
 - `ModulationLayerTest::theLayerPersistsAndReloads` requires saved = loaded = re-saved.
@@ -182,6 +193,7 @@ parameter= depth=/>` per route.
 | `modulator.rate_set` | `true_inverse` (action checkpoint) | the source (shape/rate/phase/unipolar/active) as one object; `active:false` hands the targets back |
 | `modulator.target_set` | `true_inverse` (action checkpoint) | binds one parameter; refused at bind time if it does not resolve or is already driven |
 | `modulator.depth_set` | `true_inverse` (action checkpoint) | the amount only; the base is deliberately not re-read |
+| `modulator.per_sample_set` | `true_inverse` (action checkpoint) | one route's per-sample switch (Modulators panel, **Per sample**); depth and base are kept |
 | `modulator.target_remove` | `true_inverse` (action checkpoint) | unbinds and hands the parameter back |
 | `note.expression_set` | `true_inverse` (MidiClip checkpoint) | pitch/pressure/timbre; an axis the call omits keeps its value |
 | `note.expression_get` | `not_mutating` | one note, or every note of a clip that carries expression |
@@ -204,7 +216,7 @@ can each leave the source in a state no caller asked for.
 | `include/ModulationLayer.h`, `src/core/ModulationLayer.cpp` | the layer, the LFO arithmetic, the runtime and its publisher, the persistence, the per-block application |
 | `include/ControlModulationSupport.h`, `src/core/ControlModulationSupport.cpp` | the target resolver, the ids and the JSON shapes the group shares |
 | `src/core/ControlCommandsModulator.cpp` | `get_state` / `create` / `remove` / `rate_set` |
-| `src/core/ControlCommandsModulatorRoutes.cpp` | `target_set` / `depth_set` / `target_remove` |
+| `src/core/ControlCommandsModulatorRoutes.cpp` | `target_set` / `depth_set` / `per_sample_set` / `target_remove` |
 | `src/core/ControlCommandsNoteExpression.cpp` | the three `note.expression.*` ids |
 | `tests/src/core/ModulationTestSupport.h` | the helpers the four test files share (one definition, the `RackTestSupport.h` rule) |
 | `tests/src/core/ModulationLayerValueTest.cpp` | the pure half: the LFO arithmetic, the source validation, the layer's bounds - no Engine at all |

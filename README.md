@@ -4,20 +4,19 @@
 
 Zene Studio is a community-built DAW for composing, arranging, mixing and recording music. It is
 derived from [LMMS](https://github.com/LMMS/lmms), keeps project files portable, and keeps the whole
-stack open source. This repository is the **0.2.1-alpha** tree.
+stack open source. This repository is the **0.5.0-beta** tree.
 
 This repository ships no screenshot. For what this release is, read
-[`docs/RELEASE-NOTES-v0.4.1-alpha.md`](docs/RELEASE-NOTES-v0.4.1-alpha.md); for what it cannot do,
+[`docs/RELEASE-NOTES-v0.5.0-beta.md`](docs/RELEASE-NOTES-v0.5.0-beta.md); for what it cannot do,
 [`docs/KNOWN-LIMITATIONS.md`](docs/KNOWN-LIMITATIONS.md); for a dated, feature-by-feature status of
 this exact commit, [`docs/STATUS.md`](docs/STATUS.md).
 
 ## Download
 
-**Zene Studio 0.4.1-alpha is the version this text documents** — [get it from the releases
-page](https://github.com/KRUZZZZY/zene-studio/releases/tag/v0.4.1-alpha). That page appears when the
-release is published; until then the previous release,
-[v0.4.0-alpha](https://github.com/KRUZZZZY/zene-studio/releases/tag/v0.4.0-alpha), is the one you can
-download (its notes are [`docs/RELEASE-NOTES-v0.4.0-alpha.md`](docs/RELEASE-NOTES-v0.4.0-alpha.md)).
+**Zene Studio 0.5.0-beta is the version this text documents** — [get it from the releases
+page](https://github.com/KRUZZZZY/zene-studio/releases/tag/v0.5.0-beta). The previous alpha release is
+[v0.4.0-alpha](https://github.com/KRUZZZZY/zene-studio/releases/tag/v0.4.0-alpha)
+(its notes are [`docs/RELEASE-NOTES-v0.4.0-alpha.md`](docs/RELEASE-NOTES-v0.4.0-alpha.md)).
 
 The six release build jobs cover seven platform builds — Linux (x86_64 and aarch64, AppImage), macOS
 (Apple Silicon and Intel, `.dmg` — one job, a matrix over two architectures) and Windows (x64 — two
@@ -43,7 +42,8 @@ anything: this alpha is unfinished, and that page lists what it is missing.
 
 This is an **early alpha** — expect crashes and rough edges, and treat the known-limitations page as
 required reading. The release's own promise, in one sentence: **everything is operable through
-`--control-socket` and the MCP bridge; almost nothing is operable from the interface.**
+`--control-socket` and the MCP bridge, and the core editing workflows are also operable from the interface; some
+advanced or diagnostic operations remain socket-only.**
 
 **The DAW core inherited from LMMS**: the Piano Roll, Song Editor and Beat/Bassline editor; a mixer
 with a multi-channel port model, sidechain sends and no fixed channel limit; 15+ built-in
@@ -58,7 +58,7 @@ a file saved by this build may not open in a later or older build, so keep backu
 person, can drive the open session over a local UNIX socket. It is opt-in and off by default: an
 instance not started that way has no socket at all. The tree's committed command snapshot
 (`tools/mcp-zene-control/zene_control/commands_snapshot.json`, captured from a live instance and held
-equal to the binary by the `ControlCommandsSnapshot` test) holds **<!-- canary -->849 ids / 76 groups<!-- /canary -->**;
+equal to the binary by the `ControlCommandsSnapshot` test) holds **<!-- canary -->989 ids / 81 groups<!-- /canary -->**;
 the eight `wasm.*` commands are registered on top of that only where the wasmtime C API is found,
 which no release job provisions. Every command carries a JSON schema and a declared reversibility
 class (the A16 contract; in the reference configuration 361 rows - 166 `true_inverse` / 39
@@ -104,8 +104,10 @@ platform's build enables its own set, so that list is the Linux one — CMake di
 Apple builds, so a macOS build has no VST2/Vestige path. **Loading a format is not the same as having
 tested a particular maker's product.** Apart from the MIT fixtures in the source tree and the pinned plug-ins measured in
 `docs/PLUGIN-COMPATIBILITY.md` (load, editor and state round-trip, with what failed), **no other third-party
-plug-in has been tested by us**, there is **no verified Wine/yabridge path** for plug-ins
-built for Windows, and there is **no Kontakt runtime**: a **Kontakt** library needs Native Instruments'
+plug-in has been tested by us**, Windows plug-ins are verified through Wine/yabridge only for the pinned
+combinations in that page's yabridge matrix (yabridge 5.1.1 under Wine 11.22: six Windows VST3/CLAP plug-ins
+loaded, editor-opened, state-round-tripped and audio-rendered on Linux), and there is **no Kontakt runtime**: a
+**Kontakt** library needs Native Instruments'
 own installer and authorization, which are external to this project, and no Kontakt library or
 Kontakt-format runtime has been verified. SoundFont2 is the sampled-instrument format this build
 supports and that a user can rely on. Which files the scan found, with their per-file status and
@@ -125,7 +127,8 @@ than it, so a stale recovery file no longer strands you at a prompt before autos
 - a plugin scan cache with a quarantine list — the JSON data layer the socket drives **and a GUI**:
   **Project tools ▸ Plug-in Modules...** lists every file the scan found with its per-file status (and
   its name, or the error it failed with) and offers **Quarantine...** (with a reason), **Release** and
-  **Rescan**; **Edit ▸ Plugin Quarantine** adds and releases entries too. The same actions are the
+  **Rescan**; **Edit ▸ Plugin Quarantine...** opens the quarantine list dialog, which says when none is
+  quarantined and offers the same add and release. The same actions are the
   commands `plugin.scan_cache_list` / `plugin.scan_cache_quarantine_add` /
   `plugin.scan_cache_quarantine_remove` / `plugin.rescan`, so the interface and the agent surface are
   one implementation;
@@ -254,6 +257,11 @@ Build, test and gate instructions are in [CONTRIBUTING.md](CONTRIBUTING.md); loc
 [docs/LOCAL-CI.md](docs/LOCAL-CI.md), and the gate definitions and their known open defects are in
 [tests/QA-GATES.md](tests/QA-GATES.md). Security problems go through [SECURITY.md](SECURITY.md), not
 the public issue tracker. Release publishing is documented in [docs/RELEASING.md](docs/RELEASING.md).
+
+**Accessibility feedback.** If a workflow is blocked or unclear with a screen reader, magnifier or
+other assistive technology, use the [accessibility blocker form](https://github.com/KRUZZZZY/zene-studio/issues/new?template=accessibility-report.yml). It asks for the affected
+workflow, the assistive technology and version, and the steps to reproduce - nothing about your
+health or a medical diagnosis. The same route is in Help > Manual > Access.
 
 ## License and attribution
 

@@ -32,7 +32,10 @@
 #include <QFile>
 #include <QTemporaryDir>
 
+#include "AudioEngine.h"
 #include "BrowserIndex.h"
+#include "DrumSynth.h"
+#include "Engine.h"
 #include "SampleDecoder.h"
 
 using namespace lmms;
@@ -68,6 +71,20 @@ bool writeTone(const QString& path, int format, double seconds)
 }
 
 constexpr int Wav = SF_FORMAT_WAV | SF_FORMAT_PCM_16;
+//! Writes a tone-only DrumSynth file whose single envelope ends at @a envelopeEnd (44.1 kHz samples) before the stretch.
+//! A tone-only render uses no random source, so two renders of it are identical.
+bool writeDrumSynth(const QString& path, int envelopeEnd, int stretchPercent)
+{
+	QFile file(path);
+	if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) { return false; }
+	const QByteArray text = QByteArrayLiteral("[General]\nVersion=DrumSynth v1.0\nComment=\nTuning=0.00\nStretch=")
+		+ QByteArray::number(stretchPercent) + QByteArrayLiteral(".0\nFilter=0\nHighPass=0\nFilterEnv=0,100 442000,100 442000,0\n"
+		"[Tone]\nOn=1\nLevel=128\nF1=200\nF2=120\nDroop=0\nPhase=0\nEnvelope=0,100 ")
+		+ QByteArray::number(envelopeEnd) + QByteArrayLiteral(",0\n[Noise]\nOn=0\n[Overtones]\nOn=0\n[NoiseBand]\nOn=0\n"
+		"[NoiseBand2]\nOn=0\n[Distortion]\nOn=0\n");
+	return file.write(text) == text.size();
+}
+
 constexpr int Flac = SF_FORMAT_FLAC | SF_FORMAT_PCM_16;
 constexpr int Ogg = SF_FORMAT_OGG | SF_FORMAT_VORBIS;
 
@@ -82,7 +99,65 @@ private:
 	static std::size_t windowFrames() { return static_cast<std::size_t>(BrowserFeatures::FeatureSeconds * Rate); }
 
 private slots:
-	void initTestCase() { QVERIFY(m_dir.isValid()); }
+	void initTestCase()
+	{
+		QVERIFY(m_dir.isValid());
+		Engine::init(true); // DrumSynth renders at the audio engine's own rate
+	}
+	void cleanupTestCase() { Engine::destroy(); }
+
+	//! A DrumSynth sample far past the window (envelope 438020 units at the supported 1000% stretch, about 99 s) is
+	//! rendered and allocated only up to the window, while its full length is still reported (the finding's DrumSynth path).
+	void longDrumSynthRendersOnlyTheWindow()
+	{
+		const QString ds = path(QStringLiteral("long.ds"));
+		QVERIFY(writeDrumSynth(ds, 438020, 1000));
+		const auto rate = static_cast<double>(Engine::audioEngine()->outputSampleRate());
+		const auto window = static_cast<std::size_t>(std::ceil(BrowserFeatures::FeatureSeconds * rate));
+
+		const auto bounded = SampleDecoder::decodeLimited(ds, BrowserFeatures::FeatureSeconds);
+		const long rendered = DrumSynth::lastRenderedFramesForTesting();
+		QVERIFY(bounded.has_value());
+		QCOMPARE(bounded->window.data.size(), window);
+		QCOMPARE(bounded->window.data.capacity(), window);
+		QVERIFY(bounded->totalFrames > static_cast<std::int64_t>(window) * 4);
+		// The synthesiser stopped after the blocks covering the window, not after the whole sample.
+		QCOMPARE(rendered, DrumSynth::renderedFrameCount(static_cast<long>(bounded->totalFrames), static_cast<std::int64_t>(window)));
+		QVERIFY(static_cast<std::size_t>(rendered) < window + 1200);
+
+		// The full decode agrees on the length and on every frame of the window.
+		const auto full = SampleDecoder::decode(ds);
+		QVERIFY(full.has_value());
+		QCOMPARE(static_cast<std::int64_t>(full->data.size()), bounded->totalFrames);
+		for (std::size_t i = 0; i < window; ++i)
+		{
+			QVERIFY2(full->data[i][0] == bounded->window.data[i][0] && full->data[i][1] == bounded->window.data[i][1], "window differs from the full render");
+		}
+	}
+
+	//! The browser analysis reaches the same bounded render and reports the whole sample's duration.
+	void analyseOfLongDrumSynthIsBounded()
+	{
+		const QString ds = path(QStringLiteral("long-analyse.ds"));
+		QVERIFY(writeDrumSynth(ds, 438020, 1000));
+		const auto rate = static_cast<double>(Engine::audioEngine()->outputSampleRate());
+		const BrowserFeatures features = BrowserFeatures::analyse(ds);
+		const long rendered = DrumSynth::lastRenderedFramesForTesting();
+		QVERIFY(features.valid);
+		QVERIFY(features.durationSeconds > 4.0 * BrowserFeatures::FeatureSeconds);
+		QVERIFY(static_cast<double>(rendered) < (BrowserFeatures::FeatureSeconds + 1.0) * rate);
+	}
+
+	//! A DrumSynth sample shorter than the window is rendered whole.
+	void shortDrumSynthIsRenderedWhole()
+	{
+		const QString ds = path(QStringLiteral("short.ds"));
+		QVERIFY(writeDrumSynth(ds, 22050, 100));
+		const auto bounded = SampleDecoder::decodeLimited(ds, BrowserFeatures::FeatureSeconds);
+		QVERIFY(bounded.has_value());
+		QCOMPARE(static_cast<std::int64_t>(bounded->window.data.size()), bounded->totalFrames);
+		QCOMPARE(static_cast<std::int64_t>(DrumSynth::lastRenderedFramesForTesting()), bounded->totalFrames);
+	}
 
 	//! Acceptance 1 and 2: a 10-minute file decodes only the leading window yet reports its full length.
 	void longFileDecodesOnlyTheWindow_data()

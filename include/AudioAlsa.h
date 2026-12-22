@@ -79,6 +79,9 @@ public:
 
 	//! 0.5.0 F1 (MX-040): ALSA opens the output count the interface's I/O setup asks for, when the device has it.
 	bool supportsMultichannelOutput() const override { return true; }
+	//! Q050-074.2: the negotiated rate, period and buffer; output latency is the playback buffer
+	//! (blocking writes keep it full), input latency one capture period while capture is open.
+	DeviceTiming deviceTiming() const override;
 
 	inline static QString name()
 	{
@@ -91,6 +94,8 @@ public:
 	static DeviceInfoCollection getAvailableDevices();
 
 private:
+	friend class AudioDeviceDiagnosticsTest;
+
 	void startProcessingImpl() override;
 	void stopProcessingImpl() override;
 	void run() override;
@@ -122,6 +127,12 @@ private:
 	//! Error recovery for the capture PCM (overrun/suspend), the read-side twin
 	//! of handleError()'s write-side one.
 	int handleCaptureError( int _err );
+	//! cluster 5489: what the capture loop does with a failed wait or read.
+	//! True: recovered (or closing), keep reading. False: the error cannot be
+	//! recovered from - the failure is parked and published and the loop stops.
+	bool recoverCaptureOrStop( int _err );
+	//! cluster 5489: one capture period, read and widened into m_captureWide.
+	snd_pcm_sframes_t readCaptureBlock();
 	//! Reports the capture failures the capture thread parked (see
 	//! m_captureOverrunError). NOT for the capture thread: this runs on the
 	//! thread that closes the capture, which is not an audio thread.
@@ -129,8 +140,10 @@ private:
 
 	snd_pcm_t * m_handle;
 
-	snd_pcm_uframes_t m_bufferSize;
-	snd_pcm_uframes_t m_periodSize;
+	snd_pcm_uframes_t m_bufferSize = 0;
+	snd_pcm_uframes_t m_periodSize = 0;
+	//! Q050-074.2: the rate the playback PCM granted (read back after snd_pcm_hw_params); 0 until then.
+	unsigned int m_grantedRate = 0;
 
 	snd_pcm_hw_params_t * m_hwParams;
 	snd_pcm_sw_params_t * m_swParams;
@@ -139,6 +152,9 @@ private:
 	snd_pcm_t * m_captureHandle;
 	snd_pcm_hw_params_t * m_captureHwParams;
 	snd_pcm_uframes_t m_capturePeriodSize;
+	//! Q050-074.2: the rate the capture PCM granted - its own, which a separately selected capture
+	//! interface can negotiate apart from playback's; 0 while no capture is open.
+	unsigned int m_captureGrantedRate = 0;
 	//! Device channels the capture PCM granted (the plan's count, or what the
 	//! driver accepted instead).
 	int m_captureChannels;
@@ -158,6 +174,13 @@ private:
 	//! The same for the suspend recovery (the two recoveries report
 	//! different failures).
 	std::atomic<int> m_captureSuspendError;
+	//! cluster 5489: the error the capture thread STOPPED on (one it could not
+	//! recover from), parked like the two above; 0 while the capture runs.
+	std::atomic<int> m_captureFailedError{0};
+	//! Capture thread only: consecutive recoveries whose prepare failed. A failed
+	//! recovery is retried up to kCaptureRecoveryAttempts times, then it is fatal.
+	int m_captureFailedRecoveries = 0;
+	static constexpr int kCaptureRecoveryAttempts = 3;
 } ;
 
 } // namespace lmms

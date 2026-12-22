@@ -89,7 +89,7 @@ private:
 
 /*! 0.5.0 W3 L14 (WF-147): the tuner - the note nearest the pitch of its source, how many cents off it is
  *  and a needle, refreshed ten times a second from tuner.get_state; Input and Master choose the source
- *  (tuner.set). Opening it listens to the input when the tuner was off; closing it switches it off. */
+ *  (tuner.set). Opening it listens to the input when the tuner was off; closing the last tuner window switches it off. */
 class LMMS_EXPORT TunerWindow : public QDialog
 {
 	Q_OBJECT

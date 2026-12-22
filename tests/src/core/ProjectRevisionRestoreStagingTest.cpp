@@ -65,6 +65,20 @@ QByteArray documentWith(const int notes)
 	return xml;
 }
 
+//! A file of exactly \a size bytes, for a revision at or over the policy's per-revision cap.
+QByteArray bytesOfSize(const qint64 size)
+{
+	return QByteArray(static_cast<int>(size), 'x');
+}
+
+//! True when a restore left a staging file behind in \a dir for the project file named \a fileName.
+bool anyRestoreStageIn(const QString& dir, const QString& fileName)
+{
+	const QStringList stages = QDir(dir).entryList(
+		QStringList{fileName + QStringLiteral(".rev*.restore*")}, QDir::Files | QDir::Hidden);
+	return !stages.isEmpty();
+}
+
 bool writeBytes(const QString& path, const QByteArray& bytes)
 {
 	QFile file(path);
@@ -167,6 +181,138 @@ private slots:
 		QVERIFY2(restoreProjectRevision(project, 0, &error), qPrintable(error));
 		QCOMPARE(readBytes(project), requested);
 		QVERIFY(!QFileInfo::exists(pending));
+	}
+
+	//! BUG 8 (cluster new-p16-177): a restore whose rotation is REFUSED keeps the bytes it took out of the
+	//! set. Rotation shifts the newest slot first, so a restore of revision 2 has its slot overwritten by the
+	//! rev1 -> rev2 shift before the rev0 -> rev1 copy runs; when that later copy fails the restore is
+	//! refused, and the stage is then the only copy of the revision that was asked for. Deleting it with the
+	//! attempt - what the reporting code did - loses the revision the user selected.
+	void aRefusedRotationKeepsTheRevisionTheRestoreSelected()
+	{
+		const QString project = path(QStringLiteral("refused-rotation.mmp"));
+		const QString rev0 = projectRevisionPath(project, 0);
+		const QString rev1 = projectRevisionPath(project, 1);
+		const QString rev2 = projectRevisionPath(project, 2);
+		const QByteArray selected = documentWith(9);
+		QVERIFY(writeBytes(project, documentWith(3)));
+		QVERIFY(writeBytes(rev0, documentWith(2)));
+		QVERIFY(writeBytes(rev1, documentWith(6)));
+		QVERIFY(writeBytes(rev2, selected));
+
+		// rev0 is made unreadable, so the rev0 -> rev1 copy fails AFTER the rev1 -> rev2 shift has already
+		// overwritten the slot of the revision this restore selects.
+		struct ReadableAgain
+		{
+			QString path;
+			~ReadableAgain() { QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner); }
+		} readable{rev0};
+		QVERIFY(QFile::setPermissions(rev0, QFile::Permissions()));
+
+		QString error;
+		QVERIFY2(!restoreProjectRevision(project, 2, &error),
+			"a refused rotation was reported as a completed restore");
+		QVERIFY(!error.isEmpty());
+
+		// The shift really did put revision 1's bytes in the slot revision 2 held...
+		QCOMPARE(readBytes(rev2), documentWith(6));
+		// ...so the stage is the only copy of the bytes that were asked for, and the refusal keeps it.
+		const QStringList stages = QDir(m_dir.path()).entryList(
+			QStringList{QStringLiteral("refused-rotation.mmp.rev2.restore*")}, QDir::Files | QDir::Hidden,
+			QDir::Name);
+		QCOMPARE(stages.size(), 1);
+		QCOMPARE(readBytes(m_dir.path() + QLatin1Char('/') + stages.first()), selected);
+
+		// A retry of the same revision installs the bytes the refused attempt selected, not the ones the
+		// shift left in the slot.
+		QVERIFY(QFile::setPermissions(rev0, QFile::ReadOwner | QFile::WriteOwner));
+		QVERIFY2(restoreProjectRevision(project, 2, &error), qPrintable(error));
+		QCOMPARE(readBytes(project), selected);
+	}
+
+	//! A restore installs the whole revision, so the policy's per-revision cap binds it as it binds a
+	//! rotation. A revision over MaxRevisionBytes is refused BEFORE anything is staged, rotated or replaced:
+	//! the live file and the retained set keep their bytes, and no stage is left behind.
+	void anOversizedRevisionIsRefusedBeforeTheRetainedSetMoves()
+	{
+		const QString project = path(QStringLiteral("oversize-revision.mmp"));
+		const QByteArray oversized = bytesOfSize(ProjectRevisionPolicy::MaxRevisionBytes + 1);
+		const QByteArray live = documentWith(3);
+		QVERIFY(writeBytes(project, live));
+		QVERIFY(writeBytes(projectRevisionPath(project, 0), documentWith(2)));
+		QVERIFY(writeBytes(projectRevisionPath(project, 1), documentWith(4)));
+		// Revision 2 is the oversized one: the rotation only reads the slots below it, so restoring it
+		// reaches the install with nothing else refusing it.
+		QVERIFY(writeBytes(projectRevisionPath(project, 2), oversized));
+
+		QString error;
+		QVERIFY(!restoreProjectRevision(project, 2, &error));
+		QVERIFY(!error.isEmpty());
+		QCOMPARE(readBytes(project), live);
+		QCOMPARE(readBytes(projectRevisionPath(project, 0)), documentWith(2));
+		QCOMPARE(readBytes(projectRevisionPath(project, 1)), documentWith(4));
+		QCOMPARE(readBytes(projectRevisionPath(project, 2)), oversized);
+		QVERIFY(!anyRestoreStageIn(m_dir.path(), QStringLiteral("oversize-revision.mmp")));
+	}
+
+	//! A retry consumes a pending stage an earlier attempt left. A stage over the cap is refused the same
+	//! way: the bytes the restore would install are the stage, so the live file must not be replaced with
+	//! them, and the stage itself is kept for the user.
+	void anOversizedPendingStageIsNotInstalled()
+	{
+		const QString project = path(QStringLiteral("oversize-stage.mmp"));
+		const QByteArray live = documentWith(3);
+		const QString pending = projectRevisionPath(project, 0)
+			+ QStringLiteral(".restore.4c0c55e0-809d-4923-a9d0-c708fd0adf7c");
+		QVERIFY(writeBytes(project, live));
+		QVERIFY(writeBytes(projectRevisionPath(project, 0), live));
+		QVERIFY(writeBytes(projectRevisionPath(project, 1), documentWith(2)));
+		QVERIFY(writeBytes(pending, bytesOfSize(ProjectRevisionPolicy::MaxRevisionBytes + 1)));
+
+		QString error;
+		QVERIFY(!restoreProjectRevision(project, 0, &error));
+		QVERIFY(!error.isEmpty());
+		QCOMPARE(readBytes(project), live);
+		QVERIFY(QFileInfo::exists(pending));
+	}
+
+	//! The cap is a bound, not a ban: a revision of exactly MaxRevisionBytes is a legitimate revision and
+	//! must still restore over the live file.
+	void aRevisionExactlyAtTheCapStillRestores()
+	{
+		const QString project = path(QStringLiteral("at-cap-revision.mmp"));
+		const QByteArray atCap = bytesOfSize(ProjectRevisionPolicy::MaxRevisionBytes);
+		QVERIFY(writeBytes(project, documentWith(3)));
+		QVERIFY(writeBytes(projectRevisionPath(project, 1), atCap));
+
+		QString error;
+		QVERIFY2(restoreProjectRevision(project, 1, &error), qPrintable(error));
+		QCOMPARE(readBytes(project), atCap);
+	}
+
+	//! A zero-byte stage an earlier attempt left behind holds nothing to install (cluster 714): the
+	//! restore of that revision is refused typed BEFORE the live file is rotated in, so a valid project
+	//! is not replaced by nothing, and the empty stage is removed so a retry cannot install it either.
+	void anEmptyPendingStageIsRefusedAndTheLiveProjectKept()
+	{
+		const QString project = path(QStringLiteral("empty-stage.mmp"));
+		const QByteArray live = documentWith(3);
+		const QString legacy = projectRevisionPath(project, 0) + QStringLiteral(".restore");
+		const QString unique = projectRevisionPath(project, 0)
+			+ QStringLiteral(".restore.4c0c55e0-809d-4923-a9d0-c708fd0adf7c");
+		for (const QString& pending : {legacy, unique})
+		{
+			QVERIFY(writeBytes(project, live));
+			QVERIFY(writeBytes(projectRevisionPath(project, 0), documentWith(2)));
+			QVERIFY(writeBytes(pending, QByteArray()));
+
+			QString error;
+			QVERIFY(!restoreProjectRevision(project, 0, &error));
+			QVERIFY2(error.contains(QStringLiteral("empty")), qPrintable(error));
+			QCOMPARE(readBytes(project), live);
+			QCOMPARE(readBytes(projectRevisionPath(project, 0)), documentWith(2));
+			QVERIFY2(!QFileInfo::exists(pending), qPrintable(pending + QStringLiteral(" was not removed")));
+		}
 	}
 
 #ifdef Q_OS_WIN

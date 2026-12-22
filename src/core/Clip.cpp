@@ -35,9 +35,11 @@
 #include "AutomationEditor.h"
 #include "AutomationClip.h"
 #include "ClipLinks.h"
+#include "AudioEngine.h"
 #include "Engine.h"
 #include "GuiApplication.h"
 #include "ProjectIds.h"
+#include "ProjectJournal.h"
 #include "Song.h"
 #include "Track.h"
 #include "TrackContainer.h"
@@ -76,6 +78,14 @@ Clip::Clip( Track * track ) :
 	movePosition( 0 );
 	changeLength( 0 );
 	setJournalling( true );
+
+	// gui-1129: the clip's mute is announced as the CLIP's change. Every writer of it goes through
+	// m_mutedModel - the song editor's own toggle and the clip.set_mute command it dispatches, the
+	// journal's undo of the BoolModel's checkpoint, a loader - and ClipView repaints on
+	// Clip::dataChanged (ModelView::doConnections), never on the model's own signal. Clip::toggleMute
+	// used to emit it by hand, for the one writer that existed then; the announcement belongs where
+	// every write passes, or a mute written any other way (the command above all) paints nothing.
+	connect( &m_mutedModel, &BoolModel::dataChanged, this, &Clip::dataChanged );
 }
 
 
@@ -94,6 +104,7 @@ Clip::Clip(const Clip& other):
 	m_tempoMode(other.m_tempoMode),
 	m_sourceTempo(other.m_sourceTempo),
 	m_stretchMode(other.m_stretchMode.load(std::memory_order_relaxed)),
+	m_transientRate(other.m_transientRate.load(std::memory_order_relaxed)),
 	m_track(other.m_track),
 	m_name(other.m_name),
 	// A COPY IS A NEW CLIP: it gets its own id and does NOT inherit the
@@ -114,10 +125,15 @@ Clip::Clip(const Clip& other):
 	m_activeTakeLane(other.m_activeTakeLane.load(std::memory_order_relaxed)),
 	m_linkId(other.m_linkId)
 {
+	// Before the track holds this clip: a pass must never find the copy without its generation.
+	if (!m_warp.empty()) { m_warpLive.publish(m_warp); }
 	if (getTrack())
 	{
 		getTrack()->addClip(this);
 	}
+	// gui-1129: a copy announces its own mute too - clone() (split, paste, duplicate) builds through
+	// this constructor, and a copy whose mute never reached its views would paint stale.
+	connect(&m_mutedModel, &BoolModel::dataChanged, this, &Clip::dataChanged);
 }
 
 /*! The clip's own element, plus the STABLE ID as an `id` attribute
@@ -149,7 +165,14 @@ Clip::Clip(const Clip& other):
  */
 QDomElement Clip::saveState( QDomDocument & doc, QDomElement & parent )
 {
+	// A clip is always written. Its journalling switch withholds UNDO STEPS while it is off (a clip armed to
+	// record keeps it off until its take lands, a dragged clip until the drag ends), but
+	// JournallingObject::saveState also writes nothing for an object whose switch is off - so a project saved,
+	// rendered (the render child loads a saved copy) or checkpointed while a clip was armed lost that clip and
+	// whatever audio it already held (Q050-514). The switch is put back exactly as it was.
+	const bool journalling = testAndSetJournalling( true );
 	QDomElement element = JournallingObject::saveState( doc, parent );
+	setJournalling( journalling );
 
 	// The `<warp>` child (SPEC-ARCH-4 census row 5: warp is native to the base
 	// clip; formerly written by SampleClip::saveSettings). Deliberately BEFORE
@@ -363,18 +386,16 @@ bool Clip::manuallyResizable() const
 
 
 
-/*! \brief Mutes this Clip
+/*! \brief Mutes this Clip, or unmutes it: the pair the song editor's gesture and clip.set_mute flip
  *
- *  Restore the previous state of this clip. This will
- *  restore the position or the length of the clip
- *  depending on what was changed.
- *
- * \param _je The journal entry to undo
+ *  The value is the clip's mute BoolModel, so the write journals the same one-step checkpoint either
+ *  way, and the model's own change is announced as Clip::dataChanged by the constructor (gui-1129:
+ *  the announcement used to be made here, which left every other writer - the clip.set_mute command
+ *  the song editor dispatches above all - painting nothing).
  */
 void Clip::toggleMute()
 {
-	m_mutedModel.setValue( !m_mutedModel.value() );
-	emit dataChanged();
+	setMuted( !isMuted() );
 }
 
 
@@ -554,8 +575,9 @@ void Clip::saveWarp(QDomDocument& doc, QDomElement& element) const
 	{
 		return;
 	}
+	const TransientRepeatRate rate = TransientRepeatRate::unpack(m_transientRate.load(std::memory_order_acquire));
 	if (!m_warp.empty() || m_tempoMode != WarpTempoMode::FollowProject
-		|| m_stretchMode != WarpStretchMode::Resample)
+		|| m_stretchMode != WarpStretchMode::Resample || !rate.isDefault())
 	{
 		QDomElement warp = doc.createElement( "warp" );
 		warp.setAttribute( "mode", m_tempoMode == WarpTempoMode::SourceTempo ? "source" : "follow" );
@@ -582,9 +604,14 @@ void Clip::saveWarp(QDomDocument& doc, QDomElement& element) const
 			case WarpStretchMode::Beats: warp.setAttribute("stretch", "beats"); break;
 			case WarpStretchMode::Tones: warp.setAttribute("stretch", "tones"); break;
 			case WarpStretchMode::Texture: warp.setAttribute("stretch", "texture"); break;
+			case WarpStretchMode::Repeat: warp.setAttribute("stretch", "repeat"); break;
+			case WarpStretchMode::Gate: warp.setAttribute("stretch", "gate"); break;
 			case WarpStretchMode::Resample: break;
 			}
 		}
+		// Q050-162: the Repeat / Gate interval ("1/8", "125ms"), only when it is
+		// not the default, so every file that never set it is unchanged.
+		if (!rate.isDefault()) { warp.setAttribute("repeat_rate", rate.name()); }
 		for (const auto& marker : m_warp.all())
 		{
 			QDomElement node = doc.createElement( "marker" );
@@ -725,6 +752,26 @@ void Clip::loadClipEdits(const QDomElement& element)
 	const int takeGroupId = element.attribute("takegroup", clipRestoreDefault("takegroup")).toInt(&takeGroupOk);
 	m_takeGroupId = element.hasAttribute("takegroup") && takeGroupOk && takeGroupId >= 0
 		? takeGroupId : -1;
+	/* A take-group id is an id READ FROM THE FILE, so it is observed here for
+	 * the same reason `link` is below (SPEC-stable-ids.md R3: a number that has
+	 * been handed out is never handed out again). The number comes from this
+	 * same project counter - a recorded take group is named after the clip that
+	 * started it (MidiTakeRecorder::commitLoopTakes), a sample take group after
+	 * its source clip (SampleClip::newLaneClip) - and it outlives that clip:
+	 * delete the armed take clip and the takes remaining still wear its number
+	 * while no clip in the file names it any more. A file does not always carry
+	 * the counter either (an older build drops `next-id`, which it does not
+	 * know, and keeps `takegroup`), so without this reservation the counter is
+	 * only the walk's high-water mark and a NEW take group can be handed the
+	 * number those takes carry - which merges unrelated takes into one comp.
+	 * Only a POSITIVE id is observed, exactly like `link` below: a file that
+	 * writes the group number 0 necessarily holds a clip, and that clip's own
+	 * id has already lifted the counter to 1, so 0 cannot come back anyway and
+	 * observing it would only move a `next-id` the file already wrote. */
+	if (m_takeGroupId > 0)
+	{
+		ProjectIds::observe(m_takeGroupId);
+	}
 	m_activeTakeLane.store(-1, std::memory_order_relaxed); // rebound from TakeLaneModel after load
 	/* An id read from a file is OBSERVED by the project-scoped counter
 	 * (SPEC-stable-ids.md R3), so a group number that a project already uses can
@@ -777,6 +824,15 @@ void Clip::loadWarp(const QDomElement& element)
 			markers[count++] = { node.attribute("src", "0").toULongLong(),
 				node.attribute("pos", "0").toInt() };
 		}
+		// The engine keeps the first MaxMarkers entries (the loop above). The
+		// rest are not loaded, so the next save would not write them: say so
+		// instead of shrinking the map silently (BUG 10, cluster new-p16-325).
+		if (const int stored = warpNode.elementsByTagName("marker").count(); stored > WarpMarkers::MaxMarkers)
+		{
+			Engine::getSong()->collectError(tr("Warp markers in the project file: %1 found, "
+				"but this build keeps %2; the other %3 were left out and will not be saved again.")
+				.arg(stored).arg(WarpMarkers::MaxMarkers).arg(stored - WarpMarkers::MaxMarkers));
+		}
 
 		m_tempoMode = warpNode.attribute("mode", "follow") == "source"
 			? WarpTempoMode::SourceTempo : WarpTempoMode::FollowProject;
@@ -788,27 +844,69 @@ void Clip::loadWarp(const QDomElement& element)
 		// engine does not know is the default, not an error (owner decision 12).
 		WarpStretchMode mode = WarpStretchMode::Resample;
 		warpStretchModeFromName(warpNode.attribute("stretch", "resample"), &mode);
+		// Q050-162: absent (or unreadable) is the default interval, before the
+		// mode is published so a handle that sees a Repeat mode sees its rate.
+		TransientRepeatRate rate;
+		TransientRepeatRate::fromName(warpNode.attribute("repeat_rate"), &rate);
+		m_transientRate.store(rate.pack(), std::memory_order_release);
 		// Voices first, mode second: a render thread that sees the mode finds its pool.
 		prepareWarpStretchMode(mode);
 		m_stretchMode.store(mode, std::memory_order_release);
 
-		m_warp.clear();
-		if (count > 0 && !m_warp.set(std::span<const WarpMarker>(markers.data(), count)))
+		WarpMarkers loaded;
+		if (count > 0 && !loaded.set(std::span<const WarpMarker>(markers.data(), count)))
 		{
 			Engine::getSong()->collectError(tr("Warp markers in the project file "
 				"are not strictly increasing; they were ignored."));
 		}
+		publishWarp(loaded);
 	}
 	else
 	{
 		// Reset-on-absence: see the function comment — this branch IS the
 		// negative control's subject (neuter it and the two tests named above
 		// fail, because a restored checkpoint would keep its warp).
-		m_warp.clear();
+		publishWarp(WarpMarkers{});
 		m_tempoMode = WarpTempoMode::FollowProject;
 		m_sourceTempo = 0.0f;
 		m_stretchMode.store(WarpStretchMode::Resample, std::memory_order_release);
+		m_transientRate.store(TransientRepeatRate{}.pack(), std::memory_order_release);
 	}
+}
+
+void Clip::publishWarp(const WarpMarkers& map)
+{
+	// Only this (control) thread touches m_warp. An old project's clip has no markers and publishes nothing on load.
+	if (m_warp == map) { return; }
+	m_warp = map;
+	m_warpLive.publish(m_warp);
+}
+
+namespace
+{
+const WarpMarkers s_noWarp{};
+thread_local const Clip* s_passClip = nullptr;
+thread_local const WarpMarkers* s_passMap = nullptr;
+} // namespace
+
+Clip::WarpPassScope::WarpPassScope(const Clip& clip, const WarpSnapshot& snapshot) noexcept :
+	m_previousClip(s_passClip),
+	m_previousMap(s_passMap)
+{
+	s_passClip = &clip;
+	s_passMap = snapshot.map();
+}
+
+Clip::WarpPassScope::~WarpPassScope()
+{
+	s_passClip = m_previousClip;
+	s_passMap = m_previousMap;
+}
+
+const WarpMarkers& Clip::passWarp() const noexcept
+{
+	if (s_passClip != this) { return m_warp; }
+	return s_passMap != nullptr ? *s_passMap : s_noWarp;
 }
 
 void Clip::setName(const QString& name)

@@ -18,6 +18,7 @@
 #include <QtTest>
 
 #include <QApplication>
+#include <QDir>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
@@ -78,6 +79,18 @@ ControlResult run(const QString& id, const QJsonObject& args = {})
 	return ControlRegistry::instance()->invoke(id, args);
 }
 
+//! Whether an explanation someone reads stays in words: no C++ scope qualifier and none of the engine's implementation
+//! names. A persistent note that reads like a debugger line ("EffectChain::rebuildRoutingGraph") is the defect.
+bool explainsWithoutCodeNames(const QString& text)
+{
+	const QStringList leaked{QStringLiteral("::"), QStringLiteral("EffectChain"), QStringLiteral("rebuildRoutingGraph")};
+	for (const QString& token : leaked)
+	{
+		if (text.contains(token)) { return false; }
+	}
+	return true;
+}
+
 } // namespace
 
 class PatcherCanvasTest : public QObject
@@ -104,6 +117,29 @@ private:
 			for (QAction* entry : action->menu()->actions()) { if (entry->text() == text) { return entry; } }
 		}
 		return nullptr;
+	}
+
+	//! Writes the canvas window as a person sees it now to \a file under QWEN_CAPTURE_DIR, when that names a
+	//! directory: through window.screenshot where this process names this window active, else through the
+	//! window's own grab(). Nothing is written otherwise.
+	bool saveShotIfAsked(const QString& file)
+	{
+		const QString dir = qEnvironmentVariable("QWEN_CAPTURE_DIR");
+		if (dir.isEmpty()) { return true; }
+		if (!QDir().mkpath(dir)) { return false; }
+		m_window->raise();
+		m_window->activateWindow();
+		QApplication::processEvents();
+		const QString path = dir + QStringLiteral("/") + file;
+		const ControlResult taken = run(QStringLiteral("window.screenshot"),
+			{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("active")}});
+		if (taken.ok && QApplication::activeWindow() == m_window.get())
+		{
+			qInfo().noquote() << "captured the patcher canvas with window.screenshot window=active:" << path;
+			return true;
+		}
+		qInfo().noquote() << "window.screenshot did not render the canvas; grabbing it instead:" << path;
+		return m_window->grab().save(path, "PNG");
 	}
 
 	//! How many visible canvas windows \a target has.
@@ -253,10 +289,13 @@ private slots:
 		freshChain(3);
 		const int cable = canvas()->graph().indexOfEdge(PatcherEdge{QStringLiteral("effect:0"), 0, QStringLiteral("effect:1"), 0});
 		QTest::mouseClick(canvas(), Qt::LeftButton, Qt::NoModifier, canvas()->cableMiddle(cable).toPoint());
+		QCOMPARE(canvas()->selectedEdge(), cable);
 		QTest::keyClick(canvas(), Qt::Key_Delete);
 		QCOMPARE(canvas()->graph().edges.size(), 3);
+		QCOMPARE(canvas()->selectedEdge(), cable);  // refused: the cable is still there and still selected
 		QVERIFY(sameAsAgent());
 		QCOMPARE(state().value(QStringLiteral("wiring")).toString(), QStringLiteral("derived"));
+		QVERIFY(saveShotIfAsked(QStringLiteral("patcher-refused-disconnect-keeps-cable.png")));
 	}
 
 	//! Shift-click a cable and drag to another node: that cable's source gets a second destination, the first stays; an agent
@@ -354,6 +393,28 @@ private slots:
 		QCOMPARE(canvas()->graph().nodes.size(), 3);
 	}
 
+	//! The read-only explanation under the canvas is a sentence for the person reading it: it says why the cables cannot
+	//! be changed without naming an implementation detail of the engine (the note used to read "so there is no wiring to
+	//! replace: ... such a chain keeps its plain effect loop (EffectChain::rebuildRoutingGraph)").
+	void theExplanationNamesNoImplementationDetail()
+	{
+		freshChain(0);  // no devices: nothing to route, so the note has a reason to give
+		const PatcherGraph& graph = canvas()->graph();
+		QVERIFY(!graph.editable);
+		QVERIFY2(!graph.reason.isEmpty(), "a chain whose cables cannot be changed says why");
+		auto* note = m_window->findChild<QLabel*>(QStringLiteral("patcherNote"));
+		QVERIFY(note != nullptr);
+		qInfo("canvas note: %s", qPrintable(note->text()));  // the sentence the person sees, on the record
+		QVERIFY2(note->text().contains(graph.reason), qPrintable(note->text()));
+		QVERIFY2(explainsWithoutCodeNames(note->text()), qPrintable(note->text()));
+
+		// The same explanation reaches the agent surface, so it stays free of implementation names there too.
+		const QString reason = state().value(QStringLiteral("editable")).toObject().value(QStringLiteral("reason")).toString();
+		QVERIFY2(explainsWithoutCodeNames(reason), qPrintable(reason));
+		const QString agentNote = state().value(QStringLiteral("note")).toString();
+		QVERIFY2(explainsWithoutCodeNames(agentNote), qPrintable(agentNote));
+	}
+
 	//! Remove takes the selected device out of the chain (plugin.unload), one undo step.
 	void removingTheSelectedDeviceUnloadsIt()
 	{
@@ -377,6 +438,65 @@ private slots:
 		QVERIFY(sameAsAgent());
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QCOMPARE(m_chain->effects().size(), std::size_t{3});
+	}
+
+	//! A refused unload leaves the device in the chain and keeps it selected - visibly, with no recovery
+	//! refresh: the refusal is injected with ControlRegistry::setReady(false), so invoke() answers Busy for
+	//! plugin.unload before its handler runs and the refresh inside the failed dispatch also cannot read
+	//! patcher.get_state. The canvas must keep showing the last graph (input + 3 devices) with node 2
+	//! selected, exactly as it was left by the click; a later refresh (once readiness is back) only resyncs.
+	void aRefusedUnloadKeepsTheDeviceSelected()
+	{
+		freshChain(3);
+		QTest::mouseClick(canvas(), Qt::LeftButton, Qt::NoModifier, canvas()->nodeRect(2).center().toPoint());
+		QCOMPARE(canvas()->selectedNode(), 2);
+		auto* remove = m_window->findChild<QPushButton*>(QStringLiteral("patcherRemove"));
+		QVERIFY(remove != nullptr);
+		ControlRegistry::setReady(false);
+		remove->click();
+		// Still not ready, and no refresh() has been called: what a person sees now is the visible graph.
+		const int visibleNodes = static_cast<int>(canvas()->graph().nodes.size());
+		const int visibleSelected = canvas()->selectedNode();
+		const bool shotOk = saveShotIfAsked(QStringLiteral("patcher-refused-unload-keeps-selection.png"));
+		ControlRegistry::setReady(true);
+		QCOMPARE(m_chain->effects().size(), std::size_t{3});  // the unload was refused: the device is still there
+		QCOMPARE(visibleNodes, 4);  // the failed state read did not blank the canvas
+		QCOMPARE(visibleSelected, 2);
+		QVERIFY(shotOk);
+		QCOMPARE(canvas()->graph().nodes.size(), 4);
+		QCOMPARE(canvas()->selectedNode(), 2);
+		canvas()->refresh();  // resync only; the graph was already visible and correct
+		QCOMPARE(canvas()->graph().nodes.size(), 4);
+		QCOMPARE(canvas()->selectedNode(), 2);
+		QVERIFY(sameAsAgent());
+	}
+
+	//! A refused move (same Busy injection as the refused unload) leaves the order untouched and the device
+	//! selected where it was, visibly and with no recovery refresh.
+	void aRefusedMoveKeepsTheDeviceSelected()
+	{
+		freshChain(3);
+		Effect* first = m_chain->effects()[0];
+		QTest::mouseClick(canvas(), Qt::LeftButton, Qt::NoModifier, canvas()->nodeRect(1).center().toPoint());
+		QCOMPARE(canvas()->selectedNode(), 1);
+		auto* right = m_window->findChild<QPushButton*>(QStringLiteral("patcherMoveRight"));
+		QVERIFY(right != nullptr);
+		ControlRegistry::setReady(false);
+		right->click();
+		const int visibleNodes = static_cast<int>(canvas()->graph().nodes.size());
+		const int visibleSelected = canvas()->selectedNode();
+		const bool shotOk = saveShotIfAsked(QStringLiteral("patcher-refused-move-keeps-selection.png"));
+		ControlRegistry::setReady(true);
+		QCOMPARE(m_chain->effects()[0], first);  // the move was refused: nothing moved
+		QCOMPARE(visibleNodes, 4);
+		QCOMPARE(visibleSelected, 1);
+		QVERIFY(shotOk);
+		QCOMPARE(canvas()->graph().nodes.size(), 4);
+		QCOMPARE(canvas()->selectedNode(), 1);
+		canvas()->refresh();
+		QCOMPARE(canvas()->graph().nodes.size(), 4);
+		QCOMPARE(canvas()->selectedNode(), 1);
+		QVERIFY(sameAsAgent());
 	}
 
 	//! Reset Wiring goes back to the derived, linear wiring.

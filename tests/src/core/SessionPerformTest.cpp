@@ -28,10 +28,14 @@
 
 #include <QtTest>
 
+#include <QFile>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
+#include <QXmlStreamReader>
 
+#include "ConfigManager.h"
 #include "ControlRegistry.h"
 #include "Engine.h"
 #include "MarkerActions.h"
@@ -52,6 +56,9 @@ ControlResult run(const QString& id, const QJsonObject& args = {})
 	return ControlRegistry::instance()->invoke(id, args);
 }
 
+//! The setlist entry open now, -1 when the set has not started.
+int setlistIndex() { return run(QStringLiteral("session.setlist")).result.value(QStringLiteral("index")).toInt(-1); }
+
 SessionClockContext clockAt(tick_t ticks)
 {
 	SessionClockContext ctx;
@@ -66,6 +73,23 @@ QJsonObject audioCell(int track, int scene)
 {
 	return {{QStringLiteral("track"), track}, {QStringLiteral("scene"), scene}, {QStringLiteral("type"), QStringLiteral("audio")},
 		{QStringLiteral("source"), QStringLiteral("loop%1.wav").arg(track)}};
+}
+
+/*! The <session setlist="..."/> the config file at @a path holds, as {items, index}: the setlist a restart
+ *  reads back. An empty object while the file holds none (or does not exist yet). */
+QJsonObject setlistInConfigFile(const QString& path)
+{
+	QFile file(path);
+	if (!file.open(QIODevice::ReadOnly)) { return {}; }
+	QXmlStreamReader xml(&file);
+	while (!xml.atEnd())
+	{
+		xml.readNext();
+		if (!xml.isStartElement() || xml.name().toString() != QLatin1String("session")) { continue; }
+		const QString stored = xml.attributes().value(QLatin1String("setlist")).toString();
+		return QJsonDocument::fromJson(stored.toUtf8()).object();
+	}
+	return {};
 }
 
 QStringList& markerActionWarnings()
@@ -99,11 +123,20 @@ class SessionPerformTest : public QObject
 {
 	Q_OBJECT
 
+	QTemporaryDir m_config;
+
 private slots:
 	void initTestCase()
 	{
 		Engine::init(true);
 		ControlRegistry::setReady(true);
+		// session.setlist writes the config file ConfigManager chose. In a development build that is
+		// <build dir>/.zenestudio.xml, shared by every run from that build, and the tests never load it, so a
+		// save would rewrite it from the test's in-memory defaults. ConfigManager::loadConfigFile(path) is the
+		// product's own --config override: it points the manager at a file of this test's own (here one that
+		// does not exist yet), so every read and write below is to that file.
+		QVERIFY(m_config.isValid());
+		ConfigManager::inst()->loadConfigFile(m_config.filePath(QStringLiteral("zene-test-config.xml")));
 		QVERIFY(run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), 2}, {QStringLiteral("scenes"), 3}}).ok);
 		for (const QJsonObject& cell : {audioCell(0, 0), audioCell(1, 1)}) { QVERIFY(run(QStringLiteral("session.set_slot"), cell).ok); }
 	}
@@ -147,6 +180,20 @@ private slots:
 		QCOMPARE(run(QStringLiteral("session.set_playlist"), {{QStringLiteral("scenes"), QJsonArray{9}}}).errorKind, ControlErrorKind::InvalidArgs);
 	}
 
+	//! An explicit negative 'bars' is not a duration: it is refused and no chain is written (cluster 2981).
+	void aNegativePlaylistLengthIsRefused()
+	{
+		const ControlResult negative = run(QStringLiteral("session.set_playlist"), {{QStringLiteral("scenes"), QJsonArray{0, 1}}, {QStringLiteral("bars"), -1}});
+		QVERIFY(!negative.ok);
+		QCOMPARE(negative.errorKind, ControlErrorKind::InvalidArgs);
+		const SessionModel& model = Engine::getSong()->sessionModel();
+		QVERIFY(model.scene(0).followActions().empty());
+		QVERIFY(model.scene(1).followActions().empty());
+		// A left-out 'bars' still links the chain to the row's length.
+		QVERIFY(run(QStringLiteral("session.set_playlist"), {{QStringLiteral("scenes"), QJsonArray{0, 1}}}).ok);
+		QVERIFY(model.scene(0).followActions().front().linked);
+	}
+
 	void theSetlistIsAPreference()
 	{
 		QVERIFY(run(QStringLiteral("session.setlist"), {{QStringLiteral("items"), QJsonArray{QStringLiteral("/tmp/a.mmpz"), QStringLiteral("/tmp/b.mmpz")}}}).ok);
@@ -154,6 +201,21 @@ private slots:
 		QVERIFY(run(QStringLiteral("control.undo")).ok);
 		QVERIFY(run(QStringLiteral("session.setlist")).result.value(QStringLiteral("items")).toArray().isEmpty());
 		QCOMPARE(run(QStringLiteral("session.setlist_go")).errorKind, ControlErrorKind::NotFound);
+	}
+
+	//! A non-array 'items' (or a non-string entry) is refused before the handler runs, and the stored setlist is kept.
+	void aNonArraySetlistIsRefusedAndKeepsTheList()
+	{
+		QVERIFY(run(QStringLiteral("session.setlist"), {{QStringLiteral("items"), QJsonArray{QStringLiteral("/tmp/a.mmpz")}}}).ok);
+		const ControlResult notArray = run(QStringLiteral("session.setlist"), {{QStringLiteral("items"), QStringLiteral("project.mmp")}});
+		QCOMPARE(notArray.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY(notArray.errorMessage.contains(QStringLiteral("items")));
+		const ControlResult notString = run(QStringLiteral("session.setlist"), {{QStringLiteral("items"), QJsonArray{1}}});
+		QCOMPARE(notString.errorKind, ControlErrorKind::InvalidArgs);
+		const QJsonArray kept = run(QStringLiteral("session.setlist")).result.value(QStringLiteral("items")).toArray();
+		QCOMPARE(kept.size(), 1);
+		QCOMPARE(kept.at(0).toString(), QStringLiteral("/tmp/a.mmpz"));
+		QVERIFY(run(QStringLiteral("session.setlist"), {{QStringLiteral("items"), QJsonArray{}}}).ok);  // leave the preference empty
 	}
 
 	void aMarkerRunsItsActionWhenCrossed()
@@ -270,6 +332,30 @@ private slots:
 		Engine::getSong()->sessionScheduler().reset();
 	}
 
+	//! cluster new-p17-32: the grid is its own model, so a folder column past its tracks addresses no cell. The
+	//! launch is refused like every other out-of-grid column, not answered with success and nothing launched.
+	void aGroupOutsideTheGridIsRefused()
+	{
+		Song* song = Engine::getSong();
+		const int column = static_cast<int>(song->tracks().size());
+		auto* folder = static_cast<TrackFolder*>(Track::create(Track::Type::Folder, song));
+		Track* inside = Track::create(Track::Type::Sample, song);
+		QVERIFY(folder != nullptr && inside != nullptr);
+		inside->setParentFolder(folder);
+		QVERIFY(run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), column}, {QStringLiteral("scenes"), 3}}).ok);
+		QCOMPARE(run(QStringLiteral("session.launch_group"), {{QStringLiteral("track"), column}, {QStringLiteral("scene"), 0}}).errorKind,
+			ControlErrorKind::InvalidArgs);
+		// Growing the grid back makes the same folder launch again: the refusal is about the address alone.
+		QVERIFY(run(QStringLiteral("session.set_grid"), {{QStringLiteral("tracks"), column + 2}, {QStringLiteral("scenes"), 3}}).ok);
+		QVERIFY(run(QStringLiteral("session.set_slot"), audioCell(column + 1, 0)).ok);
+		const ControlResult launched = run(QStringLiteral("session.launch_group"), {{QStringLiteral("track"), column}, {QStringLiteral("scene"), 0}});
+		QVERIFY2(launched.ok, qPrintable(launched.errorMessage));
+		const QJsonArray launchedColumns = launched.result.value(QStringLiteral("launched")).toArray();
+		QCOMPARE(launchedColumns.size(), 1);
+		QCOMPARE(launchedColumns.first().toInt(), column + 1);
+		song->sessionScheduler().reset();
+	}
+
 	//! WF-071: setlist_go opens the entry as project.open does and remembers where the set stands. Last: it replaces the song.
 	void theSetlistOpensItsProjects()
 	{
@@ -284,6 +370,64 @@ private slots:
 		QCOMPARE(Engine::getSong()->projectFileName(), path);
 		QCOMPARE(run(QStringLiteral("session.setlist")).result.value(QStringLiteral("index")).toInt(), 0);
 		QCOMPARE(run(QStringLiteral("session.setlist_go"), {{QStringLiteral("to"), QStringLiteral("4")}}).errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY(run(QStringLiteral("session.setlist"), {{QStringLiteral("items"), QJsonArray{}}}).ok);  // leave the preference empty
+	}
+
+	//! BUG 13 (cluster new-p11-51): a step past either end of the setlist is clamped onto the entry already
+	//! open, so it reports success for a project that did not change. Past an end there is no entry to open,
+	//! which is what Perform mode's two buttons and the grid's Next/Previous Song already assume
+	//! (PerformView::stepSong, SessionGridMenus::addSongStep): the step is refused, and the set, the index and
+	//! the open project stay as they were.
+	void aSetlistStepPastEitherEndIsRefused()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString first = dir.filePath(QStringLiteral("first.mmp"));
+		const QString second = dir.filePath(QStringLiteral("second.mmp"));
+		QVERIFY(Engine::getSong()->saveProjectFile(first));
+		QVERIFY(Engine::getSong()->saveProjectFile(second));
+		QVERIFY(run(QStringLiteral("session.setlist"), {{QStringLiteral("items"), QJsonArray{first, second}}}).ok);
+		// 'next' walks the set: the first entry, then the second.
+		const ControlResult openedFirst = run(QStringLiteral("session.setlist_go"));  // the default is next
+		QVERIFY2(openedFirst.ok, qPrintable(openedFirst.errorMessage));
+		QCOMPARE(setlistIndex(), 0);
+		QCOMPARE(Engine::getSong()->projectFileName(), first);
+		QVERIFY2(run(QStringLiteral("session.setlist_go")).ok, "next opens the second entry");
+		QCOMPARE(setlistIndex(), 1);
+		QCOMPARE(Engine::getSong()->projectFileName(), second);
+		// The reported bug: on the last entry 'next' reopened the second project and said it worked.
+		const ControlResult atTheLast = run(QStringLiteral("session.setlist_go"));
+		QVERIFY2(!atTheLast.ok, "'next' on the last entry must not report success");
+		QCOMPARE(atTheLast.errorKind, ControlErrorKind::Refused);
+		QVERIFY2(atTheLast.errorMessage.contains(QStringLiteral("next")), qPrintable(atTheLast.errorMessage));
+		QCOMPARE(setlistIndex(), 1);
+		QCOMPARE(Engine::getSong()->projectFileName(), second);
+		// The same at the other end: 'previous' back to the first opens it, and one more 'previous' is refused.
+		QVERIFY2(run(QStringLiteral("session.setlist_go"), {{QStringLiteral("to"), QStringLiteral("previous")}}).ok,
+			"previous opens the first entry");
+		QCOMPARE(setlistIndex(), 0);
+		QCOMPARE(Engine::getSong()->projectFileName(), first);
+		const ControlResult atTheFirst = run(QStringLiteral("session.setlist_go"), {{QStringLiteral("to"), QStringLiteral("previous")}});
+		QVERIFY2(!atTheFirst.ok, "'previous' on the first entry must not reopen it");
+		QCOMPARE(atTheFirst.errorKind, ControlErrorKind::Refused);
+		QVERIFY2(atTheFirst.errorMessage.contains(QStringLiteral("previous")), qPrintable(atTheFirst.errorMessage));
+		QCOMPARE(setlistIndex(), 0);
+		QCOMPARE(Engine::getSong()->projectFileName(), first);
+		// A set that has not started has nothing before its first entry either: a new list resets the index.
+		QVERIFY(run(QStringLiteral("session.setlist"), {{QStringLiteral("items"), QJsonArray{first, second}}}).ok);
+		QCOMPARE(setlistIndex(), -1);
+		const ControlResult beforeTheFirst = run(QStringLiteral("session.setlist_go"), {{QStringLiteral("to"), QStringLiteral("previous")}});
+		QVERIFY2(!beforeTheFirst.ok, "a set that has not started has no previous entry to open");
+		QCOMPARE(beforeTheFirst.errorKind, ControlErrorKind::Refused);
+		QCOMPARE(setlistIndex(), -1);
+		// A name or an index that is not there is still a bad argument, not the end of the set.
+		QCOMPARE(run(QStringLiteral("session.setlist_go"), {{QStringLiteral("to"), QStringLiteral("2")}}).errorKind, ControlErrorKind::InvalidArgs);
+		QCOMPARE(run(QStringLiteral("session.setlist_go"), {{QStringLiteral("to"), QStringLiteral("sideways")}}).errorKind, ControlErrorKind::InvalidArgs);
+		// A one-entry set: 'next' opens it, and the step past it is refused rather than reopening it.
+		QVERIFY(run(QStringLiteral("session.setlist"), {{QStringLiteral("items"), QJsonArray{first}}}).ok);
+		QVERIFY2(run(QStringLiteral("session.setlist_go")).ok, "next opens the only entry");
+		QCOMPARE(Engine::getSong()->projectFileName(), first);
+		QCOMPARE(run(QStringLiteral("session.setlist_go")).errorKind, ControlErrorKind::Refused);
 		QVERIFY(run(QStringLiteral("session.setlist"), {{QStringLiteral("items"), QJsonArray{}}}).ok);  // leave the preference empty
 	}
 
@@ -316,6 +460,42 @@ private slots:
 		QTRY_COMPARE_WITH_TIMEOUT(song->sessionModel().globalLaunchQuantisation(), LaunchQuantisation::Bar, 1000);
 		song->stop();
 		QVERIFY(run(QStringLiteral("marker.remove"), {{QStringLiteral("marker"), marker}}).ok);
+	}
+
+	/*! Cluster 1247: the setlist is a preference, so every write of it - the command, its undo and its redo, and
+	 *  the index setlist_go advances - must reach the CONFIG FILE, the store a restart reads back, and not only
+	 *  the manager's in-memory map. Last: setlist_go opens a project and replaces the song. */
+	void theSetlistReachesTheConfigFile()
+	{
+		const QString configFile = m_config.filePath(QStringLiteral("zene-test-config.xml"));
+		const QString first = QStringLiteral("/tmp/setlist-first.mmpz");
+		const QString second = QStringLiteral("/tmp/setlist-second.mmpz");
+		const QJsonArray one{first};
+		const QJsonArray both{first, second};
+		const auto itemsOnDisk = [&configFile] { return setlistInConfigFile(configFile).value(QStringLiteral("items")).toArray(); };
+
+		QVERIFY(run(QStringLiteral("session.setlist"), {{QStringLiteral("items"), one}}).ok);
+		QCOMPARE(itemsOnDisk(), one);
+		QVERIFY(run(QStringLiteral("session.setlist"), {{QStringLiteral("items"), both}}).ok);
+		QCOMPARE(itemsOnDisk(), both);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);  // the undo callback writes the config file too
+		QCOMPARE(itemsOnDisk(), one);
+		QVERIFY(run(QStringLiteral("control.redo")).ok);
+		QCOMPARE(itemsOnDisk(), both);
+
+		// setlist_go: the entry it opened is the one the file remembers for the next start. The open saved the
+		// config file itself, so a store that does not save leaves the index it had before the open here.
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString project = dir.filePath(QStringLiteral("setlist-entry.mmp"));
+		QVERIFY(Engine::getSong()->saveProjectFile(project));
+		QVERIFY(run(QStringLiteral("session.setlist"), {{QStringLiteral("items"), QJsonArray{project}}}).ok);
+		QCOMPARE(itemsOnDisk(), QJsonArray{project});
+		QCOMPARE(setlistInConfigFile(configFile).value(QStringLiteral("index")).toInt(-1), -1);
+		const ControlResult went = run(QStringLiteral("session.setlist_go"));
+		QVERIFY2(went.ok, qPrintable(went.errorMessage));
+		QCOMPARE(went.result.value(QStringLiteral("index")).toInt(), 0);
+		QCOMPARE(setlistInConfigFile(configFile).value(QStringLiteral("index")).toInt(-1), 0);
 	}
 };
 

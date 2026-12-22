@@ -45,6 +45,8 @@ class QTimer;
 namespace lmms
 {
 
+class ProjectJournal;
+
 //! One queued job: a render of a project file, or a conversion of an audio file.
 struct LMMS_EXPORT RenderJob
 {
@@ -64,8 +66,14 @@ struct LMMS_EXPORT RenderJob
 	//! A render's export settings as in force when it was queued (RenderQueue::add): a preset applied while
 	//! it waits is the next job's, not this one's.
 	ControlExportPreset settings;
+	//! The options this render was queued with, over the preset's (render.queue_add; already checked against `format`).
+	QJsonObject options;
 	State state = State::Queued;
+	//! The status the job's child process reported (QProcess::exitCode); 0 until one ends.
 	int exitCode = 0;
+	//! What a job that ends without a process of its own records: one cancelled before it started, and a
+	//! conversion, whose work is a worker of this process. Not 0, which is a process's code for success.
+	static constexpr int NoProcessExitCode = -1;
 	QString error;
 	QString operation;
 	QJsonObject commandArgs;
@@ -127,6 +135,25 @@ public:
 	const RenderJob* job(int id) const;
 	//! Decode @a job's source and write it as @a job asks; empty on success, else the reason.
 	static QString convert(const RenderJob& job);
+	/*! Undoes a finished bounce's install on @a prepared: the journal edit first when one was opened,
+	 *  then the files. Returns the reason the previous output could not be put back - naming the
+	 *  backup that still holds it - or empty when it is back or there was none; applyFinishedBounce
+	 *  appends it to the job's error, and @a prepared is the job's own value so that path survives. */
+	static QString rollbackBouncedEdit(BounceInPlace::PreparedRender* prepared, ProjectJournal* journal,
+			quint64 serialBefore);
+
+	//! Test-only: observe the thread that reads a finished job's output (RenderQueue.cpp: reportOf), right
+	//! before it scans the file. Nothing is waited for - the probe records where it ran, so a test can tell
+	//! the control thread from a worker without a sleep or a schedule race.
+	using ReportProbe = void (*)();
+	static void setReportProbeForTesting(ReportProbe probe);
+
+	//! The clock (milliseconds since the epoch) that names a session snapshot taken for a queued render.
+	//! Test-only seam: a test installs a fixed clock so two snapshots are taken "in the same millisecond"
+	//! without any timing; nullptr (the default) is the real clock.
+	using SnapshotClock = qint64 (*)();
+	static void setSnapshotClockForTesting(SnapshotClock clock);
+	static qint64 snapshotClockMs();
 
 private:
 	RenderQueue() = default;
@@ -140,12 +167,16 @@ private:
 	void clearBounceProcess();
 	void runConvert(RenderJob& job);
 	void finish(const TaskToken& token, int id, bool ok, int exitCode, const QString& error);
+	//! Read a finished job's report on a worker and post it back; the job ends when it is in place.
+	void beginReport(RenderJob& job);
+	void applyReport(int id, const QJsonObject& report);
+	void endProcess(int id);
 	void bounceProcessEnded(int id, bool ok, int exitCode, const QString& error);
 	void beginBounceFinalization(int id);
 	void finishBounce(int id, BounceInPlace::PreparedRender prepared, BounceInPlace::Result rendered,
 		const QString& error);
-	bool applyFinishedBounce(RenderJob& job, BounceInPlace::PreparedRender* prepared,
-		const BounceInPlace::Result& rendered, QJsonObject* applied, QString* error);
+	bool applyFinishedBounce(RenderJob& job, const BounceInPlace::Result& rendered, QJsonObject* applied,
+		QString* error);
 	void failBounce(RenderJob& job, int id, const QString& error);
 	void finishBounceJob(RenderJob& job, RenderJob::State state, const QString& error);
 	void cancelQueued(RenderJob& job);

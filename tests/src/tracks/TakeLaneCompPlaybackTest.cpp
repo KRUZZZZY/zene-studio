@@ -37,15 +37,20 @@
  */
 
 #include <QtTest>
+#include <QDomDocument>
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <memory>
+#include <thread>
 #include <utility>
 #include <vector>
 
 #include "../core/AllocationProbe.h"
+#include "ArrangementEdits.h"
 #include "AudioDevice.h"
 #include "AudioEngine.h"
 #include "Engine.h"
@@ -58,6 +63,7 @@
 #include "SampleClip.h"
 #include "SamplePlayHandle.h"
 #include "SampleTrack.h"
+#include "SampleWindow.h"
 #include "RealtimeScope.h"
 #include "Song.h"
 #include "TakeLane.h"
@@ -68,11 +74,11 @@ using namespace lmms;
 namespace
 {
 
-SampleClip* makeTake(SampleTrack& track, int rate, float level, int lane)
+SampleClip* makeTake(SampleTrack& track, int rate, float level, int lane, int seconds = 2)
 {
 	auto* clip = dynamic_cast<SampleClip*>(track.createClip(TimePos(0)));
 	Q_ASSERT(clip != nullptr);
-	std::vector<SampleFrame> data(static_cast<std::size_t>(2 * rate), SampleFrame(level, level));
+	std::vector<SampleFrame> data(static_cast<std::size_t>(seconds * rate), SampleFrame(level, level));
 	clip->setSampleBuffer(std::make_shared<SampleBuffer>(data.data(), data.size(), rate));
 	clip->setLaneIndex(lane);
 	return clip;
@@ -135,6 +141,47 @@ QList<int> playFrom(InstrumentTrack* track, int tick)
 	song->stop();
 	for (int period = 0; period < 64 && !noteKeys(track).isEmpty(); ++period) { Engine::audioEngine()->renderNextPeriod(); }
 	return keys;
+}
+
+//! Cluster new-p12-220: a composite as wide as the authoring paths allow - @a laneCount lanes over
+//! @a segmentCount one-tick segments that cycle the lanes before the last one, whose ONLY segment is the
+//! final one. Nothing merges (neighbouring segments take different lanes), so the composite keeps every
+//! segment, and the last lane is the ordered scan's worst case: it is named by the final segment only.
+void buildWideComposite(TakeLaneModel& comp, int laneCount, int segmentCount)
+{
+	for (int lane = 0; lane < laneCount; ++lane) { QVERIFY(comp.addLane() >= 0); }
+	for (int i = 0; i < segmentCount; ++i)
+	{
+		const int lane = i + 1 < segmentCount ? i % (laneCount - 1) : laneCount - 1;
+		QVERIFY2(comp.selectSegment(i, i + 1, lane),
+			qPrintable(QStringLiteral("the composite refused span %1 on lane %2").arg(i).arg(lane)));
+	}
+}
+
+//! The answer the render path used to compute: walk the composite and stop at the first segment naming
+//! @a laneIndex. The reference this cluster's index has to agree with.
+bool orderedScanNamesLane(const TakeLaneModel& comp, int laneIndex)
+{
+	for (const TakeLaneSegment& seg : comp.segments())
+	{
+		if (seg.laneIndex == laneIndex) { return true; }
+	}
+	return false;
+}
+
+//! Every lane index the model can be asked about (including ones it never handed out) answers exactly
+//! as the ordered scan does.
+void verifyLookupMatchesScan(const TakeLaneModel& comp, int laneCount)
+{
+	for (int lane = -1; lane <= laneCount + 1; ++lane)
+	{
+		int probes = 0;
+		const bool named = comp.laneInComposite(lane, &probes);
+		QVERIFY2(named == orderedScanNamesLane(comp, lane),
+			qPrintable(QStringLiteral("laneInComposite(%1) answers %2, the composite names it %3")
+				.arg(lane).arg(named).arg(!named)));
+		QVERIFY(probes >= 0);
+	}
 }
 } // namespace
 
@@ -209,6 +256,52 @@ private slots:
 		QVERIFY2(meanLevel(render(first), 256, a.size() - 256) > 0.4999, "stopping the audition did not bring the comp back");
 	}
 
+	//! Cluster new-p15-196: a take-lane edit cannot run while a render period owns the model.
+	//! AudioEngine::renderNextPeriod() holds the change lock for the whole period, and
+	//! SampleTrack::play() iterates takeLanes().segments() under it (namedByComposite), so an edit
+	//! that did not take that lock could reallocate the segment vector under the audio thread.
+	//! The writer is a second thread; modelChangeWaiters() is the seam that reports it reached
+	//! requestChangeInModel(), so no sleep or timing decides the outcome (the deadline only turns a
+	//! missing lock into a failure instead of a hang).
+	void compositeEditsWaitForTheEngineChangeLock()
+	{
+		auto* track = dynamic_cast<SampleTrack*>(Track::create(Track::Type::Sample, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		TakeLaneModel& comp = track->takeLanes();
+		QVERIFY(comp.addLane() >= 0);
+		AudioEngine* engine = Engine::audioEngine();
+		QVERIFY(engine != nullptr);
+
+		std::atomic<bool> edited{false};
+		bool reachedLock = false;
+		bool stillBlocked = false;
+		bool unchangedUnderLock = false;
+		std::thread writer;
+		{
+			// What renderNextPeriod() holds while SampleTrack::play() walks the composite.
+			const auto renderPeriod = engine->requestChangesGuard();
+			writer = std::thread([&comp, &edited] {
+				comp.selectSegment(0, 96, 0);
+				edited.store(true, std::memory_order_release);
+			});
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+			while (engine->modelChangeWaiters() == 0 && !edited.load(std::memory_order_acquire)
+				&& std::chrono::steady_clock::now() < deadline)
+			{
+			}
+			reachedLock = engine->modelChangeWaiters() == 1;
+			stillBlocked = !edited.load(std::memory_order_acquire);
+			unchangedUnderLock = comp.segments().empty();
+		}
+		writer.join();
+		QVERIFY2(reachedLock, "a take-lane edit never asked for the audio engine's change lock");
+		QVERIFY2(stillBlocked, "a take-lane edit completed while a render period owned the model");
+		QVERIFY2(unchangedUnderLock, "the composite changed while a render period owned the model");
+		QVERIFY(edited.load(std::memory_order_acquire));
+		QCOMPARE(static_cast<int>(comp.segments().size()), 1);
+		delete track;
+	}
+
 	//! No composite, no gate: the same clip renders byte-for-byte alike on a track with no
 	//! lanes and on one whose lanes exist but select nothing (and nothing is auditioned).
 	void aTrackWithNoCompositeRendersUnchanged()
@@ -225,6 +318,117 @@ private slots:
 			QVERIFY(withLanes[i][0] == plain[i][0] && withLanes[i][1] == plain[i][1]);
 		}
 		QVERIFY(std::fabs(meanLevel(plain, 256, plain.size() / 2) - 0.5) < 1e-6);
+	}
+
+	//! Cluster new-p14-278, the finding's own case: a MUTED take whose lane the composite names
+	//! SOMEWHERE is admitted to the pass by SampleTrack::play (src/tracks/SampleTrack.cpp:281,
+	//! namedByComposite :116-123), and the report claimed such a take then sounds over its WHOLE
+	//! window, including the span the comp gives to another lane. It does not: the handle the
+	//! schedule builds (:304) gates itself to the composite's spans for its own lane
+	//! (SamplePlayHandle::snapshotComp src/core/SamplePlayHandle.cpp:350-403, applyComp :406-430,
+	//! run by play() at :655-658), so the take is silent wherever the comp does not select it.
+	//! And a muted take whose lane NO segment names is not scheduled at all: the admission is not
+	//! "any lane mentioned".
+	void aMutedTakeSoundsOnlyWhereTheCompositeSelectsItsLane()
+	{
+		SampleTrack track(Engine::getSong());
+		SampleClip* take = makeTake(track, m_rate, 0.5f, 1);
+		TakeLaneModel& comp = track.takeLanes();
+		comp.addLane(); comp.addLane();
+		const int length = take->length().getTicks();
+		const int third = length / 3;
+		QVERIFY(third > 0);
+		// A gapless comp: the base lane everywhere, the take's OWN lane only in the middle third.
+		QVERIFY(comp.selectSegment(0, length, 0));
+		QVERIFY(comp.selectSegment(third, 2 * third, 1));
+		QCOMPARE(comp.segments().size(), std::size_t{3});
+		take->setMuted(true);
+		QVERIFY(take->isMuted());
+
+		// The schedule DOES admit the muted take: the composite names its lane somewhere. This is the
+		// pass predicate the report points at (SampleTrack::play, src/tracks/SampleTrack.cpp:305-318).
+		const f_cnt_t frames = Engine::audioEngine()->framesPerPeriod();
+		QVERIFY2(track.play(TimePos(0), frames, 0, -1),
+			"a muted take the composite selects must be scheduled");
+		track.updateClips();
+
+		// What that handle renders: the same construction the schedule makes
+		// (SampleTrack.cpp:270-275), so the gate is measured over the clip's WHOLE window.
+		std::vector<SampleFrame> out;
+		std::vector<SampleFrame> buffer(512);
+		{
+			SamplePlayHandle handle(take, take->sampleWindow());
+			const auto total = static_cast<int>(handle.totalFrames());
+			for (int guard = 0; static_cast<int>(handle.framesDone()) < total && guard < total / 512 + 16; ++guard)
+			{
+				std::fill(buffer.begin(), buffer.end(), SampleFrame(0.0f, 0.0f));
+				handle.play(std::span<SampleFrame>(buffer));
+				out.insert(out.end(), buffer.begin(), buffer.end());
+			}
+			out.resize(static_cast<std::size_t>(total));
+		}
+
+		const auto at = [this](int ticks) { return static_cast<std::size_t>(std::llround(ticks * Engine::framesPerTick(m_rate))); };
+		const std::size_t guard = 512;  // clear of the 64-frame comp ramp at each run's edges
+		QVERIFY(at(third) > guard && at(2 * third) > at(third) + 2 * guard && at(2 * third) + guard < out.size());
+		const double comped = meanLevel(out, at(third) + guard, at(2 * third) - guard);
+		const double before = meanLevel(out, guard, at(third) - guard);
+		const double after = meanLevel(out, at(2 * third) + guard, out.size() - guard);
+		std::printf("MUTED_COMP_EVIDENCE comped[third,2third)=%.4f before=%.4f after=%.4f\n", comped, before, after);
+		QVERIFY2(std::fabs(comped - 0.5) < 1e-4, "the take must sound where the comp selects its lane");
+		QVERIFY2(before == 0.0, qPrintable(QStringLiteral("the muted take plays outside its comped span: %1").arg(before)));
+		QVERIFY2(after == 0.0, qPrintable(QStringLiteral("the muted take plays past its comped span: %1").arg(after)));
+
+		// The other half of the admission rule: no segment names the take's lane, so it is not scheduled.
+		SampleTrack unnamedTrack(Engine::getSong());
+		SampleClip* unnamed = makeTake(unnamedTrack, m_rate, 0.5f, 1);
+		TakeLaneModel& baseOnly = unnamedTrack.takeLanes();
+		baseOnly.addLane(); baseOnly.addLane();
+		QVERIFY(baseOnly.selectSegment(0, unnamed->length().getTicks(), 0));
+		unnamed->setMuted(true);
+		QVERIFY2(!unnamedTrack.play(TimePos(0), frames, 0, -1),
+			"a muted take no segment names must not be scheduled");
+		for (PlayHandle* handle : Engine::audioEngine()->playHandles())
+		{
+			auto* sampleHandle = dynamic_cast<SamplePlayHandle*>(handle);
+			QVERIFY2(sampleHandle == nullptr || !sampleHandle->isFromTrack(&unnamedTrack),
+				"a muted take no segment names got a play handle");
+		}
+	}
+
+	//! The finding's second half: with a composite active the pass predicate admits EVERY clip of a
+	//! take group (activeTakeForPlayback, src/tracks/SampleTrack.cpp:126-130), selected or not. Such
+	//! a group member is scheduled - and renders SILENCE, not its own window, because its lane has no
+	//! span in the composite (SamplePlayHandle::snapshotComp leaves m_compSpanCount at 0 for it).
+	void aGroupMemberTheCompositeDoesNotSelectRendersSilence()
+	{
+		SampleTrack track(Engine::getSong());
+		SampleClip* selected = makeTake(track, m_rate, 0.5f, 0);
+		SampleClip* unselected = makeTake(track, m_rate, 0.25f, 1);
+		const int groupId = selected->id();
+		selected->setTakeGroupId(groupId);
+		unselected->setTakeGroupId(groupId);
+		TakeLaneModel& comp = track.takeLanes();
+		comp.addLane(); comp.addLane();
+		QVERIFY(comp.recordTake(groupId, 0, track.getClips()));
+		QVERIFY(comp.recordTake(groupId, 1, track.getClips()));
+		QVERIFY(comp.selectSegment(0, selected->length().getTicks(), 0));
+		QCOMPARE(comp.segments().size(), std::size_t{1});
+
+		const f_cnt_t frames = Engine::audioEngine()->framesPerPeriod();
+		QVERIFY(track.play(TimePos(0), frames, 0, -1));
+		// Both passes of the group were scheduled: the comp, not the group choice, decides here.
+		QVERIFY2(selected->isPlaying() && unselected->isPlaying(),
+			"the composite must admit every member of the group");
+		track.updateClips();
+
+		const std::vector<SampleFrame> chosen = render(selected);
+		const std::vector<SampleFrame> unchosen = render(unselected);
+		QCOMPARE(chosen.size(), unchosen.size());
+		std::printf("GROUP_COMP_EVIDENCE selected=%.4f unselected=%.4f\n",
+			meanLevel(chosen, 256, chosen.size() - 256), meanLevel(unchosen, 0, unchosen.size()));
+		QVERIFY(std::fabs(meanLevel(chosen, 256, chosen.size() - 256) - 0.5) < 1e-6);
+		QCOMPARE(meanLevel(unchosen, 0, unchosen.size()), 0.0);
 	}
 
 	//! A clip assigned to group zero obeys the active-take gate; ordinary clips remain ungated.
@@ -420,6 +624,124 @@ private slots:
 		QCOMPARE(removeComp.segments().size(), std::size_t{257});
 	}
 
+	//! Cluster new-p14-332: the project loader keeps a composite with more than MaxCompositeSpansPerLane spans
+	//! on one lane (legacy projects must load unchanged), but the play handle snapshots at most that many
+	//! per lane, so the 257th selected span of a loaded project was silent. 513 alternating parts loaded
+	//! through loadSettings: the first, the 256th and the 257th lane-0 span must all sound.
+	void everySpanOfALoadedOverBudgetCompositeSounds()
+	{
+		SampleTrack track(Engine::getSong());
+		SampleClip* take = makeTake(track, m_rate, 0.5f, 0, 20);
+		makeTake(track, m_rate, 0.25f, 1, 20);
+		TakeLaneModel& comp = track.takeLanes();
+		const int part = 2;  // ticks: about 900 frames, well clear of 2 * guard + 16
+		QVERIFY(take->length().getTicks() >= 513 * part);
+
+		QDomDocument doc;
+		QDomElement element = doc.createElement(QStringLiteral("takelanes"));
+		doc.appendChild(element);
+		for (int index = 0; index < 2; ++index)
+		{
+			QDomElement lane = doc.createElement(QStringLiteral("z:lane"));
+			lane.setAttribute(QStringLiteral("index"), index);
+			element.appendChild(lane);
+		}
+		for (int i = 0; i < 513; ++i)
+		{
+			QDomElement segment = doc.createElement(QStringLiteral("z:segment"));
+			segment.setAttribute(QStringLiteral("begin"), i * part);
+			segment.setAttribute(QStringLiteral("end"), (i + 1) * part);
+			segment.setAttribute(QStringLiteral("lane"), i % 2);
+			element.appendChild(segment);
+		}
+		comp.loadSettings(element);
+		// The loader keeps every span on purpose: that is the contract.
+		QCOMPARE(comp.segments().size(), std::size_t{513});
+
+		const std::vector<SampleFrame> out = render(take);
+		const auto at = [this](int ticks) { return static_cast<std::size_t>(std::llround(ticks * Engine::framesPerTick(m_rate))); };
+		const std::size_t guard = 96;  // clear of the 64-frame comp ramp at both span edges
+		QVERIFY(at(part) > 2 * guard + 16);
+		QVERIFY(at(513 * part) <= out.size());
+		//! The level in the middle of the part numbered k, past both of its ramps.
+		const auto levelIn = [&](int k)
+		{ return meanLevel(out, at(k * part) + guard, at((k + 1) * part) - guard); };
+		std::printf("LOADED_SPAN_EVIDENCE span0=%.4f span510(256th)=%.4f span512(257th)=%.4f lane1(511)=%.4f\n",
+			levelIn(0), levelIn(510), levelIn(512), levelIn(511));
+		QVERIFY2(std::fabs(levelIn(0) - 0.5) < 1e-4, "the first lane-0 span of a loaded composite must sound");
+		QVERIFY2(std::fabs(levelIn(510) - 0.5) < 1e-4, "the 256th lane-0 span of a loaded composite must sound");
+		QVERIFY2(std::fabs(levelIn(512) - 0.5) < 1e-4,
+			"the 257th lane-0 span of a loaded composite was dropped by the play handle");
+		// The lane-1 part beside it stays silent for the lane-0 take.
+		QCOMPARE(levelIn(511), 0.0);
+	}
+
+	//! Cluster new-p8-211: rebuild() fills the span it is given with the base lane. A filled
+	//! gap that touches an existing base-lane segment is the SAME lane at the same slip, so
+	//! the two must be one span and one read; left as two, the play handle ramps out and back
+	//! in at their shared tick and the take audibly dips though its lane never changed.
+	void rebuildMergesFilledGapsIntoTheBaseLaneSoItDoesNotDip()
+	{
+		SampleTrack track(Engine::getSong());
+		SampleClip* take = makeTake(track, m_rate, 0.5f, 0);
+		TakeLaneModel& comp = track.takeLanes();
+		comp.addLane();
+		comp.addLane();
+		const int length = take->length().getTicks();
+		const int quarter = length / 4;
+		QVERIFY(quarter > 0);
+		// The base lane is selected up to Q; the alternate lane occupies [2Q, 3Q). Rebuilding
+		// over the whole clip fills [Q, 2Q) with the base lane, touching the base selection.
+		QVERIFY(comp.selectSegment(0, quarter, 0));
+		QVERIFY(comp.selectSegment(2 * quarter, 3 * quarter, 1));
+		const int rebuilt = comp.rebuild(0, length);
+
+		const std::vector<SampleFrame> out = render(take);
+		const auto at = [this](int ticks) { return static_cast<std::size_t>(std::llround(ticks * Engine::framesPerTick(m_rate))); };
+		const std::size_t guard = 128;  // clear of the 64-frame comp ramp at both span edges
+		QVERIFY(at(quarter) > guard && at(2 * quarter) > at(quarter) + 2 * guard && at(2 * quarter) + guard < out.size());
+		const double around = meanLevel(out, at(quarter) - guard, at(quarter) + guard);
+		std::printf("REBUILD_DIP_EVIDENCE at Q(=%d) %.4f\n", quarter, around);
+		QVERIFY2(std::fabs(around - 0.5) < 1e-4,
+			qPrintable(QStringLiteral("the base lane dips at the filled gap's shared edge: %1").arg(around)));
+
+		// The model's own invariant says so: [0, Q) and [Q, 2Q) are one base-lane span.
+		QCOMPARE(rebuilt, 3);
+		QCOMPARE(comp.segments().size(), std::size_t{3});
+		QCOMPARE(comp.segments().front().beginTick, 0);
+		QCOMPARE(comp.segments().front().endTick, 2 * quarter);
+	}
+
+	//! Cluster new-p8-211 round 3: two adjacent same-lane segments with DIFFERENT slips are a
+	//! seam in the take's read, not a lane switch. The gate must not ramp across their shared
+	//! boundary: the slip still changes what is read there, but the take itself is continuous.
+	void adjacentSameLaneDifferentSlipSegmentsDoNotDip()
+	{
+		SampleTrack track(Engine::getSong());
+		SampleClip* take = makeStepTake(track, m_rate);
+		TakeLaneModel& comp = track.takeLanes();
+		comp.addLane();
+		const int quarter = take->length().getTicks() / 4;
+		QVERIFY(quarter > 0);
+		// [0,2Q) reads the take 2Q ahead: the second (0.25) half. [2Q,4Q) reads it at its own
+		// place: the same 0.25 immediately after the boundary, so the audio level is continuous.
+		QVERIFY(comp.selectSegment(0, 2 * quarter, 0, 2 * quarter));
+		QVERIFY(comp.selectSegment(2 * quarter, 4 * quarter, 0, 0));
+		// Different slips are a seam in the read, not one span: the model keeps them apart.
+		QCOMPARE(comp.segments().size(), std::size_t{2});
+
+		const std::vector<SampleFrame> out = render(take);
+		const auto at = [this](int ticks) { return static_cast<std::size_t>(std::llround(ticks * Engine::framesPerTick(m_rate))); };
+		const std::size_t guard = 256;
+		QVERIFY(at(quarter) > guard && at(2 * quarter) > at(quarter) + 2 * guard && at(2 * quarter) + 128 < out.size());
+		const double slipped = meanLevel(out, guard, at(quarter) - guard);
+		const double atSeam = meanLevel(out, at(2 * quarter) - 128, at(2 * quarter) + 128);
+		std::printf("SLIP_SEAM_EVIDENCE slipped[0,Q)=%.4f seam(=%d)=%.4f\n", slipped, 2 * quarter, atSeam);
+		QVERIFY2(std::fabs(slipped - 0.25) < 1e-4, "the slipped segment must still read the take slipped");
+		QVERIFY2(std::fabs(atSeam - 0.25) < 1e-4,
+			qPrintable(QStringLiteral("the same-lane slip seam dips: %1").arg(atSeam)));
+	}
+
 	//! R3.3: a MIDI take is comped by note - the gate InstrumentTrack::play asks per note.
 	void midiNotesPlayWhereTheirLaneIsSelected()
 	{
@@ -496,6 +818,40 @@ private slots:
 		delete track;
 	}
 
+	//! Cluster new-p10-181: the composite switching A -> B -> A must put A's held value back on the
+	//! instrument: A's own "already sent" cache must not hide it after B moved the controller.
+	void controllerValueIsRestoredWhenTheCompReturnsToALane()
+	{
+		auto* track = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		QVERIFY(track->loadInstrument(QStringLiteral("tripleoscillator")) != nullptr);
+		auto* clipA = dynamic_cast<MidiClip*>(track->createClip(TimePos(0)));
+		auto* clipB = dynamic_cast<MidiClip*>(track->createClip(TimePos(0)));
+		QVERIFY(clipA != nullptr && clipB != nullptr);
+		for (MidiClip* clip : {clipA, clipB}) { clip->setAutoResize(false); clip->changeLength(TimePos(384)); }
+		clipA->setLaneIndex(0);
+		clipB->setLaneIndex(1);
+		clipA->setControllerPoints(ControllerKind::ControlChange, 7, {{0, 64}});
+		clipB->setControllerPoints(ControllerKind::ControlChange, 7, {{0, 100}});
+		TakeLaneModel& comp = track->takeLanes();
+		comp.addLane(); comp.addLane();
+		QVERIFY(comp.selectSegment(0, 96, 0));
+		QVERIFY(comp.selectSegment(96, 192, 1));
+		QVERIFY(comp.selectSegment(192, 384, 0));
+		MidiPort* port = track->midiPort();
+		port->setOutputChannel(6);
+		port->setMode(MidiPort::Mode::Output);
+		const quint64 written = port->outputEventsWritten();
+		const f_cnt_t frames = Engine::audioEngine()->framesPerPeriod();
+		track->play(TimePos(0), frames, 0, -1);    // A selected: A's 64 goes out
+		QCOMPARE(port->outputEventsWritten(), written + 1);
+		track->play(TimePos(96), frames, 0, -1);   // B selected: B's 100 goes out
+		QCOMPARE(port->outputEventsWritten(), written + 2);
+		track->play(TimePos(192), frames, 0, -1);  // A selected again: 64 must go out again
+		QCOMPARE(port->outputEventsWritten(), written + 3);
+		delete track;
+	}
+
 	//! Cluster 5080: the comp lookup follows the loop pass playing, not the note's first-pass position.
 	void loopedClipCompReadsThePassPlaying()
 	{
@@ -517,6 +873,177 @@ private slots:
 		QVERIFY2(playFrom(track, 240).isEmpty(),  // third pass: 240 is lane 1, so the lane-0 note must not play
 			"the comp was read at the note's first-pass position (48) instead of the pass playing (240)");
 		delete track;
+	}
+
+	//! Cluster new-p10-353: auditioning a lane with NO comp segments is a comp too - that
+	//! lane's takes sound whole, gated by applyComp over ONE run that spans the whole clip
+	//! (snapshotComp, src/core/SamplePlayHandle.cpp:355-372). A pass that begins in the MIDDLE
+	//! of the clip therefore begins inside that run and must play at unity: the 64-frame ramp
+	//! belongs to the run's edges, the clip's own start and end.
+	//! It faded in instead. snapshotClipEdits' early return (:265) asked only "no segments?"
+	//! and left m_envelopeStart 0, so applyComp (:408) measured the pass from the clip's first
+	//! frame and ramped its first CompRampFrames frames in as though playback had begun at the
+	//! clip's edge. The schedule's own predicate counts the audition as a comp
+	//! (src/tracks/SampleTrack.cpp:275), and so do snapshotComp, prefades::comped
+	//! (src/core/ClipPreFades.cpp:51) and audioloop::comped (src/core/ClipAudioLoop.cpp:48).
+	//! Measured against the same pass with no comp at all: the audition gate is unity inside
+	//! the run, so the two renders are bit-identical. The clip-start pass keeps its ramp.
+	void auditionPassStartingMidClipDoesNotFadeIn()
+	{
+		// The early return has to be reachable for this to be the finding's case: the automatic
+		// fade off (ED-177, its default 0 ms). A non-zero fade would mask the defect, not fix it.
+		QCOMPARE(arrangement::autoFadeMs(), 0);
+		SampleTrack track(Engine::getSong());
+		SampleClip* take = makeTake(track, m_rate, 0.5f, 0);
+		TakeLaneModel& comp = track.takeLanes();
+		QVERIFY(comp.addLane() >= 0);
+		QCOMPARE(static_cast<int>(comp.segments().size()), 0);  // audition only - nothing is comped
+		const SampleWindow own = take->sampleWindow();
+		const SampleWindow mid{static_cast<f_cnt_t>(own.sourceIn + own.length() / 2), own.sourceOut};
+		QVERIFY(mid.length() > 512);
+
+		const auto firstPeriod = [](SampleClip* clip, const SampleWindow& window) {
+			SamplePlayHandle handle(clip, window);
+			std::array<SampleFrame, 512> period{};
+			handle.play(std::span<SampleFrame>(period));
+			return period;
+		};
+
+		comp.setAuditionLane(-1);
+		const std::array<SampleFrame, 512> ungatedMid = firstPeriod(take, mid);
+		const std::array<SampleFrame, 512> ungatedStart = firstPeriod(take, own);
+		comp.setAuditionLane(0);
+		const std::array<SampleFrame, 512> auditionedMid = firstPeriod(take, mid);
+		const std::array<SampleFrame, 512> auditionedStart = firstPeriod(take, own);
+
+		std::printf("AUDITION_MIDCLIP_EVIDENCE mid: ungated[0]=%.6f auditioned[0]=%.6f auditioned[63]=%.6f "
+			"auditioned[64]=%.6f start: ungated[0]=%.6f auditioned[0]=%.6f auditioned[64]=%.6f\n",
+			ungatedMid[0][0], auditionedMid[0][0], auditionedMid[63][0], auditionedMid[64][0],
+			ungatedStart[0][0], auditionedStart[0][0], auditionedStart[64][0]);
+		QVERIFY2(ungatedMid[0][0] > 0.49f, "the reference pass is silent - the take did not render");
+		// The finding: a pass that began inside the auditioned lane's run is gated at unity.
+		for (std::size_t i = 0; i < auditionedMid.size(); ++i)
+		{
+			QVERIFY2(auditionedMid[i][0] == ungatedMid[i][0] && auditionedMid[i][1] == ungatedMid[i][1],
+				qPrintable(QStringLiteral("the audition gate altered frame %1 of a pass that began mid-clip: %2 vs %3")
+					.arg(i).arg(auditionedMid[i][0]).arg(ungatedMid[i][0])));
+		}
+		// And the ramp stays where the run begins: the fix must not drop the gate at the clip's edge.
+		QVERIFY2(auditionedStart[0][0] < 0.05f,
+			qPrintable(QStringLiteral("the audition no longer ramps at the clip's start: %1").arg(auditionedStart[0][0])));
+		QCOMPARE(auditionedStart[64][0], ungatedStart[64][0]);
+
+		// The sibling path: a comp with an explicit segment over the whole clip already took the
+		// offset before this fix (its segments made `comped` true), so its mid-clip pass is at
+		// unity too. The audition now agrees with it; the segmented path itself is unchanged.
+		comp.setAuditionLane(-1);
+		QVERIFY(comp.selectSegment(0, take->length().getTicks(), 0));
+		QCOMPARE(static_cast<int>(comp.segments().size()), 1);
+		const std::array<SampleFrame, 512> segmentedMid = firstPeriod(take, mid);
+		QVERIFY2(segmentedMid[0][0] > 0.49f,
+			qPrintable(QStringLiteral("a segmented comp fades in at a mid-clip start: %1").arg(segmentedMid[0][0])));
+	}
+
+	//! Cluster new-p12-220: the render callback's "is this take's lane comped" question must cost a
+	//! bounded number of steps. SampleTrack::play() used to answer it by walking every segment of the
+	//! composite, and the segment count has no fixed bound (a project load keeps every valid segment),
+	//! so the callback's work grew with the comp. TakeLaneModel::laneInComposite() answers it from the
+	//! published per-lane index: a binary search over the lanes the composite names, whatever the
+	//! segment count. No timing decides anything - the seam counts the lookup's steps.
+	void compositeLaneLookupStaysBounded()
+	{
+		SampleTrack track(Engine::getSong());
+		TakeLaneModel& comp = track.takeLanes();
+		buildWideComposite(comp, 32, 2048);
+		QCOMPARE(comp.segments().size(), std::size_t{2048});
+
+		// ceil(log2(32 distinct lanes)) = 5 steps; the walk took up to one step per segment.
+		constexpr int bound = 6;
+		int probes = 0;
+		QVERIFY2(comp.laneInComposite(31, &probes),
+			"the last lane of a wide composite is not reported as comped");
+		std::printf("COMP_LOOKUP_EVIDENCE segments=%zu last-lane probes=%d bound=%d\n",
+			comp.segments().size(), probes, bound);
+		QVERIFY2(probes <= bound, qPrintable(QStringLiteral(
+			"naming the last lane cost %1 lookup steps over %2 segments, bound %3")
+			.arg(probes).arg(comp.segments().size()).arg(bound)));
+
+		// A lane index the track never handed out is answered, not walked to the end for.
+		QVERIFY(!comp.laneInComposite(32, &probes));
+		QVERIFY2(probes <= bound, qPrintable(QStringLiteral(
+			"an absent lane cost %1 lookup steps, bound %2").arg(probes).arg(bound)));
+	}
+
+	//! The same bound on the path the finding names: SampleTrack::play() asks the model once per MUTED
+	//! clip it schedules (namedByComposite), and the counter stays under the lane bound with a
+	//! 2048-segment composite - while the take is still admitted, so the answer did not change.
+	void playbackAnswersTheCompositeInBoundedSteps()
+	{
+		SampleTrack track(Engine::getSong());
+		TakeLaneModel& comp = track.takeLanes();
+		buildWideComposite(comp, 32, 2048);
+		SampleClip* take = makeTake(track, m_rate, 0.5f, 31);
+		take->setMuted(true);
+		const f_cnt_t frames = Engine::audioEngine()->framesPerPeriod();
+		SampleTrack::resetCompositeLaneLookupProbes();
+		QVERIFY2(track.play(TimePos(0), frames, 0, -1),
+			"a muted take the composite names must still be scheduled");
+		const auto probes = SampleTrack::compositeLaneLookupProbes();
+		std::printf("COMP_LOOKUP_PATH_EVIDENCE segments=%zu scheduled-clip probes=%llu\n",
+			comp.segments().size(), static_cast<unsigned long long>(probes));
+		QVERIFY2(probes <= 6, qPrintable(QStringLiteral(
+			"scheduling one clip cost %1 lookup steps over %2 segments, bound 6")
+			.arg(probes).arg(comp.segments().size())));
+		track.updateClips();
+	}
+
+	//! The published index has to follow every write to the composite - a stale index would admit or
+	//! silence the wrong take, which is worse than the walk. Each edit is checked against the scan.
+	void theCompositeLaneIndexFollowsPaintAndRemoval()
+	{
+		SampleTrack track(Engine::getSong());
+		TakeLaneModel& comp = track.takeLanes();
+		for (int lane = 0; lane < 3; ++lane) { QVERIFY(comp.addLane() >= 0); }
+		QVERIFY(comp.selectSegment(0, 100, 0));
+		QVERIFY(comp.selectSegment(100, 200, 1));
+		verifyLookupMatchesScan(comp, 3);
+		QVERIFY(!comp.laneInComposite(2));
+
+		// Painting lane 2 over lane 1's range stops the composite naming lane 1 anywhere.
+		QVERIFY(comp.selectSegment(100, 200, 2));
+		verifyLookupMatchesScan(comp, 3);
+		QVERIFY(comp.laneInComposite(2));
+		QVERIFY2(!comp.laneInComposite(1), "a painted-over lane is still reported as comped");
+
+		// A removed lane's spans fall back to the base lane, and the index forgets the lane.
+		QVERIFY(comp.removeLane(2));
+		verifyLookupMatchesScan(comp, 3);
+		QVERIFY2(!comp.laneInComposite(2), "a removed lane is still reported as comped");
+	}
+
+	//! The remaining writers of the composite - rebuild(), a save/load round trip and clear() - leave
+	//! the index agreeing with the composite they wrote.
+	void theCompositeLaneIndexFollowsRebuildLoadAndClear()
+	{
+		SampleTrack track(Engine::getSong());
+		TakeLaneModel& comp = track.takeLanes();
+		for (int lane = 0; lane < 3; ++lane) { QVERIFY(comp.addLane() >= 0); }
+		QVERIFY(comp.selectSegment(150, 250, 2));
+		QVERIFY(comp.rebuild(0, 300) >= 0);
+		verifyLookupMatchesScan(comp, 3);
+
+		QDomDocument doc;
+		QDomElement element = doc.createElement(QStringLiteral("takelanes"));
+		doc.appendChild(element);
+		comp.saveSettings(doc, element);
+		TakeLaneModel reloaded;
+		reloaded.loadSettings(element);
+		verifyLookupMatchesScan(reloaded, 3);
+		QVERIFY(reloaded.laneInComposite(2));
+
+		reloaded.clear();
+		verifyLookupMatchesScan(reloaded, 3);
+		QVERIFY2(!reloaded.laneInComposite(2), "clear() left a lane in the published index");
 	}
 
 private:

@@ -22,8 +22,12 @@
  *
  */
 
+#include <QDebug>
 #include <QDomDocument>
 #include <QDomElement>
+
+#include <utility>
+#include <vector>
 
 #include "LinkedModelGroups.h"
 
@@ -78,15 +82,21 @@ void LinkedModelGroup::loadValues(const QDomElement &that)
 
 void LinkedModelGroup::addModel(AutomatableModel *model, const QString &name)
 {
+	// Models are keyed by name. A second model under a taken name cannot be stored, so it is
+	// refused before anything is connected or announced; otherwise its destruction would erase
+	// the first model from the group.
+	if(containsModel(name))
+	{
+		qWarning() << "LinkedModelGroup: refusing a second model named" << name;
+		return;
+	}
 	model->setObjectName(name);
-	m_models.emplace(std::string(name.toUtf8().data()), ModelInfo(name, model));
+	// the name the model is registered under; a later rename must not change it
+	const std::string key(name.toUtf8().data());
+	m_models.emplace(key, ModelInfo(name, model));
 	connect(model, &AutomatableModel::destroyed,
-				this, [this, model](jo_id_t){
-					if(containsModel(model->objectName()))
-					{
-						emit modelRemoved(model);
-						eraseModel(model->objectName());
-					}
+				this, [this, model, key](jo_id_t){
+					eraseRegisteredModel(key, model);
 				},
 				Qt::DirectConnection);
 
@@ -100,11 +110,19 @@ void LinkedModelGroup::addModel(AutomatableModel *model, const QString &name)
 
 void LinkedModelGroup::removeControl(AutomatableModel* mdl)
 {
-	if(containsModel(mdl->objectName()))
-	{
-		emit modelRemoved(mdl);
-		eraseModel(mdl->objectName());
-	}
+	eraseRegisteredModel(mdl->objectName().toStdString(), mdl);
+}
+
+
+
+
+void LinkedModelGroup::eraseRegisteredModel(const std::string& key, AutomatableModel* model)
+{
+	const auto itr = m_models.find(key);
+	if (itr == m_models.end() || itr->second.m_model != model) { return; }
+
+	emit modelRemoved(model);
+	m_models.erase(key);
 }
 
 
@@ -112,7 +130,12 @@ void LinkedModelGroup::removeControl(AutomatableModel* mdl)
 
 bool LinkedModelGroup::eraseModel(const QString& name)
 {
-	return m_models.erase(name.toStdString()) > 0;
+	const std::string key = name.toStdString();
+	const auto itr = m_models.find(key);
+	if (itr == m_models.end()) { return false; }
+
+	eraseRegisteredModel(key, itr->second.m_model);
+	return true;
 }
 
 
@@ -120,7 +143,16 @@ bool LinkedModelGroup::eraseModel(const QString& name)
 
 void LinkedModelGroup::clearModels()
 {
-	m_models.clear();
+	// Announce every removal before the entries go: a listener has no other way to learn
+	// about a model that left the group, and the destroyed-model callback cannot report a
+	// model the map no longer holds. The snapshot keeps a listener that registers or
+	// removes models during the announcements from invalidating the iteration, and keeps
+	// the models it registers: the clear drops what was registered when it was called.
+	std::vector<std::pair<std::string, AutomatableModel*>> registered;
+	registered.reserve(m_models.size());
+	for (const auto& [key, info] : m_models) { registered.emplace_back(key, info.m_model); }
+
+	for (const auto& [key, model] : registered) { eraseRegisteredModel(key, model); }
 }
 
 

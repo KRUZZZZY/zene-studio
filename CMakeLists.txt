@@ -22,6 +22,14 @@ enable_policy_if_exists(CMP0141) # MSVC debug information format flags are selec
 # Needed so `-Werror=dev` CI runners (CMake >= 3.31) do not turn the install()
 # DESTINATION normalization warning into a configure error (InstallHelpers.cmake).
 enable_policy_if_exists(CMP0177) # install() DESTINATION paths are normalized.
+# Asked about by CMake 4.5: the remote plug-in hosts are built as projects of their own.
+enable_policy_if_exists(CMP0225) # ExternalProject_Add() gives them an install prefix inside the build tree.
+
+# CMake 4.5's warning about include_directories(), add_definitions() and the like is off by default, but
+# `-Werror=dev` turns it on as an error. This project and its bundled ones use those commands throughout.
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 4.5)
+	cmake_diagnostic(SET CMD_NON_TARGET_DIRECTIVE IGNORE)
+endif()
 
 PROJECT(zene)
 
@@ -63,9 +71,9 @@ SET(PROJECT_EMAIL       "https://github.com/KRUZZZZY/zene-studio/issues")
 SET(PROJECT_DESCRIPTION "Zene Studio - free and open-source digital audio workstation")
 SET(PROJECT_COPYRIGHT   "2008-${PROJECT_YEAR} LMMS Developers, ${PROJECT_YEAR} Zene Studio contributors")
 SET(VERSION_MAJOR       "0")
-SET(VERSION_MINOR       "4")
-SET(VERSION_RELEASE     "1")
-SET(VERSION_STAGE       "alpha")
+SET(VERSION_MINOR       "5")
+SET(VERSION_RELEASE     "0")
+SET(VERSION_STAGE       "beta")
 SET(VERSION_BUILD       "")
 SET(VERSION             "${VERSION_MAJOR}.${VERSION_MINOR}.${VERSION_RELEASE}")
 IF(VERSION_STAGE)
@@ -151,6 +159,15 @@ option(WANT_ABLETON_LINK "Include Ableton Link session sync (vendored in src/3rd
 option(ZENE_TELEMETRY "Compile the opt-in telemetry client (OFF removes it and its networking code entirely)" ON)
 IF(ZENE_TELEMETRY)
 	SET(ZENE_TELEMETRY_ENABLED 1)
+ENDIF()
+
+# Update check (Q050-501): off at run time until the user says yes. A packager whose
+# builds are updated by something else sets -DZENE_UPDATE_CHECK=OFF: the checker, its
+# commands and its menu entry are then not compiled at all (a Flatpak or Snap copy
+# hides them at run time instead). Independent of ZENE_TELEMETRY.
+option(ZENE_UPDATE_CHECK "Compile the opt-in check for a newer release (OFF for builds updated by something else)" ON)
+IF(ZENE_UPDATE_CHECK)
+	SET(ZENE_UPDATE_CHECK_ENABLED 1)
 ENDIF()
 
 # Peer-to-peer collaboration and remote control (WF-050/WF-052, 0.5.0 F6): no server, TLS-PSK over
@@ -399,6 +416,11 @@ IF(ZENE_TELEMETRY_ENABLED)
 	# The telemetry transport is the only other Qt Network user. With the kill
 	# switch off this package is not required and no networking code from the
 	# telemetry client is compiled.
+	FIND_PACKAGE(Qt${QT_VERSION_MAJOR} COMPONENTS Network REQUIRED)
+	LIST(APPEND QT_LIBRARIES Qt${QT_VERSION_MAJOR}::Network)
+ENDIF()
+
+IF(ZENE_UPDATE_CHECK_ENABLED)
 	FIND_PACKAGE(Qt${QT_VERSION_MAJOR} COMPONENTS Network REQUIRED)
 	LIST(APPEND QT_LIBRARIES Qt${QT_VERSION_MAJOR}::Network)
 ENDIF()
@@ -754,6 +776,10 @@ ENDIF(WANT_GIG)
 IF(LMMS_BUILD_LINUX OR LMMS_BUILD_APPLE OR LMMS_BUILD_OPENBSD OR LMMS_BUILD_FREEBSD OR LMMS_BUILD_HAIKU)
 	FIND_PACKAGE(Threads)
 ENDIF(LMMS_BUILD_LINUX OR LMMS_BUILD_APPLE OR LMMS_BUILD_OPENBSD OR LMMS_BUILD_FREEBSD OR LMMS_BUILD_HAIKU)
+
+# Threads::Threads is linked by consumers on every platform (the sfizz tests, the
+# plugins); the gate above only runs on the pthread platforms, so ensure it everywhere.
+include(${CMAKE_SOURCE_DIR}/cmake/modules/EnsureThreads.cmake)
 
 # check for sndio (roaraudio won't work yet)
 IF(WANT_SNDIO)

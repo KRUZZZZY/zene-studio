@@ -70,6 +70,30 @@ QString writeLv2Bundle(const QString& directory)
 	return bundle;
 }
 
+/*! Removes a directory's permissions for the length of one case and puts them
+ *  back when it ends: the walk must not be able to list it, and the temporary
+ *  tree must still be removable afterwards, whatever the assertions did.
+ */
+class LockedDirectory
+{
+public:
+	explicit LockedDirectory(const QString& path)
+		: m_path(path), m_permissions(QFileInfo(path).permissions())
+	{
+		QFile::setPermissions(m_path, QFileDevice::Permissions());
+	}
+	~LockedDirectory() { QFile::setPermissions(m_path, m_permissions); }
+	LockedDirectory(const LockedDirectory&) = delete;
+	LockedDirectory& operator=(const LockedDirectory&) = delete;
+
+	//! True when the permissions are really gone, so an unlistable directory is what the case measures.
+	bool isLocked() const { return !QFileInfo(m_path).isReadable(); }
+
+private:
+	QString m_path;
+	QFileDevice::Permissions m_permissions;
+};
+
 } // namespace
 
 class BrowserCatalogQueryTest : public QObject
@@ -80,6 +104,12 @@ private slots:
 	void initTestCase()
 	{
 		QVERIFY2(m_dir.isValid(), "no temporary directory for the browser fixtures");
+		// Point the store at a file inside the temporary tree BEFORE any case tags
+		// anything: the default path is the user's own browser-tags.json, and a tag
+		// written there outlives the run with a dead temporary path in it.
+		QVERIFY2(BrowserTagStore::instance().openAt(
+			QDir(m_dir.path()).filePath(QStringLiteral("browser-tags.json"))),
+			qPrintable(BrowserTagStore::instance().lastError()));
 		m_wave = writeFixture(m_dir.path(), QStringLiteral("kick_48k.wav"), WaveSpec());
 		writeText(QDir(m_dir.path()).filePath(QStringLiteral("notes.txt")),
 			QStringLiteral("not audio"));
@@ -93,179 +123,10 @@ private slots:
 		BrowserTagStore::instance().openAt(QDir(m_dir.path()).filePath(QStringLiteral("done.json")));
 	}
 
-	//! A query matches on the name, on a tag and - with 'probe' - on the embedded
-	//! metadata. The probe counter is asserted, so "it matched on metadata" is
-	//! not a claim the test can make without opening the file.
-	void theQueryMatchesNameTagAndMetadata()
-	{
-		BrowserQuery byName;
-		byName.path = m_dir.path();
-		byName.text = QStringLiteral("kick");
-		const BrowserQueryResult named = runBrowserQuery(byName);
-		QCOMPARE(named.matched, 1);
-		QCOMPARE(named.items.size(), 1);
-		QCOMPARE(named.items.first().path, QFileInfo(m_wave).absoluteFilePath());
-		QCOMPARE(named.items.first().kind, BrowserKind::Audio);
-		QCOMPARE(named.probed, 0);
-		QCOMPARE(named.roots.size(), 1);
-		QVERIFY(!named.truncated);
-
-		// The same query as a kind filter: the text file is excluded, and so is
-		// an audio-only query that names a kind the file does not have.
-		BrowserQuery byKind;
-		byKind.path = m_dir.path();
-		byKind.kind = QStringLiteral("audio");
-		QCOMPARE(runBrowserQuery(byKind).matched, 1);
-		BrowserQuery wrongKind;
-		wrongKind.path = m_dir.path();
-		wrongKind.kind = QStringLiteral("preset");
-		QCOMPARE(runBrowserQuery(wrongKind).matched, 0);
-
-		// "drum" appears in the file's embedded title and in no file name, so a
-		// match here can only come from the metadata probe.
-		// 'kind' keeps the probe to the one audio file in the directory, so the
-		// probe counter measures the metadata match rather than the file count.
-		BrowserQuery byMetadata;
-		byMetadata.path = m_dir.path();
-		byMetadata.kind = QStringLiteral("audio");
-		byMetadata.text = QStringLiteral("drum");
-		QCOMPARE(runBrowserQuery(byMetadata).matched, 0);
-		byMetadata.probe = true;
-		const BrowserQueryResult probed = runBrowserQuery(byMetadata);
-		QCOMPARE(probed.matched, 1);
-		QCOMPARE(probed.probed, 1);
-		QVERIFY(probed.items.first().hasMetadata);
-		QCOMPARE(probed.items.first().metadata.title, QStringLiteral("Kick Drum"));
-
-		// A tag filter needs the tag to be there, and matches nothing on its own
-		// without one.
-		BrowserTagStore::instance().add(m_wave, QStringLiteral("favourite"));
-		BrowserQuery byTag;
-		byTag.path = m_dir.path();
-		byTag.tags = QStringList{QStringLiteral("favourite")};
-		QCOMPARE(runBrowserQuery(byTag).matched, 1);
-		BrowserQuery missingTag;
-		missingTag.path = m_dir.path();
-		missingTag.tags = QStringList{QStringLiteral("nope")};
-		QCOMPARE(runBrowserQuery(missingTag).matched, 0);
-		// Every listed tag must be present: two tags with one absent is no match.
-		missingTag.tags.append(QStringLiteral("favourite"));
-		QCOMPARE(runBrowserQuery(missingTag).matched, 0);
-
-		// The limit and offset page the same list.
-		BrowserQuery paged;
-		paged.path = m_dir.path();
-		paged.limit = 1;
-		const BrowserQueryResult first = runBrowserQuery(paged);
-		QCOMPARE(first.items.size(), 1);
-		QVERIFY(first.matched >= 2);
-		paged.offset = 1;
-		const BrowserQueryResult second = runBrowserQuery(paged);
-		QCOMPARE(second.items.size(), 1);
-		QVERIFY(second.items.first().path != first.items.first().path);
-	}
-
-	//! The category facet (0.5.0 L11, WF-007): ONE category per file, a query's
-	//! `category` narrows to the files carrying it (case-insensitively, like a
-	//! tag), and an empty `category` is "any" - it matches every file the other
-	//! filters let through. The matched item reports the category it carries, so
-	//! a caller can tell which facet value a row came from.
-	void categoryNarrowsTheQueryAndEmptyMeansAny()
-	{
-		QTemporaryDir dir;
-		QVERIFY(dir.isValid());
-		const QString kick = writeFixture(dir.path(), QStringLiteral("kick_48k.wav"), WaveSpec());
-		const QString snare = writeFixture(dir.path(), QStringLiteral("snare_48k.wav"), WaveSpec());
-		writeText(QDir(dir.path()).filePath(QStringLiteral("notes.txt")), QStringLiteral("x"));
-		BrowserTagStore& store = BrowserTagStore::instance();
-		QVERIFY(store.setCategory(kick, QStringLiteral("Drums")));
-		QVERIFY(store.setCategory(snare, QStringLiteral("Loops")));
-
-		BrowserQuery byCategory;
-		byCategory.path = dir.path();
-		byCategory.category = QStringLiteral("Drums");
-		const BrowserQueryResult drums = runBrowserQuery(byCategory);
-		QCOMPARE(drums.matched, 1);
-		QCOMPARE(drums.items.first().path, QFileInfo(kick).absoluteFilePath());
-		QCOMPARE(drums.items.first().category, QStringLiteral("Drums"));
-
-		// Case-insensitive, as the tag comparison is.
-		byCategory.category = QStringLiteral("drums");
-		QCOMPARE(runBrowserQuery(byCategory).matched, 1);
-		// A category no file carries matches nothing.
-		byCategory.category = QStringLiteral("Hats");
-		QCOMPARE(runBrowserQuery(byCategory).matched, 0);
-
-		// Empty is "any category": the other filters alone answer, and the
-		// files that carry none are in the result set too.
-		byCategory.category.clear();
-		const BrowserQueryResult any = runBrowserQuery(byCategory);
-		QCOMPARE(any.matched, 3);  // two waves + the text file
-		QVERIFY(store.clearCategory(snare));
-	 QCOMPARE(runBrowserQuery(byCategory).matched, 3);  // a file with no category is still in "any"
-		byCategory.category = QStringLiteral("Loops");
-		QCOMPARE(runBrowserQuery(byCategory).matched, 0);  // ... and out of a named one
-
-		// Category and tag filter together (AND), like every other pair. Kick
-		// still carries "Drums" from the first set above (only snare was
-		// cleared), so re-setting it is refused - an edit that changes nothing.
-		QString why;
-		QVERIFY2(!store.setCategory(kick, QStringLiteral("Drums"), &why), qPrintable(why));
-		QVERIFY2(why.contains(QStringLiteral("already carries")), qPrintable(why));
-		QCOMPARE(store.categoryOf(kick), QStringLiteral("Drums"));
-		QVERIFY(store.add(kick, QStringLiteral("favourite")));
-		byCategory.category = QStringLiteral("Drums");
-		byCategory.tags = QStringList{QStringLiteral("favourite")};
-		QCOMPARE(runBrowserQuery(byCategory).matched, 1);
-		byCategory.tags.append(QStringLiteral("missing"));
-		QCOMPARE(runBrowserQuery(byCategory).matched, 0);
-
-		// Leave the store without categories for the tests that follow.
-		QVERIFY(store.clearCategory(kick));
-	}
-
-	//! The store's category table round-trips through its file: what setCategory
-	//! wrote is what a load reads back, and a store this facet predates (a file
-	//! with no "categories" key) loads as one with no categories rather than as
-	//! an error - an old library reads exactly as it did.
-	void theCategoryTableRoundTripsAndAnOldStoreLoadsEmpty()
-	{
-		const QString path = QDir(m_dir.path()).filePath(QStringLiteral("category-round-trip.json"));
-		{
-			QFile old(QDir(m_dir.path()).filePath(QStringLiteral("category-old.json")));
-			QVERIFY(old.open(QIODevice::WriteOnly));
-			old.write(R"({"version":1,"tags":{"/tmp/x.wav":["a"]}})");  // no categories key
-			old.close();
-		}
-		BrowserTagStore& store = BrowserTagStore::instance();
-		QVERIFY2(store.openAt(path), qPrintable(store.lastError()));
-		QCOMPARE(store.allCategories(), QStringList());
-
-		const QString wave = writeFixture(m_dir.path(), QStringLiteral("roundtrip_48k.wav"), WaveSpec());
-		QVERIFY2(store.setCategory(wave, QStringLiteral("Ambient")), qPrintable(store.lastError()));
-		QCOMPARE(store.categoryOf(wave), QStringLiteral("Ambient"));
-		QCOMPARE(store.allCategories(), QStringList{QStringLiteral("Ambient")});
-		QCOMPARE(store.filesWithCategory(QStringLiteral("Ambient")), 1);
-
-		// Re-read from the file: the write reached the disk.
-		store.clear();  // the in-memory half is gone; only the file remains
-		QVERIFY2(store.load(), qPrintable(store.lastError()));
-		QCOMPARE(store.categoryOf(wave), QStringLiteral("Ambient"));
-
-		// An older store file - tags only, no categories table - is not an error.
-		QVERIFY2(store.openAt(QDir(m_dir.path()).filePath(QStringLiteral("category-old.json"))),
-			qPrintable(store.lastError()));
-		QCOMPARE(store.allCategories(), QStringList());
-
-		// setCategory over the category a file already carries is not an edit.
-		QVERIFY2(store.openAt(path), qPrintable(store.lastError()));
-		QString why;
-		QVERIFY(!store.setCategory(wave, QStringLiteral("ambient"), &why));  // case-insensitive match
-		QVERIFY2(why.contains(QStringLiteral("already carries")), qPrintable(why));
-		// And clearing a file that carries none is refused, not a silent no-op.
-		QVERIFY(!store.clearCategory(QStringLiteral("/never/seen.wav"), &why));
-		QVERIFY(why.contains(QStringLiteral("carries no category")));
-	}
+	void theStoreFileIsInsideTheTemporaryTree();
+	void theQueryMatchesNameTagAndMetadata();
+	void categoryNarrowsTheQueryAndEmptyMeansAny();
+	void theCategoryTableRoundTripsAndAnOldStoreLoadsEmpty();
 
 	//! The paths the browser groups, from the browser's own extension lists.
 	void kindsAndRootsAreTheBrowsersOwn()
@@ -438,6 +299,46 @@ private slots:
 		QCOMPARE(kept.probed, 0);
 	}
 
+	//! One metadata-aware negative query over a mixed directory: the cheap
+	//! matching preset and project keep their cheap answer (no probe can
+	//! overturn it), while the cheap matching audio file is probed and its
+	//! embedded "Kick Drum" title excludes it. This is the f8d551dc1 rework
+	//! case in a single query: neither half may be dropped or kept wrongly.
+	void probeNegativeQueryKeepsNonaudioAndExcludesAudioByMetadata()
+	{
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString wave = writeFixture(dir.path(), QStringLiteral("kick_48k.wav"), WaveSpec());
+		QVERIFY(writeText(QDir(dir.path()).filePath(QStringLiteral("kick_bass.xpf")),
+			QStringLiteral("placeholder")));
+		QVERIFY(writeText(QDir(dir.path()).filePath(QStringLiteral("kick_song.mmp")),
+			QStringLiteral("placeholder")));
+		QVERIFY(writeText(QDir(dir.path()).filePath(QStringLiteral("kick_drum.xpf")),
+			QStringLiteral("placeholder")));
+
+		BrowserQuery query;
+		query.path = dir.path();
+		query.text = QStringLiteral("kick -drum");
+		query.probe = true;
+		const BrowserQueryResult result = runBrowserQuery(query);
+		QCOMPARE(result.probed, 1);
+		QCOMPARE(result.matched, 2);
+		bool sawPreset = false;
+		bool sawProject = false;
+		for (const BrowserItem& item : result.items)
+		{
+			QVERIFY(!item.path.endsWith(QStringLiteral("kick_48k.wav")));
+			QVERIFY(!item.path.endsWith(QStringLiteral("kick_drum.xpf")));
+			sawPreset = sawPreset || (item.path.endsWith(QStringLiteral("kick_bass.xpf"))
+				&& item.kind == BrowserKind::Preset);
+			sawProject = sawProject || (item.path.endsWith(QStringLiteral("kick_song.mmp"))
+				&& item.kind == BrowserKind::Project);
+		}
+		QVERIFY(sawPreset);
+		QVERIFY(sawProject);
+		QVERIFY(wave.endsWith(QStringLiteral("kick_48k.wav")));
+	}
+
 //! BrowserMaxScanEntries bounds the ENTRIES the walk visits - directories
 	//! included. A tree of directories that holds almost no files used to walk
 	//! all of them and still answer `truncated: false`, so the reported bound
@@ -587,10 +488,59 @@ private slots:
 		QVERIFY(result.truncated);
 	}
 
+	//! A directory the process cannot read is a hole in the walk: matching files
+	//! below it are never looked at, so the result may not report a complete
+	//! answer. `truncated` is what a caller reads as "this is a prefix of what the
+	//! folder holds", and it must hold for the hole whether the hole is a
+	//! directory below the queried root or the queried root itself.
+	void unreadableDirectoryMarksTheAnswerIncomplete()
+	{
+#ifdef Q_OS_UNIX
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		// Two roots: one that hides nothing, and one holding a directory whose
+		// entries no process but the owner (with read permission) can list.
+		const QString plain = QDir(dir.path()).filePath(QStringLiteral("plain"));
+		const QString hollow = QDir(dir.path()).filePath(QStringLiteral("hollow"));
+		const QString locked = QDir(hollow).filePath(QStringLiteral("locked"));
+		QVERIFY(QDir().mkpath(plain));
+		QVERIFY(QDir().mkpath(locked));
+		writeFixture(plain, QStringLiteral("kick_48k.wav"), WaveSpec());
+		writeFixture(hollow, QStringLiteral("kick_48k.wav"), WaveSpec());
+		writeFixture(locked, QStringLiteral("hidden_48k.wav"), WaveSpec());
+
+		// The control: a tree with nothing to hide in answers complete.
+		BrowserQuery query;
+		query.path = plain;
+		query.text = QStringLiteral("48k");
+		const BrowserQueryResult complete = runBrowserQuery(query);
+		QCOMPARE(complete.matched, 1);
+		QVERIFY2(!complete.truncated, "a readable tree was reported incomplete");
+
+		LockedDirectory lock(locked);
+		QVERIFY2(lock.isLocked(), "the fixture directory stayed readable, so it could not hide anything");
+
+		// The file under the lock is not in the answer (nothing can open it), and
+		// the answer says it is a prefix of what the root holds.
+		query.path = hollow;
+		const BrowserQueryResult hiding = runBrowserQuery(query);
+		QCOMPARE(hiding.matched, 1);
+		QVERIFY2(hiding.truncated, "a file below an unreadable directory was skipped without a word");
+
+		// The same hole at the root: the query points AT the unreadable directory.
+		query.path = locked;
+		const BrowserQueryResult unlistable = runBrowserQuery(query);
+		QCOMPARE(unlistable.matched, 0);
+		QVERIFY2(unlistable.truncated, "an unreadable root answered a complete, empty result");
+#endif
+	}
+
 private:
 	QTemporaryDir m_dir;
 	QString m_wave;
 };
+
+#include "BrowserCatalogQueryTestParts.h"
 
 QTEST_GUILESS_MAIN(BrowserCatalogQueryTest)
 #include "BrowserCatalogQueryTest.moc"

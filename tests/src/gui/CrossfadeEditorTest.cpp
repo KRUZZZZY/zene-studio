@@ -31,13 +31,17 @@
 
 #include <QApplication>
 #include <QComboBox>
+#include <QColor>
+#include <QImage>
 #include <QLabel>
 #include <QMenu>
+#include <QPointer>
 #include <QPushButton>
 #include <QScopeGuard>
 #include <QSpinBox>
 
 #include <algorithm>
+#include <limits>
 #include <vector>
 
 #include "ControlRegistry.h"
@@ -95,6 +99,28 @@ QPushButton* button(QWidget* dialog, const QString& text)
 	return nullptr;
 }
 
+//! The editor's summary line: the one that says how many ticks the two clips share.
+QLabel* summaryLabel(QWidget* dialog)
+{
+	for (QLabel* candidate : dialog->findChildren<QLabel*>())
+	{
+		if (candidate->text().contains(QStringLiteral("overlap by"))) { return candidate; }
+	}
+	return nullptr;
+}
+
+//! Evidence for this slot: shows @a editor under the offscreen platform and, when ZENE_EVIDENCE_DIR is set, writes it
+//! as <ZENE_EVIDENCE_DIR>/<step>.png. Renders only - it touches no clip and runs no command.
+void recordEditor(QWidget* editor, const char* step)
+{
+	const QString dir = qEnvironmentVariable("ZENE_EVIDENCE_DIR");
+	if (dir.isEmpty()) { return; }
+	editor->show();
+	if (!QTest::qWaitForWindowExposed(editor)) { qWarning("%s was not exposed; its screenshot may be blank", step); }
+	editor->grab().save(dir + QLatin1Char('/') + QLatin1String(step) + QStringLiteral(".png"));
+	editor->close();
+}
+
 void type(QSpinBox* into, int value)
 {
 	into->setFocus();
@@ -150,6 +176,39 @@ private slots:
 		ShellCommandMenus::populateClip(&alone, m_alone);
 		QVERIFY2(!menuAction(&alone, QStringLiteral("Crossfade Editor..."))->isEnabled(), "a clip nothing overlaps offered the editor");
 
+		// "Crossfade Into Next Clip..." must be offered only into a next clip that actually
+		// overlaps this one: m_first (0..192) overlaps m_second (144..336), but m_second's
+		// next clip m_alone starts at 960 with no overlap, so it must be disabled there.
+		QMenu firstMenu;
+		ShellCommandMenus::populateClip(&firstMenu, m_first);
+		QAction* intoNextFromFirst = menuAction(&firstMenu, QStringLiteral("Crossfade Into Next Clip..."));
+		QVERIFY(intoNextFromFirst != nullptr);
+		QVERIFY2(intoNextFromFirst->isEnabled(), "overlapping next clip was not offered a crossfade");
+		QMenu secondMenu;
+		ShellCommandMenus::populateClip(&secondMenu, m_second);
+		QAction* intoNextFromSecond = menuAction(&secondMenu, QStringLiteral("Crossfade Into Next Clip..."));
+		QVERIFY(intoNextFromSecond != nullptr);
+		QVERIFY2(!intoNextFromSecond->isEnabled(), "non-overlapping next clip was offered a crossfade");
+		QMenu aloneMenu;
+		ShellCommandMenus::populateClip(&aloneMenu, m_alone);
+		QAction* intoNextFromAlone = menuAction(&aloneMenu, QStringLiteral("Crossfade Into Next Clip..."));
+		QVERIFY(intoNextFromAlone != nullptr);
+		QVERIFY2(!intoNextFromAlone->isEnabled(), "last clip offered a crossfade into a next clip");
+
+		// Triggering the enabled entry runs its form with the overlapping next clip as "in".
+		QCOMPARE(intoNextFromFirst->property("controlCommand").toString(), QStringLiteral("clip.crossfade"));
+		intoNextFromFirst->trigger();
+		bool formSeen = false;
+		for (QWidget* window : QApplication::topLevelWidgets())
+		{
+			if (window->windowTitle().contains(QStringLiteral("Crossfade Into Next Clip")))
+			{
+				formSeen = true;
+				window->close();
+			}
+		}
+		QVERIFY2(formSeen, "triggering 'Crossfade Into Next Clip...' opened no form");
+
 		editor->trigger();  // opens the editor on the pair, in start order
 		CrossfadeEditorDialog* open = nullptr;
 		for (QWidget* window : QApplication::topLevelWidgets())
@@ -160,6 +219,82 @@ private slots:
 		QCOMPARE(open->outClip(), m_first);
 		QCOMPARE(open->inClip(), m_second);
 		open->close();
+	}
+
+	void reopeningAnExistingEditorPreservesPendingControls()
+	{
+		CrossfadeEditorDialog* open = CrossfadeEditorDialog::openFor(m_first, m_second, nullptr);
+		QVERIFY(open != nullptr);
+		const QPointer<CrossfadeEditorDialog> guard(open);
+		const auto close = qScopeGuard([&] { if (guard) { guard->close(); } });
+		const CrossfadeSide pending{12, FadeShape::Exponential};
+		open->setOutSide(pending);
+
+		CrossfadeEditorDialog* reopened = CrossfadeEditorDialog::openFor(m_second, m_first, nullptr);
+
+		QCOMPARE(reopened, open);
+		QCOMPARE(reopened->outSide().ticks, pending.ticks);
+		QVERIFY(reopened->outSide().shape == pending.shape);
+	}
+
+	void reopeningBeforeDeferredDeleteCreatesNewEditor()
+	{
+		CrossfadeEditorDialog* closing = CrossfadeEditorDialog::openFor(m_first, m_second, nullptr);
+		QVERIFY(closing != nullptr);
+		const QPointer<CrossfadeEditorDialog> closingGuard(closing);
+		QVERIFY(closing->isVisible());
+
+		closing->close();
+		QVERIFY(!closing->isVisible());
+		QVERIFY(!closingGuard.isNull());  // close() has queued deletion, but it has not run yet.
+
+		CrossfadeEditorDialog* reopened = CrossfadeEditorDialog::openFor(m_second, m_first, nullptr);
+		QVERIFY(reopened != nullptr);
+		QVERIFY(reopened != closingGuard.data());
+		QVERIFY(reopened->isVisible());
+		const QPointer<CrossfadeEditorDialog> reopenedGuard(reopened);
+		const auto closeReopened = qScopeGuard([&] { if (reopenedGuard) { reopenedGuard->close(); } });
+	}
+
+	void paintingUsesWideBoundsAtBothIntLimits()
+	{
+		CrossfadeCurveView view;
+		view.resize(420, 140);
+		view.show();
+		const auto hasColorNear = [&](const QImage& image, const QRect& area, const QColor& color) {
+			for (int y = area.top(); y <= area.bottom(); ++y)
+			{
+				for (int x = area.left(); x <= area.right(); ++x)
+				{
+					if (image.pixelColor(x, y) == color) { return true; }
+				}
+			}
+			return false;
+		};
+
+		view.setRamps(500, {10, FadeShape::EqualPower}, 480, {30, FadeShape::EqualPower});
+		QImage normal(view.size(), QImage::Format_ARGB32_Premultiplied);
+		normal.fill(Qt::transparent);
+		view.render(&normal);
+		QVERIFY(hasColorNear(normal, QRect(180, 20, 60, 50), view.palette().highlight().color()));
+
+		const int limit = std::numeric_limits<int>::max();
+		view.setRamps(limit - 100, {10, FadeShape::EqualPower}, limit - 50, {100, FadeShape::EqualPower});
+		QImage nearLimit(view.size(), QImage::Format_ARGB32_Premultiplied);
+		nearLimit.fill(Qt::transparent);
+		view.render(&nearLimit);
+		const bool upperCurveVisible = hasColorNear(nearLimit, QRect(260, 20, 60, 50), view.palette().highlight().color());
+
+		const int lowerLimit = std::numeric_limits<int>::min();
+		view.setRamps(lowerLimit + 50, {100, FadeShape::EqualPower}, lowerLimit + 70,
+			{20, FadeShape::EqualPower});
+		QImage belowLimit(view.size(), QImage::Format_ARGB32_Premultiplied);
+		belowLimit.fill(Qt::transparent);
+		view.render(&belowLimit);
+		const bool lowerCurveVisible = hasColorNear(belowLimit, QRect(125, 20, 55, 50), view.palette().text().color());
+		QVERIFY2(upperCurveVisible && lowerCurveVisible,
+			qPrintable(QStringLiteral("upper curve visible: %1; lower curve visible: %2")
+				.arg(upperCurveVisible).arg(lowerCurveVisible)));
 	}
 
 	void theEditorTracksClipMovesAndResizes()
@@ -194,6 +329,47 @@ private slots:
 		QCOMPARE(dialog.overlap(), 0);
 		QVERIFY(summary->text().contains(QStringLiteral("0 ticks")));
 		QVERIFY(curves->accessibleDescription().contains(QStringLiteral("over 1 ticks")));
+	}
+
+	void clipsInReverseOrderReportTheTicksTheyShare()
+	{
+		// Constructed backwards - out starts after in, which openFor() never does - the editor still reports the span
+		// the two clips share (144..192, 48 ticks), and nothing once they stop sharing ticks.
+		const TimePos firstStart = m_first->startPosition();
+		const TimePos firstLength = m_first->length();
+		const TimePos secondStart = m_second->startPosition();
+		const TimePos secondLength = m_second->length();
+		const ClipEdits firstEdits = m_first->clipEdits();
+		const ClipEdits secondEdits = m_second->clipEdits();
+		const auto restore = qScopeGuard([&] {
+			m_first->movePosition(firstStart);
+			m_first->changeLength(firstLength);
+			m_second->movePosition(secondStart);
+			m_second->changeLength(secondLength);
+			m_first->setClipEdits(firstEdits);
+			m_second->setClipEdits(secondEdits);
+		});
+		m_first->setClipEdits(ClipEdits{});
+		m_second->setClipEdits(ClipEdits{});
+		m_first->movePosition(TimePos(0));
+		m_first->changeLength(TimePos(192));
+		m_second->movePosition(TimePos(144));
+		m_second->changeLength(TimePos(192));
+
+		CrossfadeEditorDialog dialog(m_second, m_first);
+		dialog.setAttribute(Qt::WA_DeleteOnClose, false);
+		QCOMPARE(dialog.outClip(), m_second);
+		QCOMPARE(dialog.inClip(), m_first);
+		QCOMPARE(dialog.overlap(), 48);
+		QCOMPARE(dialog.outSide().ticks, 48);
+		QCOMPARE(dialog.inSide().ticks, 48);
+		QLabel* summary = summaryLabel(&dialog);
+		QVERIFY(summary != nullptr);
+		QVERIFY2(summary->text().contains(QStringLiteral("48 ticks")), qPrintable(summary->text()));
+		recordEditor(&dialog, "crossfade-editor-reversed");
+
+		m_first->changeLength(TimePos(100));  // the earlier clip now ends before the later one starts: no shared ticks
+		QCOMPARE(dialog.overlap(), 0);
 	}
 
 	void unrelatedClipChangesPreservePendingControls()

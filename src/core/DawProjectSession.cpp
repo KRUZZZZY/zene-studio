@@ -37,6 +37,14 @@
  * limit the project loader has. A model track naming a type the engine cannot
  * create is a refusal here rather than a silently missing track.
  *
+ * A NOTE ON CLIPS. A folder and a neutral row own no clips at all - their
+ * createClip() returns null (src/tracks/TrackFolder.cpp:209,
+ * src/tracks/NeutralTrack.cpp:51) - while the reader keeps a <Clip> for
+ * whichever track its lane names. A clip on such a track is a refusal here too,
+ * asked before the session is touched, rather than a clip that disappears while
+ * the import reports success (cluster new-p11-85). Both questions live in
+ * DawProjectApplyShared.h, next to the type table they ask about.
+ *
  * Copyright (c) 2026 Zene Studio contributors
  *
  * This file is part of LMMS - https://lmms.io
@@ -60,12 +68,16 @@
 #include <QColor>
 #include <QString>
 
+#include <algorithm>
 #include <cmath>
+#include <limits>
 
 #include "lmmsversion.h"
 
+#include "AudioEngine.h"
 #include "Clip.h"
 #include "ControlEdit.h"
+#include "DawProjectApplyShared.h"
 #include "DawProjectInterchange.h"
 #include "Engine.h"
 #include "InstrumentTrack.h"
@@ -107,28 +119,6 @@ QString defaultMixerChannelName(int position)
 double panFromEngine(double panning) { return (panning + 100.0) / 200.0; }
 double panToEngine(double pan) { return pan * 200.0 - 100.0; }
 
-//! The Track::Type a model track asks to be created as. The names are the
-//! canonical lowercase ones control::trackTypeNameOf emits; the comparison is
-//! case-insensitive so a hand-built model that spells one differently still
-//! imports as the type it names rather than silently as an instrument.
-Track::Type trackTypeFromName(const QString& typeName)
-{
-	const auto is = [&typeName](const char* name)
-	{
-		return typeName.compare(QLatin1String(name), Qt::CaseInsensitive) == 0;
-	};
-	if (is("pattern")) { return Track::Type::Pattern; }
-	if (is("sample")) { return Track::Type::Sample; }
-	if (is("automation")) { return Track::Type::Automation; }
-	if (is("hidden_automation") || is("hiddenautomation"))
-	{
-		return Track::Type::HiddenAutomation;
-	}
-	if (is("folder")) { return Track::Type::Folder; }
-	if (is("video")) { return Track::Type::Video; }
-	return Track::Type::Instrument;
-}
-
 //! The product's own creation path for a type: a Pattern track goes through
 //! Song::addPatternTrack (which the container needs), everything else through
 //! Track::create - the same two arms the arrangement group uses.
@@ -136,33 +126,6 @@ Track* createTrackOfType(Track::Type type, Song* song)
 {
 	if (type == Track::Type::Pattern) { song->addPatternTrack(); return song->tracks().back(); }
 	return Track::create(type, song);
-}
-
-/*! Whether createTrackOfType() can make this type at all. Track::create's
- *  switch leaves Event and Video falling through to `default: break`, so a model
- *  asking for one of them can only be discovered as a REFUSAL - and a refusal
- *  discovered after the song has been cleared replaces the tracks with none.
- *  Asking first is the whole difference between a typed refusal and a
- *  half-replaced session. */
-bool trackTypeCreatable(Track::Type type)
-{
-	return type != Track::Type::Video && type != Track::Type::Event;
-}
-
-//! Whether every track of @a model is a type the engine can create. False with
-//! \\a error naming the first \\a typeName that is not.
-bool allTrackTypesCreatable(const DawProjectModel& model, QString* error)
-{
-	for (const DawProjectTrack& entry : model.tracks)
-	{
-		if (trackTypeCreatable(trackTypeFromName(entry.typeName))) { continue; }
-		if (error)
-		{
-			*error = QStringLiteral("the engine cannot create a '%1' track").arg(entry.typeName);
-		}
-		return false;
-	}
-	return true;
 }
 
 //! The panning model a track type exposes, or nullptr. MixerChannel carries
@@ -209,6 +172,24 @@ QString roleForMixerChannel(MixerChannel* channel)
 	return QStringLiteral("regular");
 }
 
+/*! Restore the strip's role. The exporter writes a bus (MixerChannel::isBus) as
+ *  "submix"; every other non-master strip is "regular". The engine has exactly
+ *  that one role flag, so "submix" sets it and any other role clears it, which
+ *  also drops a bus flag left on a strip the replaced session had at this
+ *  position. Slot 0 is always the master and an absent role (a file from before
+ *  roles were read) leaves the strip as it is. The flag is read by the render
+ *  thread (Mixer::mixToChannel), so it is written inside a change window. */
+void applyMixerChannelRole(MixerChannel* channel, const QString& role)
+{
+	if (channel->index() == 0 || role.isEmpty()) { return; }
+	const bool bus = role == QStringLiteral("submix");
+	if (channel->isBus() == bus) { return; }
+	AudioEngine* audioEngine = Engine::audioEngine();
+	audioEngine->requestChangeInModel();
+	channel->setIsBus(bus);
+	audioEngine->doneChangeInModel();
+}
+
 void resetMasterForEmptyMixerModel(Mixer* mixer, const DawProjectModel& model)
 {
 	if (!model.mixerChannels.isEmpty()) { return; }
@@ -217,6 +198,130 @@ void resetMasterForEmptyMixerModel(Mixer* mixer, const DawProjectModel& model)
 	master->m_muteModel.setValue(false);
 	master->m_volumeModel.setValue(1.0f);
 	master->m_name = Mixer::tr("Master");
+}
+
+//! The last tick a clip or note end may reach. The engine adds a start and a length in tick_t, so
+//! every sum an import makes must stay at or below it.
+constexpr qint64 LastTick = std::numeric_limits<tick_t>::max();
+
+bool timelineEndpointsFit(const DawProjectModel& model, QString* error)
+{
+	const auto fits = [&](double startBeats, double durationBeats) {
+		const qint64 start = std::clamp<qint64>(dawProjectTicksFromBeats(startBeats), 0, LastTick);
+		if (dawProjectTicksFromBeats(durationBeats) <= LastTick - start) { return true; }
+		if (error) { *error = QStringLiteral("a clip or note start plus duration exceeds the engine's tick range"); }
+		return false;
+	};
+	for (const DawProjectTrack& track : model.tracks) for (const DawProjectClip& clip : track.clips)
+	{
+		if (!fits(clip.time, clip.duration)) { return false; }
+		for (const DawProjectNote& note : clip.notes)
+			if (!fits(note.time, note.duration)) { return false; }
+	}
+	return true;
+}
+
+//! A note's start and length in ticks. The start is held to the tick range, and the length to the room
+//! after it, so the end the engine adds (position plus length) stays in range.
+struct NoteSpan
+{
+	qint64 start;
+	qint64 length;
+};
+
+NoteSpan noteSpan(const DawProjectNote& note)
+{
+	const qint64 start = std::clamp<qint64>(dawProjectTicksFromBeats(note.time), 0, LastTick);
+	return {start, std::clamp<qint64>(dawProjectTicksFromBeats(note.duration), 0, LastTick - start)};
+}
+
+//! The length MidiClip::updateLength() picks for notes: one bar, or the latest note end rounded up to a
+//! whole bar. It is worked out in qint64 because the engine's TimePos::nextFullBar() adds a bar's
+//! remainder in tick_t, which overflows near the end of the range.
+qint64 autoLengthForNotes(const QVector<DawProjectNote>& notes)
+{
+	const qint64 bar = TimePos::ticksPerBar();
+	qint64 latestEnd = bar;
+	for (const DawProjectNote& note : notes)
+	{
+		const NoteSpan span = noteSpan(note);
+		if (span.length > 0) { latestEnd = std::max(latestEnd, span.start + span.length); }
+	}
+	return (latestEnd + bar - 1) / bar * bar;
+}
+
+//! Adds an imported clip's notes with the engine's auto-resize off. With it on, each addNote() runs
+//! MidiClip::updateLength(), which rounds the latest note end up to a whole bar in tick_t. That is the
+//! overflow this avoids. placeImportedClip() gives the clip the length that run would have chosen, and
+//! the start offset it resets.
+void addImportedNotes(MidiClip& midi, const QVector<DawProjectNote>& notes)
+{
+	const bool autoResize = midi.getAutoResize();
+	midi.setAutoResize(false);
+	for (const DawProjectNote& noteEntry : notes)
+	{
+		const NoteSpan span = noteSpan(noteEntry);
+		Note note(TimePos(static_cast<tick_t>(span.length)),
+			TimePos(static_cast<tick_t>(span.start)),
+			noteEntry.key,
+			static_cast<volume_t>(std::lround(noteEntry.vel * MaxVolume)));
+		// FALSE: the clip does not quantise a note an agent placed by
+		// tick, and the quantiser reads the piano roll's GUI, which a
+		// headless instance does not have.
+		Note* placed = midi.addNote(note, false);
+		// The note-off velocity the document carried, when it says
+		// anything the note-on velocity does not: the engine's Note
+		// holds one (`relvel`) and the format's `rel` is required, so a
+		// distinct value is a fact, not a default. Equal rel and vel is
+		// left alone, which is the engine's own default.
+		if (placed != nullptr && noteEntry.rel != noteEntry.vel)
+		{
+			placed->setReleaseVelocity(static_cast<int>(std::lround(noteEntry.rel * MaxVolume)));
+		}
+	}
+	midi.setAutoResize(autoResize);
+	// The engine's auto-resize also resets the clip's start offset once notes are added. Keep that result.
+	if (autoResize && !notes.isEmpty()) { midi.setStartTimeOffset(TimePos(0)); }
+}
+
+//! Gives an imported clip its length and its place. The clip was created at the origin, where the
+//! engine's start-plus-length sums are small, and it moves to its start last. Its length is the
+//! document's, or without one the auto length of its notes, and either way it is held to the room
+//! after the start.
+void placeImportedClip(Clip* clip, const DawProjectClip& clipEntry, qint64 start)
+{
+	const qint64 room = LastTick - start;
+	qint64 length = dawProjectTicksFromBeats(clipEntry.duration);
+	if (length <= 0)
+	{
+		const bool midi = dynamic_cast<MidiClip*>(clip) != nullptr;
+		length = midi && !clipEntry.notes.isEmpty()
+			? autoLengthForNotes(clipEntry.notes)
+			: clip->length().getTicks();
+	}
+	const TimePos wanted(static_cast<tick_t>(std::min(length, room)));
+	if (clip->length().getTicks() != wanted.getTicks()) { clip->changeLength(wanted); }
+	clip->movePosition(TimePos(static_cast<tick_t>(start)));
+}
+
+//! Imports one clip of an imported track: its name, colour, start offset and notes, then its place.
+//! False when the track cannot create a clip at all: the caller refuses the document rather than
+//! dropping the clip, because the format retained it and the engine has nowhere to put it.
+bool importClip(Track* track, const DawProjectClip& clipEntry, QString* error)
+{
+	Clip* clip = track->createClip(TimePos(0));
+	if (clip == nullptr)
+	{
+		if (error) { *error = QStringLiteral("the engine could not create a clip on this track"); }
+		return false;
+	}
+	if (!clipEntry.name.isEmpty()) { clip->setName(clipEntry.name); }
+	if (!clipEntry.color.isEmpty()) { clip->setColor(QColor(clipEntry.color)); }
+	clip->setStartTimeOffset(TimePos(static_cast<tick_t>(dawProjectTicksFromBeats(clipEntry.playStart))));
+	if (auto* midi = dynamic_cast<MidiClip*>(clip)) { addImportedNotes(*midi, clipEntry.notes); }
+	const qint64 start = std::clamp<qint64>(dawProjectTicksFromBeats(clipEntry.time), 0, LastTick);
+	placeImportedClip(clip, clipEntry, start);
+	return true;
 }
 
 } // namespace
@@ -427,7 +532,25 @@ bool addTempoPoints(const QVector<DawProjectPoint>& points, TempoMap& rebuilt, Q
 		TempoMapEvent event;
 		event.tick = static_cast<tick_t>(dawProjectTicksFromBeats(point.time));
 		event.hasTempo = true;
-		event.tempo = static_cast<int>(std::floor(point.value + 0.5));
+		// Check finiteness and the rounding-equivalent range before floor or the int
+		// cast. The half-step endpoints preserve the old rounding rule: 9.5 rounds
+		// to the minimum tempo, while 999.5 rounds past the maximum.
+		const double minValueThatRoundsInRange = DawProjectMinTempo - 0.5;
+		const double firstValueThatRoundsOutOfRange = DawProjectMaxTempo + 0.5;
+		if (!std::isfinite(point.value) || point.value < minValueThatRoundsInRange
+			|| point.value >= firstValueThatRoundsOutOfRange)
+		{
+			if (error)
+			{
+				*error = QStringLiteral("a tempo-map point at beat %1 carries %2 bpm, outside the "
+					"engine's own %3..%4")
+					.arg(point.time, 0, 'g', 17).arg(point.value, 0, 'g', 17)
+					.arg(DawProjectMinTempo).arg(DawProjectMaxTempo);
+			}
+			return false;
+		}
+		const double bpm = std::floor(point.value + 0.5);
+		event.tempo = static_cast<int>(bpm);
 		if (!rebuilt.addEvent(event))
 		{
 			if (error)
@@ -482,7 +605,9 @@ bool applyDawProjectModel(Song* song, const DawProjectModel& model, QString* err
 	// Ask the engine about every track type BEFORE the session is touched, so the
 	// refusal below is one the caller sees with its tracks, tempo and metre still
 	// in place rather than after they have been cleared and rewritten.
-	if (!allTrackTypesCreatable(model, error)) { return false; }
+	if (!applydetail::allTrackTypesCreatable(model, error)) { return false; }
+	if (!applydetail::allClipsCreatable(model, error)) { return false; }
+	if (!timelineEndpointsFit(model, error)) { return false; }
 
 	song->aboutToClearTracks();
 	song->clearAllTracks();
@@ -506,13 +631,14 @@ bool applyDawProjectModel(Song* song, const DawProjectModel& model, QString* err
 		channel->m_volumeModel.setValue(static_cast<float>(entry.volume));
 		channel->m_muteModel.setValue(entry.mute);
 		channel->m_soloModel.setValue(entry.solo);
+		applyMixerChannelRole(channel, entry.role);
 	}
 	resetMasterForEmptyMixerModel(mixer, model);
 	removeMixerChannelsPast(mixer, qMax(1, model.mixerChannels.size()));
 
 	for (const DawProjectTrack& entry : model.tracks)
 	{
-		Track* track = createTrackOfType(trackTypeFromName(entry.typeName), song);
+		Track* track = createTrackOfType(applydetail::trackTypeFromName(entry.typeName), song);
 		if (track == nullptr)
 		{
 			if (error)
@@ -569,43 +695,11 @@ bool applyDawProjectModel(Song* song, const DawProjectModel& model, QString* err
 
 		for (const DawProjectClip& clipEntry : entry.clips)
 		{
-			Clip* clip = track->createClip(TimePos(
-				static_cast<tick_t>(dawProjectTicksFromBeats(clipEntry.time))));
-			if (clip == nullptr) { continue; }
-			if (!clipEntry.name.isEmpty()) { clip->setName(clipEntry.name); }
-			if (!clipEntry.color.isEmpty()) { clip->setColor(QColor(clipEntry.color)); }
-			clip->setStartTimeOffset(TimePos(
-				static_cast<tick_t>(dawProjectTicksFromBeats(clipEntry.playStart))));
-			if (auto* midi = dynamic_cast<MidiClip*>(clip))
-			{
-				for (const DawProjectNote& noteEntry : clipEntry.notes)
-				{
-					Note note(TimePos(static_cast<tick_t>(
-							dawProjectTicksFromBeats(noteEntry.duration))),
-						TimePos(static_cast<tick_t>(
-							dawProjectTicksFromBeats(noteEntry.time))),
-						noteEntry.key,
-						static_cast<volume_t>(std::lround(
-							noteEntry.vel * MaxVolume)));
-					// FALSE: the clip does not quantise a note an agent placed by
-					// tick, and the quantiser reads the piano roll's GUI, which a
-					// headless instance does not have.
-					Note* placed = midi->addNote(note, false);
-					// The note-off velocity the document carried, when it says
-					// anything the note-on velocity does not: the engine's Note
-					// holds one (`relvel`) and the format's `rel` is required, so a
-					// distinct value is a fact, not a default. Equal rel and vel is
-					// left alone, which is the engine's own default.
-					if (placed != nullptr && noteEntry.rel != noteEntry.vel)
-					{
-						placed->setReleaseVelocity(static_cast<int>(std::lround(
-							noteEntry.rel * MaxVolume)));
-					}
-				}
-			}
-			const tick_t length = static_cast<tick_t>(
-				dawProjectTicksFromBeats(clipEntry.duration));
-			if (length > 0) { clip->changeLength(TimePos(length)); }
+			// allClipsCreatable() answered this before the session was touched,
+			// so a track that cannot hold a clip cannot be reached here; if one
+			// ever is, the import fails instead of losing the clip without a
+			// word (the silent drop cluster new-p11-85 found).
+			if (!importClip(track, clipEntry, error)) { return false; }
 		}
 	}
 	return true;

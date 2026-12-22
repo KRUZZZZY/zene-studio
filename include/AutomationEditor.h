@@ -136,6 +136,12 @@ protected:
 	void stepKeyPoint(int direction);
 	void moveKeyPoint(int ticks, float value);
 	void drawKeyPoint(QPainter& p);
+	//! ED-194 (new-p9-582): re-check the stored point once a clip change has settled. A Draw click,
+	//! a drag or a value nudge takes the point out of the map and puts it back within one gesture,
+	//! and a journal restore clears the map before rebuilding it, so the choice is dropped only when
+	//! no point is at its tick after the change (next event-loop turn, or the gesture's release).
+	void scheduleKeyPointCheck();
+	void revalidateKeyPoint();
 	//! ED-180 (AutomationEditorFades.cpp): the ghost sample clip's gain curve - its fades, gain and envelope - over
 	//! the waveform drawn behind the automation, in the band @a top..@a top + @a height.
 	void drawGhostFades(QPainter& p, int top, int height);
@@ -239,7 +245,7 @@ private:
 
 	FloatModel * m_tensionModel;
 
-	AutomationClip * m_clip;
+	QPointer<AutomationClip> m_clip;
 	float m_minLevel;
 	float m_maxLevel;
 	float m_step;
@@ -289,6 +295,7 @@ private:
 	TimeLineWidget * m_timeLine;
 	bool m_scrollBack;
 	int m_keyTick = -1;  //!< ED-194: the point the keys edit, or -1
+	bool m_keyPointCheckQueued = false;  //!< ED-194 (new-p9-582): a re-check waits for the next event-loop turn
 
 	void drawCross(QPainter & p );
 	void drawAutomationPoint( QPainter & p, timeMap::iterator it );
@@ -338,6 +345,14 @@ public:
 	void setGhostSample(SampleClip* newSample) { m_editor->setGhostSample(newSample); };
 
 	const AutomationClip* currentClip();
+
+	//! 0.5.0 L13 (automation.editor_mode, ControlCommandsAutomationMode.cpp): the edit mode, its
+	//! portable name (draw, erase, draw_out_values, edit_tangents), and setting it THE WAY THE
+	//! TOOLBAR DOES - by triggering the matching action, so the checked button follows. False when
+	//! that action is disabled here (Edit Tangents on a non-cubic curve).
+	AutomationEditor::EditMode editorMode() const { return m_editor->m_editMode; }
+	QString editorModeName() const;
+	bool setEditorMode(AutomationEditor::EditMode mode);
 
 	void dropEvent( QDropEvent * _de ) override;
 	void dragEnterEvent( QDragEnterEvent * _dee ) override;

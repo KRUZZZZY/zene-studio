@@ -37,6 +37,7 @@
 namespace lmms
 {
 
+class AudioPortsModel;
 class AutomatableModel;
 class Effect;
 class EffectChain;
@@ -52,13 +53,20 @@ struct ControlDeviceEntry
 	QString name;        //!< plugin name ("amplifier"), LADSPA label ("amp_mono")
 	                     //!< or, for LV2, the plugin URI
 	QString displayName; //!< human name ("Amplifier")
-	QString format;      //!< "builtin" | "ladspa" | "lv2" | "vst3"
+	QString format;      //!< "builtin" | "ladspa" | "lv2" | "vst3" | "clap" | "au" | "vst2"
 	QString kind;        //!< "effect" | "instrument" | "tool" | "other"
 	QString file;        //!< LADSPA file stem, empty for other formats
 	QString label;       //!< LADSPA label, empty for other formats
 	QString uri;         //!< LV2 plugin URI, empty for other formats
 	QString className;   //!< VST3 class name, empty for other formats
+	QString component;   //!< Audio Unit "type:subtype:manufacturer" (Q050-491), empty for other formats
+	QString vst2Id;      //!< VST2 unique id, decimal (Q050-481.1), empty for other formats
+	QString vst2Binary;  //!< VST2 binary kind: "native" | "win64" | "win32" (Q050-481.1), empty for other formats
 	bool loadable;       //!< plugin.load accepts this entry
+	//! The n of this device's dev-<n> id, as controlDeviceCatalogue() numbered it (cluster
+	//! new-p9-80): the number the process issued to this device's identity, NOT the entry's
+	//! position in the list. -1 on an entry nobody numbered (a hand-built one).
+	int number = -1;
 };
 
 //! Appends this build's VST3 classes to \a out, through the VST3 hosts' own
@@ -87,19 +95,51 @@ LMMS_EXPORT void controlLv2DeviceEntries(QList<ControlDeviceEntry>* out);
 //! dev-<n> ids of the formats that were already there.
 LMMS_EXPORT void controlClapDeviceEntries(QList<ControlDeviceEntry>* out);
 
-//! The build's device catalogue in the stable order the dev-<n> ids use:
-//! built-in effects, built-in instruments, LADSPA (sorted by name), then LV2
-//! (sorted by URI). The order is deterministic for a binary, which is what
-//! makes dev-<n> stable; the hosted formats are appended after the built-ins so
-//! a build that gains a host does not renumber the existing dev-<n> ids.
+//! Q050-491: appends this build's Audio Unit (AUv2) components to \a out, through the AU hosts' own
+//! discovery (the system component registry, behind SubPluginFeatures::listSubPluginKeys()). The
+//! hosts are built on macOS only, so everywhere else this is a no-op and plugin.list has no "au"
+//! format. Called after the CLAP block, so the formats already there keep their dev-<n> ids.
+LMMS_EXPORT void controlAuDeviceEntries(QList<ControlDeviceEntry>* out);
+
+//! Q050-481.1: appends the VST2 instruments the Carla-backed VST2 host (plugins/CarlaVst2, module
+//! "carlavst2") discovers, through its own SubPluginFeatures::listSubPluginKeys() - Carla's
+//! out-of-process discovery tools, native and through Wine - and then (Q050-481.2) the VST2 effects
+//! of plugins/CarlaVst2Effect ("carlavst2effect"). A no-op when the build has no such host or no
+//! Carla runtime is installed. Called after every other format, so no existing dev-<n> moves.
+LMMS_EXPORT void controlVst2DeviceEntries(QList<ControlDeviceEntry>* out);
+
+//! The build's device catalogue as discovered right now: built-in effects,
+//! built-in instruments, LADSPA (sorted by name), then LV2, VST3, CLAP, AU and
+//! VST2. Every entry carries its stable number (ControlDeviceEntry::number): the
+//! process keeps an append-only table from a device's identity (format, name,
+//! file, label, uri, className, component, vst2Id) to its n, so a device keeps
+//! its dev-<n> for the life of the process however the plug-in directory changes
+//! - a device that appears later gets a NEW n, a device that goes away leaves its
+//! n unused, and nothing is ever renumbered (cluster new-p9-80). The first
+//! catalogue of a process is numbered in list order, so a fresh process numbers
+//! the devices it finds exactly as every earlier build did.
 LMMS_EXPORT QList<ControlDeviceEntry> controlDeviceCatalogue();
 
-//! The catalogue entry whose dev-<n> id is \a id; \a index receives n.
+//! Test seam (cluster new-p9-80): the catalogue controlDeviceCatalogue() reports
+//! instead of discovering this build's plug-ins, so a regression can change the
+//! catalogue between a listing and a load deterministically, on every platform
+//! and every plug-in-host option. nullptr restores the real discovery; only a
+//! test sets it, and the product never does.
+using ControlDeviceCatalogueSource = QList<ControlDeviceEntry> (*)();
+LMMS_EXPORT void controlDeviceCatalogueSetSourceForTest(ControlDeviceCatalogueSource source);
+
+//! The device whose dev-<n> id is \a id, found by its identity in a fresh
+//! discovery; \a index receives n (the entry's own stable number, never its
+//! position). InvalidArgs for a malformed id, NotFound for an n this process
+//! never issued, Refused for an n it issued to a device the build no longer
+//! lists - an id never loads a different device than the one it was handed out
+//! for.
 LMMS_EXPORT bool controlDeviceById(const QString& id, ControlDeviceEntry* entry, int* index,
 	ControlResult* error);
 
-//! JSON for one catalogue entry (the plugin.list element shape).
-LMMS_EXPORT QJsonObject controlDeviceJson(const ControlDeviceEntry& entry, int index);
+//! JSON for one catalogue entry (the plugin.list element shape); its id is the
+//! entry's stable number.
+LMMS_EXPORT QJsonObject controlDeviceJson(const ControlDeviceEntry& entry);
 
 //! Who made @a entry, as its own format reports it: "Zene Studio" for a
 //! built-in, the LADSPA maker's string, the LV2 author's name, or the VST3 /
@@ -110,18 +150,32 @@ LMMS_EXPORT QJsonObject controlDeviceJson(const ControlDeviceEntry& entry, int i
 //! read, so the wire and the window cannot disagree.
 LMMS_EXPORT QString controlDeviceVendor(const ControlDeviceEntry& entry);
 
-//! A plugin.* target: a Song track or a mixer channel and the effect chain it owns.
+//! A plugin.* target: a Song track, a mixer channel or (Q050-111) an audio clip, and the effect chain it owns.
 struct ControlTarget
 {
-	QString id;                      //!< "trk-<n>" / "ch-<n>"
-	QString kind;                    //!< "track" | "channel"
+	QString id;                      //!< "trk-<n>" / "ch-<n>" / "clip-<n>"
+	QString kind;                    //!< "track" | "channel" | "clip"
 	QString typeName;                //!< the track's type, or "channel"
 	EffectChain* chain = nullptr;    //!< never null on success
 	InstrumentTrack* instrumentTrack = nullptr;
 };
 
-//! Resolves "trk-<n>" or "ch-<n>"; false and *error set on failure.
+//! Resolves "trk-<n>", "ch-<n>" or "clip-<n>" (an audio clip's own effects, Q050-111); false and *error set
+//! on failure.
 LMMS_EXPORT bool resolveControlTarget(const QString& id, ControlTarget* target, ControlResult* error);
+
+/*! Q050-155.2: how many channels the bus a device in @a targetId ("ch-<n>", "trk-<n>", ...) addresses through its
+ *  pins: N for a mixer channel set to discrete-N (its devices see every channel by index), 2 for any other host. */
+LMMS_EXPORT int controlHostBusChannels(const QString& targetId);
+/*! The speaker names (L, R, C, LFE, Ls, Rs, ...) of the bus a device in @a targetId addresses, in channel order -
+ *  one per controlHostBusChannels() channel. Empty when the host has no named layout (stereo, mono, discrete-N). */
+LMMS_EXPORT QStringList controlHostBusSpeakers(const QString& targetId);
+//! Q050-155.2: grows @a model's track channels to its host bus (controlHostBusChannels) - never shrinks them.
+LMMS_EXPORT void fitPinsToHostBus(const QString& targetId, AudioPortsModel* model);
+
+//! The device chains a mixer channel has beside its own, \a target's: its rack's parallel chains, then its post-fader
+//! inserts. None for a track. fx-<n> ids are unique across all of them.
+LMMS_EXPORT QList<EffectChain*> otherDeviceChains(const ControlTarget& target);
 
 //! The effect addressed by \a pluginId ("fx-<n>") inside \a target.
 LMMS_EXPORT Effect* resolveControlEffect(const ControlTarget& target, const QString& pluginId,
@@ -157,6 +211,9 @@ LMMS_EXPORT bool controlDeviceParameters(const ControlTarget& target, const QStr
 
 //! The effect as dsp.get_state reports it, addressing it as "fx-<index>".
 LMMS_EXPORT QJsonObject controlEffectJson(Effect* effect, int index);
+//! The plug-in's OWN name (Rune 515): a hosted plug-in's key name (the VST3/CLAP/LV2 plug-in), else the
+//! descriptor's display name - which for a hosted format names only the format ("VST3").
+LMMS_EXPORT QString controlPluginOwnName(const Plugin* plugin);
 
 //! The effect's own state XML, wrapped in this fork's container element
 //! (<zenepluginstate plugin="..." ladspa_file="..." ladspa_label="...">).
@@ -199,6 +256,21 @@ LMMS_EXPORT bool controlVst3DeviceModule(const ControlDeviceEntry& entry, QStrin
 LMMS_EXPORT bool controlClapDeviceModule(const ControlDeviceEntry& entry, QString* pluginName,
 	Plugin::Descriptor::SubPluginFeatures::Key* key, bool* useKey, ControlResult* error);
 
+//! Q050-491: the same for an Audio Unit entry: the host module ("aueffect" / "auinstrument") and the
+//! "component" key plugins/AuEffect/AuSubPluginFeatures.cpp builds. False and *error set (Refused) on
+//! a build without an AU host - every build but macOS - and when the entry names no valid component.
+LMMS_EXPORT bool controlAuDeviceModule(const ControlDeviceEntry& entry, QString* pluginName,
+	Plugin::Descriptor::SubPluginFeatures::Key* key, bool* useKey, ControlResult* error);
+
+//! Q050-481.1: the same for a VST2 entry: the "carlavst2" module (an instrument) or, Q050-481.2,
+//! "carlavst2effect" (an effect), and the (file, name, uniqueid, binary) key both build and a saved
+//! project stores. False and *error set when the build has no such host or its binary is gone.
+LMMS_EXPORT bool controlVst2DeviceModule(const ControlDeviceEntry& entry, QString* pluginName,
+	Plugin::Descriptor::SubPluginFeatures::Key* key, bool* useKey, ControlResult* error);
+
+//! Q050-491: true when this build hosts Audio Units (macOS). plugin.list offers "au" only then.
+LMMS_EXPORT bool controlAuHostingBuilt();
+
 //! True when the module is present and exposes lmms_plugin_main - the check
 //! that keeps Plugin::instantiate()'s modal error box out of a headless call.
 LMMS_EXPORT bool controlPluginIsInstantiable(const QString& pluginName, ControlResult* error);
@@ -218,6 +290,11 @@ struct ControlDeviceHandle
 	InstrumentTrack* track = nullptr;
 	QString pluginName; //!< "amplifier", "ladspaeffect", "tripleoscillator"
 	QString folder;     //!< the preset sub-directory the product uses for this device
+	//! Cluster 4984: the folder this device's presets used before `folder` became per plugin (the key's `plugin`
+	//! attribute, else pluginName); empty when equal to `folder`. Read only.
+	QString legacyFolder;
+	QString identityAttribute; //!< the key attribute `folder` was derived from (e.g. "class")
+	QString identityValue;     //!< ... and its value (e.g. "Reverb A")
 };
 
 //! Resolves \a pluginId ("fx-<n>" or "inst") on \a target.
@@ -248,6 +325,19 @@ LMMS_EXPORT ControlResult controlRestoreCapturedState(const QString& targetId,
 LMMS_EXPORT QString controlUserPresetDir(const ControlDeviceHandle& handle);
 LMMS_EXPORT QString controlFactoryPresetDir(const ControlDeviceHandle& handle);
 
+//! Where one preset file of a device lives.
+struct ControlPresetLocation
+{
+	QString path;
+	bool factory = false;
+	bool legacy = false;
+};
+
+//! Cluster 4984: the device's presets: its user then factory folder, then (read only) the old shared folder's
+//! user then factory files that belong to this device.
+LMMS_EXPORT QJsonArray controlListDevicePresets(const ControlDeviceHandle& handle);
+LMMS_EXPORT ControlPresetLocation controlFindDevicePreset(const ControlDeviceHandle& handle, const QString& fileName);
+
 //! Selects the bounded reader's input class. Project documents have a separate
 //! allowance from device state and preset files.
 enum class ControlFileReadPurpose
@@ -264,6 +354,9 @@ LMMS_EXPORT bool controlWriteFileBytes(const QString& path, const QByteArray& by
 LMMS_EXPORT QString controlSha256OfBytes(const QByteArray& bytes);
 //! What the command replaced: existence, size, hash and the bounded content.
 LMMS_EXPORT QJsonObject controlFileSnapshot(const QString& path);
+//! Adds the bounded replaced bytes to \a snapshot as `previous_content` (text view) and
+//! `previous_content_base64` (byte-exact, for content that is not UTF-8).
+LMMS_EXPORT void controlInsertPreviousContent(QJsonObject* snapshot, const QByteArray& bytes);
 //! Refuses a preset name that would escape its preset directory.
 LMMS_EXPORT bool controlSafePresetName(const QString& name, ControlResult* error);
 //! The preset file name for \a name (".xpf" appended when missing).

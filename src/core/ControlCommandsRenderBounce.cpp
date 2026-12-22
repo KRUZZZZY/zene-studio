@@ -58,7 +58,6 @@ struct Target
 {
 	int id = -1;
 	QByteArray fingerprint;
-	bool wasMuted = false;
 };
 
 struct BounceContext
@@ -78,6 +77,8 @@ struct BounceContext
 	TempoMap tempoMap;
 	bool rangeAllTracks = true;
 	QVector<int> rangeTrackIds;
+	//! The mixer state the render bakes in (its channels' devices, faders and routing), captured with the job.
+	RenderMixerState mixer;
 };
 
 struct RangeLanding
@@ -177,6 +178,14 @@ bool targetStillMatches(const BounceContext& context, QString* error)
 		}
 	}
 	if (context.operation == QLatin1String("range_bounce") && !rangeStillMatches(context, error)) { return false; }
+	// A channel's devices and fader are in the render as much as the track's own are, and no track fingerprint
+	// carries them (cluster new-p14-49).
+	const QString mixerProblem = renderMixerChanged(context.mixer);
+	if (!mixerProblem.isEmpty())
+	{
+		*error = mixerProblem;
+		return false;
+	}
 	return tempoStillMatches(context, error);
 }
 
@@ -184,18 +193,11 @@ QJsonObject applyFreeze(const std::shared_ptr<BounceContext>& context,
 		Track* source, const BounceInPlace::Result& rendered, QString* error)
 {
 	QJsonArray overlapping;
-	std::vector<Track::FrozenTake::MutedClip> muted;
-	const QString path = rendered.path;
-	const tick_t start = context->wholeTrack ? 0 : context->range.start;
-	const tick_t end = rendered.range.end;
-	// One Track checkpoint BEFORE the cuts and the freeze, exactly as freeze.region does: one control.undo
-	// puts back the pre-cut arrangement and takes the freeze off (a redo re-freezes), in a single journal step.
-	source->addJournalCheckPoint();
-	if (!context->wholeTrack) { muted = control::isolateFreezeRegion(source, context->range, &overlapping); }
-	QString freezeError;
-	if (!source->freezeTo(path, start, end, muted, &freezeError, !context->wholeTrack))
+	// The same install as freeze.region: one Track checkpoint BEFORE the cuts and the freeze (one control.undo puts
+	// back the pre-cut arrangement and takes the freeze off), and every refusal - the region window, a take that
+	// cannot be opened (new-p14-51) - comes before that checkpoint, so a failed job leaves no cut and no step.
+	if (!control::installFreezeTake(source, rendered, context->range, context->wholeTrack, &overlapping, error))
 	{
-		*error = freezeError;
 		return {};
 	}
 	QJsonObject result = frozenState(source);
@@ -210,7 +212,12 @@ QJsonObject applyBounceLand(const std::shared_ptr<BounceContext>& context,
 	const QString sourceId = context->sourceId;
 	const QString name = context->sourceName + QObject::tr(" (bounce)");
 	const tick_t at = context->range.start;
-	const bool wasMuted = context->targets.front().wasMuted;
+	// new-p23-20: the mute undo restores is the one live at apply time, not the queued
+	// snapshot. targetStillMatches runs before this, so any change during the render
+	// itself already refused the job; a change in the applying window after that check
+	// must still be honoured, exactly as the synchronous bounce.land reads it after
+	// its render (ControlCommandsBounceLand.cpp).
+	const bool wasMuted = source->isMuted();
 	auto landed = std::make_shared<int>(-1);
 	Track* made = control::landAudioTrack(name, path, at, -1);
 	if (made == nullptr)
@@ -281,7 +288,10 @@ std::shared_ptr<RangeLanding> makeRangeLanding(const BounceContext& context, con
 	for (const Target& target : context.targets)
 	{
 		landing->sourceIds.push_back(target.id);
-		landing->muted.push_back(target.wasMuted);
+		// new-p23-20: the per-source mute undo restores is the live one at apply
+		// time, not the queued snapshot (see applyBounceLand).
+		Track* live = currentTrack(target.id);
+		landing->muted.push_back(live != nullptr ? live->isMuted() : false);
 	}
 	return landing;
 }
@@ -421,6 +431,13 @@ ControlResult captureOperationState(const std::shared_ptr<BounceContext>& contex
 		return ControlResult::failure(ControlErrorKind::Refused,
 			QStringLiteral("%1 is already frozen; freeze.unfreeze first").arg(control::trackIdOf(first)));
 	}
+	if (context->operation == QLatin1String("flatten"))
+	{
+		if (const QString refusal = control::flattenRefusal(first); !refusal.isEmpty())
+		{
+			return ControlResult::failure(ControlErrorKind::Refused, refusal);
+		}
+	}
 	if (context->operation == QLatin1String("flatten")
 		&& !captureTrackXml(first, &context->sourceXml, StructuralSnapshotLimit))
 	{
@@ -430,7 +447,7 @@ ControlResult captureOperationState(const std::shared_ptr<BounceContext>& contex
 	context->sourceId = control::trackIdOf(first);
 	context->sourceName = first->name();
 	context->sourceIndex = trackIndexIn(Engine::getSong(), first);
-	for (Track* track : tracks) { context->targets.push_back({track->id(), {}, track->isMuted()}); }
+	for (Track* track : tracks) { context->targets.push_back({track->id(), {}}); }
 	return ControlResult::success();
 }
 
@@ -461,6 +478,7 @@ bool prepareBounceJob(const QJsonObject& args, const std::shared_ptr<BounceConte
 		}
 		context->targets[i].fingerprint = fingerprint.toLatin1();
 	}
+	context->mixer = captureRenderMixer(renderTracks);
 
 	job->kind = RenderJob::Kind::Bounce;
 	job->operation = context->operation;
@@ -504,14 +522,10 @@ ControlResult queueBounceImpl(const QJsonObject& args, bool allowOutputOnly, boo
 		return ControlResult::failure(ControlErrorKind::Refused, error);
 	}
 	const int id = queue.add(std::move(job));
-	if (id < 0)
-	{
-		BounceInPlace::discardPreparedRender(&job.bounce);
-		return capacityError(queue);
-	}
+	if (id < 0) { return capacityError(queue); }
 	if (startImmediately) { queue.start(); }
 	const RenderJob* accepted = queue.job(id);
-	return ControlResult::success({{QStringLiteral("job"), id}, {QStringLiteral("kind"), QStringLiteral("bounce")},
+	return ControlResult::success({{QStringLiteral("job"), id}, {QStringLiteral("task"), QStringLiteral("render-%1").arg(id)}, {QStringLiteral("kind"), QStringLiteral("bounce")},
 		{QStringLiteral("operation"), operation}, {QStringLiteral("state"), accepted != nullptr ? RenderQueue::stateName(accepted->state) : QStringLiteral("queued")},
 		{QStringLiteral("out"), outPath}});
 }

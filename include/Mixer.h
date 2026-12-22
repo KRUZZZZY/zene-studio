@@ -31,6 +31,7 @@
 #include "HardwareIo.h"
 #include "JournallingObject.h"
 #include "LatencyCompensation.h"
+#include "MixerBusFreeze.h"
 #include "MixerPostInserts.h"
 #include "MixerStrip.h"
 #include "MixerSurround.h"
@@ -43,6 +44,7 @@
 #include <bitset>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <set>
 #include <vector>
@@ -60,6 +62,9 @@ using MixerSidechainRouteVector = std::vector<MixerSidechainRoute*>;
 
 //! VCA / mix-and-edit group (task #622); defined in VcaGroup.h.
 class VcaGroup;
+
+//! Q050-108: a strip's live loudness meter; defined in StripMeters.h.
+class StripLoudness;
 
 //! Tap point for a sidechain send (Phase D, spec 4.3; Reaper I_SENDMODE 0-3).
 enum class SidechainTapPoint : int
@@ -97,11 +102,20 @@ public:
 	//! stereo, panner off - and nothing saved - unless a project sets them.
 	ChannelSurround m_surround;
 
+	//! Q050-124: the bus's frozen take (MixerBusFreeze.h); empty - and nothing saved - unless the bus is frozen.
+	BusFreeze m_freeze;
+
 	// set to true if any effect in the channel is enabled and running
 	bool m_stillRunning;
 
 	float m_peakLeft;
 	float m_peakRight;
+	//! Q050-100: the same post-fader, post-insert peak, held for the meter SPEECH/watch path.
+	//! The GUI meter consumes and clears m_peakLeft each tick; a command or a peak watch must
+	//! not race that consumer, so these are written by the mixer worker and are never reset by
+	//! the interface. They are atomics, like the strip's other published readings.
+	MeterValue m_speechPeakLeft;
+	MeterValue m_speechPeakRight;
 	//! Interleaved stereo buffer (one track channel pair) this channel is mixed into
 	SampleFrame* m_buffer;
 	//! Bus view over m_buffer, used for effect processing and mixing
@@ -154,6 +168,15 @@ public:
 	MeterValue m_liveBakedPeakLeft;  //!< The baked post-fader output peak, for post-fader send meters.
 	MeterValue m_liveBakedPeakRight;
 	std::atomic<bool> m_livePostInsertsBaked{false};  //!< Whether this period's live baked peaks are valid.
+	// Q050-108 (StripMeters.h): the strip's own meter mode (0 follows the mixer view), its VU needle (written by the
+	// mixer worker, read by the interface) and its loudness meter, built on the control thread when first asked for.
+	std::atomic<int> m_meterMode{0};
+	MeterValue m_vuLeft;
+	MeterValue m_vuRight;
+	std::array<float, 4> m_vuState{};  //!< the needle's two stages a side (mixer worker only)
+	bool m_vuRunning = false;  //!< mixer worker only
+	std::unique_ptr<StripLoudness> m_loudnessOwner;  //!< control thread
+	std::atomic<StripLoudness*> m_loudness{nullptr};
 	QString m_name;
 	/*! One render thread's private slice of this channel's input (cluster new-p10-249).
 	 *  Mixer::mixToChannel runs on every AudioEngine render thread, so adding straight
@@ -183,6 +206,23 @@ public:
 	//! release/acquire pair (ThreadableJob::queue() / process()), which
 	//! happens after the latch pass in masterMix (D1, mixer concurrency audit).
 	std::atomic<bool> m_muted;
+	//! Control thread: set while a solo is active for a channel the solo muted
+	//! (it was not muted by the user before the solo) whose signal reaches an
+	//! audible channel's sidechain input. Cleared by activateSolo() and
+	//! deactivateSolo().
+	std::atomic<bool> m_soloDetector{false};
+	//! Per-period latch written next to m_muted in Mixer::prepareMasterMix:
+	//! `muted && m_soloDetector`. The channel is processed (so its sidechain
+	//! sends feed a detector) but stays inaudible: m_muted keeps meaning
+	//! "audibly muted" for the direct outs, cue and listen readers.
+	std::atomic<bool> m_detectorOnly{false};
+	//! True when this period's processing is skipped: muted, and not kept alive
+	//! as a solo detector source.
+	bool skipsProcessing() const
+	{
+		return m_muted.load(std::memory_order_relaxed)
+			&& !m_detectorOnly.load(std::memory_order_relaxed);
+	}
 
 	// pointers to other channels that this one sends to
 	MixerRouteVector m_sends;
@@ -236,6 +276,9 @@ public:
 
 	bool requiresProcessing() const override { return true; }
 	void unmuteForSolo();
+	//! Control thread: mark this muted channel, and everything that feeds it
+	//! (regular and sidechain sends), as a solo detector source (m_soloDetector).
+	void keepForSoloDetector();
 	void unmuteSenderForSolo();
 	void unmuteReceiverForSolo();
 
@@ -272,6 +315,14 @@ public:
 		m_inputLatencyFrames.store(frames, std::memory_order_relaxed);
 	}
 
+	/*! Q050-339: the channel's manual delay in frames at the engine's rate - positive plays its output later,
+	 *  negative earlier (every other path into the same receivers is then delayed instead). It enters the PDC
+	 *  graph as a negative latency on the channel's output (Mixer::resolveLatency), so the sends out of the
+	 *  channel are compensated by it; the master has no later summing point and takes none. 0 by default
+	 *  (nothing saved). Control thread writes, the audio thread reads. */
+	int offsetFrames() const { return m_offsetFrames.load(std::memory_order_relaxed); }
+	void setOffsetFrames(int frames) { m_offsetFrames.store(frames, std::memory_order_relaxed); }
+
 	//! VCA / mix group (#622): the gain the channel's group publishes, applied
 	//! as one extra multiply to the post-FX buffer. 1.0f when the channel is in
 	//! no group (and when its group is at unity). Written on the control thread
@@ -293,6 +344,9 @@ public:
 
 private:
 	void doProcessing() override;
+	//! The trim-to-pan stages after the inputs are summed: the devices (chain or rack), the hardware insert, the
+	//! VCA gain, the strip's output stages and the pan. A frozen bus skips them: its take already carries them.
+	void processInserts(const f_cnt_t fpp);
 	//! The two sets carry the channels already expanded by the ongoing solo
 	//!  propagation, one set per walk direction: a channel reached sender-only
 	//!  must still be expanded by a receiver walk, and the reverse. Feedback
@@ -313,6 +367,7 @@ private:
 	std::optional<QColor> m_color;
 	//! PDC alignment point; see inputLatencyFrames().
 	std::atomic<int> m_inputLatencyFrames{0};
+	std::atomic<int> m_offsetFrames{0};  //!< Q050-339: see offsetFrames()
 };
 
 class MixerRoute : public QObject
@@ -374,6 +429,9 @@ public:
 	//! Whether the receiver mixes this send this period: switched on, and the sender has signal - or
 	//! a compensated delay line (@a compensate) or a feedback snapshot may still hold some.
 	bool delivers(bool compensate) const;
+	//! A detector-only sender (see MixerChannel::m_detectorOnly) reaches only
+	//! another detector-only channel, never an audible one.
+	bool soloSilenced() const;
 
 	//! PDC (#605): frames of delay this send applies at the receiver so the
 	//! sender's path lands on the receiver's alignment point.
@@ -408,9 +466,15 @@ public:
 	//! Whether the committed snapshot was silence when it was taken, so the
 	//! receiver can stop pulling a decayed loop instead of staying awake on it.
 	bool feedbackCommittedQuiet() const { return m_feedbackCommittedQuiet; }
-	//! Sender side (doProcessing): copy this period's block into the route's
-	//! private intermediate and record whether it was silence.
-	void writeFeedback(const SampleFrame* in, f_cnt_t frames);
+	//! Whether the committed snapshot already carries the sender's fader and
+	//! post-fader inserts (MX-082), so the receiver reads the fader as 1. It
+	//! travels with the snapshot because the sender's own baked() flag
+	//! describes a different period and its worker may be writing it.
+	bool feedbackCommittedBaked() const { return m_feedbackCommittedBaked; }
+	//! Sender side (doProcessing, after the post-fader inserts): copy this
+	//! period's block into the route's private intermediate and record whether
+	//! it was silence and whether it is the baked post-fader signal.
+	void writeFeedback(const SampleFrame* in, f_cnt_t frames, bool baked);
 	//! A muted sender writes no snapshot (doProcessing never runs); clearing
 	//! here gives the loop silence instead of the last block forever - the
 	//! D2(iii) rule, for feedback sends.
@@ -441,6 +505,9 @@ public:
 		//! write them, prepareMasterMix publishes them to the committed pair).
 		bool m_feedbackQuiet = true;
 		bool m_feedbackCommittedQuiet = true;
+		//! Baked flags captured and published the same way (MX-082).
+		bool m_feedbackBaked = false;
+		bool m_feedbackCommittedBaked = false;
 };
 
 //! A sidechain send (Phase D, task #587). Unlike MixerRoute, sidechain audio
@@ -579,13 +646,15 @@ public:
 	void masterMix( SampleFrame* _buf );
 
 	//! PDC (#605): total latency from a source entering the mixer to the
-	//! master output. A null test shifts its dry reference by this amount.
-	//! When a requested alignment exceeds what the delay lines can apply
-	//! (LatencyCompensation::MaxFrames) the value is clamped to that bound, so
-	//! it never advertises a compensation the graph cannot honour; the
+	//! master output - the LAST path to arrive, i.e. the master channel's
+	//! alignment point plus its own always-applied chain. A compensation delay
+	//! above what the delay lines can apply (LatencyCompensation::MaxFrames) is
+	//! clamped, which makes THAT path arrive EARLY and never lengthens the
+	//! graph, so the total stays the alignment point: it is the alignment that
+	//! limits what the graph can honour, not the graph's latency
+	//! (latencyCompensationClamped() is the report of the clamped delays). The
 	//! exceeding chain reports the shortfall once on the control thread
-	//! (EffectChain::refreshLatency). At or below the bound this is the exact
-	//! requested value.
+	//! (EffectChain::refreshLatency).
 	int totalLatencyFrames() const
 	{
 		return m_totalLatencyFrames.load(std::memory_order_relaxed);
@@ -609,6 +678,13 @@ public:
 	//! PDC (#605): the alignment point of a channel's input, or 0 when the
 	//! index is out of range.
 	int channelInputLatency(mix_ch_t channel) const;
+	//! Recompute PDC while project loading still holds the engine's change guard.
+	void publishLatencyCompensationForProjectLoad() { updateLatencyCompensation(); }
+#ifdef LMMS_TESTING
+	using LatencyUpdateProbe = void (*)(Mixer*);
+	static void setLatencyUpdateProbeForTest(LatencyUpdateProbe probe) { s_latencyUpdateProbe = probe; }
+	inline static LatencyUpdateProbe s_latencyUpdateProbe = nullptr;
+#endif
 
 	void saveSettings( QDomDocument & _doc, QDomElement & _parent ) override;
 	void loadSettings( const QDomElement & _this ) override;
@@ -620,8 +696,26 @@ public:
 
 	MixerChannel * mixerChannel( int _ch )
 	{
+#ifdef LMMS_TESTING
+		if( _ch < 0 || _ch >= static_cast<int>( m_mixerChannels.size() ) ) { return refusedLookupForTesting(); }
+#endif
 		return m_mixerChannels[_ch];
 	}
+
+	/*! Call off every channel's hardware insert ping. A device install replaces the loop a ping in
+	 *  flight was measuring, and a replacement that keeps the sample rate is invisible to the period
+	 *  (HardwareInsert::process()'s rate guard sees a rate change only), so the swap itself has to
+	 *  drop the request or the wait. Runs on the thread that installs the device, through
+	 *  AudioEngine::sampleRateChanged. */
+	void cancelPendingHardwareInsertPings();
+
+#ifdef LMMS_TESTING
+	//! Test seam (cluster new-p14-29): a mixerChannel() call that names no channel is refused and counted here,
+	//! before the channel vector is read. Compiled out of the shipping product; no member is added.
+	static MixerChannel * refusedLookupForTesting();
+	//! The refused lookups since the last call; the count starts again at zero.
+	static int takeRefusedLookupsForTesting();
+#endif
 
 	// make the output of channel fromChannel go to the input of channel toChannel
 	// it is safe to call even if the send already exists
@@ -708,11 +802,16 @@ public:
 	void deactivateSolo();
 	//! 0.5.0 L08 (MX-029): additive solo - every soloed channel is heard (MixerStrip.cpp).
 	void applyAdditiveSolo();
+	//! Keep the sidechain sources of every audible channel processing under solo
+	//! so its detector still gets signal (they stay inaudible).
+	void keepSidechainSourcesForSolo();
 
 	// ---- VCA / mix-and-edit groups (#622) ----
 
-	//! Create a group. `id` < 0 picks the lowest unused id (the normal path);
-	//! a project load passes the id the file recorded.
+	//! Create a group. `id` < 0 picks the next never-reused id (the normal
+	//! path, cluster new-p21-82: a reused id would collide with a removed
+	//! group's recorded undo snapshot); a project load passes the id the
+	//! file recorded, and an explicit id advances the counter past itself.
 	VcaGroup* createVcaGroup(const QString& name = QString(), int id = -1);
 	//! The group with this id, or nullptr.
 	VcaGroup* vcaGroup(int id) const;
@@ -809,6 +908,11 @@ private:
 
 	//! VCA / mix groups (#622); control thread only.
 	std::vector<VcaGroup*> m_vcaGroups;
+	//! The next automatic VCA group id. Monotonic within a group set's
+	//! lifetime (reset only by clearVcaGroups(), the fresh-mix boundary a
+	//! project load also crosses) so an id a removed group's undo snapshot
+	//! still names is never handed to a new group.
+	int m_nextVcaGroupId = 0;
 
 	//! The cycle-permitted submode (#709); control thread only - the flag a
 	//! route was CREATED under is what the workers see (MixerRoute::m_feedback).

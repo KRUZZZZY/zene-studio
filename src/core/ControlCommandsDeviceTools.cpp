@@ -32,6 +32,7 @@
  *    device's own settings document (its 'impulse' attribute), so an undo restores the previous one. */
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <utility>
 #include <vector>
@@ -117,7 +118,8 @@ bool readCrossovers(const QJsonObject& args, RackSplit* split, ControlResult* er
 	for (const QJsonValue& value : values)
 	{
 		const double hz = value.toDouble(-1.0);
-		if (!value.isDouble() || hz < RackSplit::MinCrossoverHz || hz > RackSplit::MaxCrossoverHz)
+		// NaN compares false against every bound, so the range test alone lets it through.
+		if (!value.isDouble() || !std::isfinite(hz) || hz < RackSplit::MinCrossoverHz || hz > RackSplit::MaxCrossoverHz)
 		{
 			*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
 				QStringLiteral("a crossover is a frequency in Hz between %1 and %2").arg(static_cast<double>(RackSplit::MinCrossoverHz)).arg(static_cast<double>(RackSplit::MaxCrossoverHz)));
@@ -282,37 +284,49 @@ ControlResult removeConsoles()
 		MixerChannel* channel = Engine::mixer()->mixerChannel(i);
 		const std::vector<Effect*> consoles = consolesOn(channel->m_fxChain);
 		if (consoles.empty() || !devicesRecordable(consoles)) { continue; }
-		removeDevicesRecorded(channelChain(channelIdOf(channel)), consoles);
-		removed += static_cast<int>(consoles.size());
+		removed += removeDevicesRecorded(channelChain(channelIdOf(channel)), consoles);
 	}
 	if (removed > 0) { Engine::getSong()->setModified(); }
 	return ControlResult::success({{QStringLiteral("removed"), removed}});
 }
 
 //! A console added to every channel without one (from @a state); the changes @a args makes to the
-//! ones already there gathered in @a writes. The channels a console was added to.
-int placeConsoles(const QJsonObject& args, const QString& state, std::vector<std::pair<AutomatableModel*, float>>* writes)
+//! ones already there gathered in @a writes, and the number placed in @a added. False, with @a error
+//! set, when a channel's console could not be built: the caller reports that failure (the registry's
+//! failed-edit rollback then takes back the consoles this call already placed) instead of counting the
+//! channel as one that needed none (cluster 5642).
+bool placeConsoles(const QJsonObject& args, const QString& state,
+	std::vector<std::pair<AutomatableModel*, float>>* writes, int* added, ControlResult* error)
 {
-	int added = 0;
-	ControlResult error;
 	for (int i = 0; i < Engine::mixer()->numChannels(); ++i)
 	{
 		MixerChannel* channel = Engine::mixer()->mixerChannel(i);
+		const QString id = channelIdOf(channel);
 		const std::vector<Effect*> consoles = consolesOn(channel->m_fxChain);
 		for (Effect* console : consoles)
 		{
 			const auto more = consoleWrites(console, args);
 			writes->insert(writes->end(), more.begin(), more.end());
 		}
-		if (consoles.empty() && !recreateDevices(channelChain(channelIdOf(channel)), {state}, -1, &error).isEmpty()) { ++added; }
+		if (!consoles.empty()) { continue; }
+		ControlResult why;
+		if (!recreateDevices(channelChain(id), {state}, -1, &why).isEmpty()) { ++*added; continue; }
+		// An empty result is a console this channel did not get - the rebuild either said why or could not find
+		// the channel at all - and counting it as a channel that needed none is how the apply claimed a success
+		// it did not have.
+		const QString reason = why.errorMessage.isEmpty() ? QStringLiteral("the engine did not build it") : why.errorMessage;
+		*error = ControlResult::failure(why.ok ? ControlErrorKind::Refused : why.errorKind,
+			QStringLiteral("the console could not be built on %1: %2").arg(id, reason));
+		return false;
 	}
-	return added;
+	return true;
 }
 
 ControlResult consoleApply(const QJsonObject& args)
 {
 	const double drive = args.value(QStringLiteral("drive")).toDouble(0.0);
-	if (drive < 0.0 || drive > 100.0)
+	// NaN compares false against every bound, so the range test alone lets it through.
+	if (!std::isfinite(drive) || drive < 0.0 || drive > 100.0)
 	{
 		return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("'drive' is 0..100 (%)"));
 	}
@@ -321,7 +335,8 @@ ControlResult consoleApply(const QJsonObject& args)
 	ControlResult error;
 	if (!consoleTemplate(args, &state, &error)) { return error; }
 	std::vector<std::pair<AutomatableModel*, float>> writes;
-	const int added = placeConsoles(args, state, &writes);
+	int added = 0;
+	if (!placeConsoles(args, state, &writes, &added, &error)) { return error; }
 	const int changed = writeModelsRecorded(writes);
 	if (added > 0 || changed > 0) { Engine::getSong()->setModified(); }
 	return ControlResult::success({{QStringLiteral("added"), added}, {QStringLiteral("changed"), changed},
@@ -332,16 +347,30 @@ ControlResult consoleApply(const QJsonObject& args)
 // the convolution reverb's impulse response
 // ---------------------------------------------------------------------------
 
+//! The convolution reverb's controls element in @a doc (a device's settings document); null when there is none.
+QDomElement convolutionControls(const QDomDocument& doc)
+{
+	return doc.elementsByTagName(QStringLiteral("ConvolutionReverbControls")).item(0).toElement();
+}
+
 //! @a state (a device's settings document) with the controls element's 'impulse' set to @a path.
 bool withImpulse(const QString& state, const QString& path, QString* changed)
 {
 	QDomDocument doc;
 	if (!doc.setContent(state)) { return false; }
-	QDomElement controls = doc.elementsByTagName(QStringLiteral("ConvolutionReverbControls")).item(0).toElement();
+	QDomElement controls = convolutionControls(doc);
 	if (controls.isNull()) { return false; }
 	controls.setAttribute(QStringLiteral("impulse"), path);
 	*changed = doc.toString();
 	return true;
+}
+
+//! The impulse path @a state (a device's settings document) holds; empty when there is none.
+QString impulseOf(const QString& state)
+{
+	QDomDocument doc;
+	if (!doc.setContent(state)) { return {}; }
+	return convolutionControls(doc).attribute(QStringLiteral("impulse"));
 }
 
 ControlResult impulseLoad(const QJsonObject& args)
@@ -367,6 +396,13 @@ ControlResult impulseLoad(const QJsonObject& args)
 	}
 	const ControlResult restored = controlRestoreEffectState(effect, after.toUtf8());
 	if (!restored.ok) { return restored; }
+	// The restore reports success once the XML is valid, but the plugin drops an impulse it cannot convert and keeps
+	// the previous one. Refused BEFORE any undo step or modified mark, with the previous state put back.
+	if (impulseOf(controlEffectStateXml(effect)) != path)
+	{
+		controlRestoreEffectState(effect, before.toUtf8());
+		return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("%1 could not be resampled or loaded as an impulse response").arg(path));
+	}
 	addUndoStep([targetId, pluginId, before]() { controlRestoreCapturedState(targetId, pluginId, before.toUtf8()); },
 		[targetId, pluginId, after]() { controlRestoreCapturedState(targetId, pluginId, after.toUtf8()); });
 	Engine::getSong()->setModified();

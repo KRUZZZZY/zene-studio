@@ -70,6 +70,53 @@
 #include "ReversibilityTestSupport.h"
 #include "../../../thirdparty/mts-esp/libMTSClient.h"
 
+// cluster new-p14-143: the client's master table (`global`) is internal to
+// libMTSClient.cpp, and the installed IPC library (libMTS.so) may be absent -
+// in which case every online query is inert - so the note-filter regression
+// below drives the client through a fake master. This file therefore compiles
+// that source itself, the same idiom and for the same duplicate-symbol reason
+// as AafImportTest.cpp, with the exported MTS_* names renamed so this copy
+// cannot collide with the one lmmsobjs already links.
+#define MTS_RegisterClient             localMtsRegisterClient
+#define MTS_DeregisterClient           localMtsDeregisterClient
+#define MTS_HasMaster                  localMtsHasMaster
+#define MTS_Client_ShouldUpdateLibrary localMtsClientShouldUpdateLibrary
+#define MTS_ShouldFilterNote           localMtsShouldFilterNote
+#define MTS_NoteToFrequency            localMtsNoteToFrequency
+#define MTS_RetuningAsRatio            localMtsRetuningAsRatio
+#define MTS_RetuningInSemitones        localMtsRetuningInSemitones
+#define MTS_FrequencyToNote            localMtsFrequencyToNote
+#define MTS_FrequencyToNoteAndChannel  localMtsFrequencyToNoteAndChannel
+#define MTS_GetScaleName               localMtsGetScaleName
+#define MTS_GetPeriodRatio             localMtsGetPeriodRatio
+#define MTS_GetPeriodSemitones         localMtsGetPeriodSemitones
+#define MTS_GetMapSize                 localMtsGetMapSize
+#define MTS_GetMapStartKey             localMtsGetMapStartKey
+#define MTS_GetRefKey                  localMtsGetRefKey
+#define MTS_ParseMIDIDataU             localMtsParseMidiDataU
+#define MTS_ParseMIDIData              localMtsParseMidiData
+#define MTS_HasReceivedMTSSysEx        localMtsHasReceivedMtsSysEx
+#include "../../../thirdparty/mts-esp/libMTSClient.cpp"
+#undef MTS_RegisterClient
+#undef MTS_DeregisterClient
+#undef MTS_HasMaster
+#undef MTS_Client_ShouldUpdateLibrary
+#undef MTS_ShouldFilterNote
+#undef MTS_NoteToFrequency
+#undef MTS_RetuningAsRatio
+#undef MTS_RetuningInSemitones
+#undef MTS_FrequencyToNote
+#undef MTS_FrequencyToNoteAndChannel
+#undef MTS_GetScaleName
+#undef MTS_GetPeriodRatio
+#undef MTS_GetPeriodSemitones
+#undef MTS_GetMapSize
+#undef MTS_GetMapStartKey
+#undef MTS_GetRefKey
+#undef MTS_ParseMIDIDataU
+#undef MTS_ParseMIDIData
+#undef MTS_HasReceivedMTSSysEx
+
 using namespace lmms;
 using namespace revtest;
 
@@ -160,6 +207,58 @@ QJsonArray frequenciesOf(int size, double value)
 	return frequencies;
 }
 
+//! 440 Hz everywhere except key 60 (0 = unmapped): a table MTS-ESP cannot
+//! publish whole, because its master table wants 128 live frequencies.
+QJsonArray holedFrequencies()
+{
+	QJsonArray frequencies;
+	for (int key = 0; key < SessionTuning::TableSize; ++key)
+	{
+		frequencies.append(key == 60 ? 0.0 : 440.0);
+	}
+	return frequencies;
+}
+
+//! Controllable-backend seam guard (new-p17-169 r2): forces the test build's
+//! MTS-ESP presence probe to answer "present" (the LMMS_TESTING env override
+//! in SessionTuning::mtsEspLibraryPresent) for its scope, restoring the prior
+//! environment on destruction - including the early return a failed QVERIFY
+//! takes. With presence forced, the vendored wrapper's MTS_* calls stay inert
+//! no-ops on a box without libMTS.so, which is exactly what the armed-master
+//! state machine under test needs (flags + publish gating, not IPC transport).
+struct ForcedMtsEspPresence
+{
+	ForcedMtsEspPresence()
+		: m_hadValue(qEnvironmentVariableIsSet("ZENE_TEST_MTS_ESP_PRESENT"))
+		, m_value(qgetenv("ZENE_TEST_MTS_ESP_PRESENT"))
+	{
+		qputenv("ZENE_TEST_MTS_ESP_PRESENT", "1");
+	}
+	~ForcedMtsEspPresence()
+	{
+		if (m_hadValue) { qputenv("ZENE_TEST_MTS_ESP_PRESENT", m_value); }
+		else { qunsetenv("ZENE_TEST_MTS_ESP_PRESENT"); }
+	}
+	ForcedMtsEspPresence(const ForcedMtsEspPresence&) = delete;
+	ForcedMtsEspPresence& operator=(const ForcedMtsEspPresence&) = delete;
+	bool m_hadValue;
+	QByteArray m_value;
+};
+
+//! mts.get_state's master flag as clients/state report it.
+bool masterArmed()
+{
+	return run(QStringLiteral("mts.get_state")).result
+		.value(QStringLiteral("mts_master")).toBool();
+}
+
+//! mts.get_state's unmapped-key count for the current table.
+int unmappedKeyCount()
+{
+	return run(QStringLiteral("mts.get_state")).result
+		.value(QStringLiteral("mts_unmapped_keys")).toInt();
+}
+
 //! The 12-TET value the pre-#712 branch computes - from the MODELS: base
 //! note, master pitch, pitch knob (no detune automation, no slide).
 double baseline12Tet(int key, int baseNote, int masterPitch, double pitchCents)
@@ -219,6 +318,27 @@ void installNegativeDegreeFixture(Song* song, const std::vector<int>& degrees)
 		std::move(intervals)));
 	song->setKeymap(0, std::make_shared<Keymap>(QStringLiteral("negative degree fixture"), degrees,
 		0, 127, 69, 69, 440.0f));
+}
+
+//! A keymap element in the shape Song::saveKeymapStates() writes: a 12-entry
+//! 1:1 map whose middle and base key are both 69, so its base key's own pitch
+//! is the reference frequency itself and no interval ratio can hide a zero one.
+QDomElement twelveDegreeKeymapElement(QDomDocument& document)
+{
+	QDomElement element = document.createElement(QStringLiteral("keymap"));
+	document.appendChild(element);
+	element.setAttribute(QStringLiteral("description"), QStringLiteral("unusable base"));
+	element.setAttribute(QStringLiteral("first_key"), 0);
+	element.setAttribute(QStringLiteral("last_key"), 127);
+	element.setAttribute(QStringLiteral("middle_key"), 69);
+	element.setAttribute(QStringLiteral("base_key"), 69);
+	for (int degree = 0; degree < 12; ++degree)
+	{
+		QDomElement degreeElement = document.createElement(QStringLiteral("degree"));
+		degreeElement.setAttribute(QStringLiteral("value"), degree);
+		element.appendChild(degreeElement);
+	}
+	return element;
 }
 
 struct RefusalCase
@@ -290,6 +410,119 @@ const QVector<RefusalCase>& refusalCases(const QString& missingPath)
 
 using MtsClientPtr = std::unique_ptr<MTSClient, decltype(&MTS_DeregisterClient)>;
 
+// cluster new-p14-143: a fake MTS-ESP master for the note-filter regression.
+// libMTS is what normally answers these four callbacks, and it is not
+// installed on this box, so the queries would never reach the online paths.
+constexpr int MtsChannelCount = 16;
+constexpr int MtsNoteCount = 128;
+
+bool s_mtsAllChannels[MtsNoteCount] = {};
+bool s_mtsChannelFiltered[MtsChannelCount][MtsNoteCount] = {};
+bool s_mtsMultiChannelFiltered[MtsChannelCount][MtsNoteCount] = {};
+bool s_mtsMultiChannelTuning[MtsChannelCount] = {};
+double s_mtsFrequencies[MtsNoteCount] = {};
+double s_mtsMultiChannelFrequencies[MtsChannelCount][MtsNoteCount] = {};
+
+bool fakeMtsHasMaster() { return true; }
+
+//! MTS_ShouldFilterNote as libMTS answers it: the -1 "all channels" entry and
+//! the queried channel's own entry are both consulted.
+bool fakeMtsShouldFilterNote(char note, signed char channel)
+{
+	const int index = note & 127;
+	if (s_mtsAllChannels[index]) { return true; }
+	if (channel < 0 || channel >= MtsChannelCount) { return false; }
+	return s_mtsChannelFiltered[channel][index];
+}
+
+bool fakeMtsShouldFilterNoteMultiChannel(char note, signed char channel)
+{
+	if (channel < 0 || channel >= MtsChannelCount) { return false; }
+	return s_mtsMultiChannelFiltered[channel][note & 127];
+}
+
+bool fakeMtsUseMultiChannelTuning(signed char channel)
+{
+	return channel >= 0 && channel < MtsChannelCount && s_mtsMultiChannelTuning[channel];
+}
+
+//! Installs that master for one slot and puts the real callbacks back on the
+//! way out, so a host that does ship libMTS.so sees no change afterwards.
+class FakeMtsMaster
+{
+public:
+	FakeMtsMaster()
+	{
+		for (int note = 0; note < MtsNoteCount; ++note)
+		{
+			s_mtsFrequencies[note] = 440.0 * std::pow(2.0, (note - 69) / 12.0);
+			s_mtsAllChannels[note] = false;
+			for (int channel = 0; channel < MtsChannelCount; ++channel)
+			{
+				s_mtsChannelFiltered[channel][note] = false;
+				s_mtsMultiChannelFiltered[channel][note] = false;
+				s_mtsMultiChannelFrequencies[channel][note] = s_mtsFrequencies[note];
+			}
+		}
+		for (int channel = 0; channel < MtsChannelCount; ++channel)
+		{
+			s_mtsMultiChannelTuning[channel] = false;
+			m_savedMultiChannelEspRetuning[channel] = global.multi_channel_esp_retuning[channel];
+		}
+
+		m_savedHasMaster = global.HasMaster;
+		m_savedShouldFilterNote = global.ShouldFilterNote;
+		m_savedShouldFilterNoteMultiChannel = global.ShouldFilterNoteMultiChannel;
+		m_savedUseMultiChannelTuning = global.UseMultiChannelTuning;
+		m_savedEspRetuning = global.esp_retuning;
+
+		global.HasMaster = &fakeMtsHasMaster;
+		global.ShouldFilterNote = &fakeMtsShouldFilterNote;
+		global.ShouldFilterNoteMultiChannel = &fakeMtsShouldFilterNoteMultiChannel;
+		global.UseMultiChannelTuning = &fakeMtsUseMultiChannelTuning;
+		global.esp_retuning = s_mtsFrequencies;
+		for (int channel = 0; channel < MtsChannelCount; ++channel)
+		{
+			global.multi_channel_esp_retuning[channel] = s_mtsMultiChannelFrequencies[channel];
+		}
+	}
+
+	~FakeMtsMaster()
+	{
+		global.HasMaster = m_savedHasMaster;
+		global.ShouldFilterNote = m_savedShouldFilterNote;
+		global.ShouldFilterNoteMultiChannel = m_savedShouldFilterNoteMultiChannel;
+		global.UseMultiChannelTuning = m_savedUseMultiChannelTuning;
+		global.esp_retuning = m_savedEspRetuning;
+		for (int channel = 0; channel < MtsChannelCount; ++channel)
+		{
+			global.multi_channel_esp_retuning[channel] = m_savedMultiChannelEspRetuning[channel];
+		}
+	}
+
+	FakeMtsMaster(const FakeMtsMaster&) = delete;
+	FakeMtsMaster& operator=(const FakeMtsMaster&) = delete;
+
+	//! MTS_FilterNote(true, note, -1): filtered on every MIDI channel.
+	void filterEveryChannel(int note) { s_mtsAllChannels[note] = true; }
+	void filterChannel(int note, int channel) { s_mtsChannelFiltered[channel][note] = true; }
+	void filterMultiChannel(int note, int channel) { s_mtsMultiChannelFiltered[channel][note] = true; }
+	void enableMultiChannelTuning(int channel) { s_mtsMultiChannelTuning[channel] = true; }
+	double frequency(int note) const { return s_mtsFrequencies[note]; }
+	double multiChannelFrequency(int note, int channel) const
+	{
+		return s_mtsMultiChannelFrequencies[channel][note];
+	}
+
+private:
+	mts_bool__void m_savedHasMaster = nullptr;
+	mts_bool__char_schar m_savedShouldFilterNote = nullptr;
+	mts_bool__char_schar m_savedShouldFilterNoteMultiChannel = nullptr;
+	mts_bool__schar m_savedUseMultiChannelTuning = nullptr;
+	const double* m_savedEspRetuning = nullptr;
+	const double* m_savedMultiChannelEspRetuning[MtsChannelCount] = {};
+};
+
 std::vector<unsigned char> localMtsScaleOctaveDump()
 {
 	std::vector<unsigned char> message{0xF0, 0x7E, 0x7F, 0x08, 0x05, 0x00, 0x00};
@@ -317,6 +550,138 @@ void sendLocalMtsTuningDumpRequest(MTSClient* client)
 {
 	constexpr unsigned char request[]{0xF0, 0x7E, 0x7F, 0x08, 0x00, 0x00, 0xF7};
 	MTS_ParseMIDIDataU(client, request, static_cast<int>(sizeof(request)));
+}
+
+//! An MTS tuning entry: a 7-bit semitone over a 14-bit fraction, so the packed
+//! value is 21 bits. 7F 7F 7F ("no change") packs to 0x1FFFFF; its neighbour
+//! 7F 7F 7E is the highest pitch the format can name, and must still be applied.
+constexpr int mtsNoChangeEntry = 0x1FFFFF;
+constexpr int mtsHighestEntry = 0x1FFFFE;
+
+//! A format 1 (bulk) tuning dump: 128 entries, every one the 21-bit \a packed
+//! value except the notes \a overrides names.
+std::vector<unsigned char> localMtsBulkTuningDump(int packed,
+	const std::vector<std::pair<int, int>>& overrides = {})
+{
+	std::vector<unsigned char> message{0xF0, 0x7E, 0x7F, 0x08, 0x01, 0x00};
+	const QByteArray name = QByteArrayLiteral("Cluster 5090");
+	for (int character = 0; character < 16; ++character)
+	{
+		message.push_back(static_cast<unsigned char>(character < name.size()
+			? name.at(character) : 0));
+	}
+	for (int note = 0; note < 128; ++note)
+	{
+		int entry = packed;
+		for (const std::pair<int, int>& override : overrides)
+		{
+			if (override.first == note) { entry = override.second; }
+		}
+		message.push_back(static_cast<unsigned char>((entry >> 14) & 0x7F));
+		message.push_back(static_cast<unsigned char>((entry >> 7) & 0x7F));
+		message.push_back(static_cast<unsigned char>(entry & 0x7F));
+	}
+	message.push_back(0x00); // checksum
+	message.push_back(0xF7);
+	return message;
+}
+
+//! A format 2 (single-note) tuning dump for \a note carrying the 21-bit \a packed.
+std::vector<unsigned char> localMtsSingleTuningDump(int note, int packed)
+{
+	std::vector<unsigned char> message{0xF0, 0x7E, 0x7F, 0x08, 0x02, 0x00, 0x01};
+	message.push_back(static_cast<unsigned char>(note & 0x7F));
+	message.push_back(static_cast<unsigned char>((packed >> 14) & 0x7F));
+	message.push_back(static_cast<unsigned char>((packed >> 7) & 0x7F));
+	message.push_back(static_cast<unsigned char>(packed & 0x7F));
+	message.push_back(0x00); // checksum
+	message.push_back(0xF7);
+	return message;
+}
+
+void sendLocalMts(MTSClient* client, const std::vector<unsigned char>& message)
+{
+	MTS_ParseMIDIDataU(client, message.data(), static_cast<int>(message.size()));
+}
+
+//! Encode one two-byte scale-octave detune (14-bit value 0..16383, centred at 8192).
+int twoByteDetuneValue(double detuneSemitones)
+{
+	int value = 8192;
+	if (detuneSemitones >= 0.0)
+	{
+		value = 8192 + static_cast<int>(detuneSemitones * 8191.0 + 0.5);
+	}
+	else
+	{
+		value = 8192 + static_cast<int>(detuneSemitones * 8192.0 - 0.5);
+	}
+	return std::clamp(value, 0, 16383);
+}
+
+std::pair<unsigned char, unsigned char> twoByteDetuneBytes(double detuneSemitones)
+{
+	const int value = twoByteDetuneValue(detuneSemitones);
+	return {static_cast<unsigned char>((value >> 7) & 0x7F),
+		static_cast<unsigned char>(value & 0x7F)};
+}
+
+//! The detune libMTSClient.cpp recovers from the encoded 14-bit value.
+double decodedTwoByteDetune(double detuneSemitones)
+{
+	const int value = twoByteDetuneValue(detuneSemitones);
+	return (static_cast<double>(value) - 8192.0) / (value > 8192 ? 8191.0 : 8192.0);
+}
+
+//! A format 6 (two-byte scale/octave) SysEx dump: 12 detunes, one per pitch class.
+std::vector<unsigned char> localMtsScaleOctaveTwoByteDump(const std::vector<double>& detunes)
+{
+	std::vector<unsigned char> message{0xF0, 0x7E, 0x7F, 0x08, 0x06, 0x00, 0x00};
+	const QByteArray name = QByteArrayLiteral("Cluster 2287");
+	for (int character = 0; character < 16; ++character)
+	{
+		message.push_back(static_cast<unsigned char>(character < name.size()
+			? name.at(character) : 0));
+	}
+	for (const double detune : detunes)
+	{
+		const auto bytes = twoByteDetuneBytes(detune);
+		message.push_back(bytes.first);
+		message.push_back(bytes.second);
+	}
+	message.push_back(0x00); // checksum
+	message.push_back(0xF7);
+	return message;
+}
+
+//! A format 9 (two-byte scale/octave, extended) SysEx dump with no checksum byte:
+//! the parser goes straight from the three channel-bitmap bytes to tuning data
+//! (no bank/programme/name fields for the extended formats).
+std::vector<unsigned char> localMtsScaleOctaveTwoByteExtDump(const std::vector<double>& detunes)
+{
+	std::vector<unsigned char> message{0xF0, 0x7E, 0x7F, 0x08, 0x09, 0x7F, 0x7F, 0x7F};
+	for (const double detune : detunes)
+	{
+		const auto bytes = twoByteDetuneBytes(detune);
+		message.push_back(bytes.first);
+		message.push_back(bytes.second);
+	}
+	message.push_back(0xF7);
+	return message;
+}
+
+//! The frequency of a MIDI note under 12-TET, which is what the client's local
+//! table holds until an MTS message moves it.
+double twelveTetFrequency(int note)
+{
+	return 440.0 * std::pow(2.0, (note - 69.0) / 12.0);
+}
+
+//! Same frequency to within a rounding error: "retained" means the table was
+//! left alone, not recomputed from a neighbouring entry.
+bool sameFrequency(double actual, double expected)
+{
+	return std::fabs(actual - expected) <= expected * 1e-12;
 }
 
 } // namespace
@@ -441,6 +806,27 @@ private slots:
 		QVERIFY2(closeTo(actual, expected),
 			qPrintable(QStringLiteral("base degree -2 should shift the reference up to its equivalent octave: got %1 Hz, expected %2 Hz")
 				.arg(actual).arg(expected)));
+	}
+
+	//! The public Scale constructor takes an empty interval list and Song::setScale
+	//! stores it. A mapped key must then read 0 Hz from keyToFreq, not index the
+	//! empty list (the octave degree would be -1).
+	void emptyStoredScaleReadsSilenceForAMappedKey()
+	{
+		Song* song = Engine::getSong();
+		song->clearProject();
+		song->setScale(0, std::make_shared<Scale>(QStringLiteral("empty scale"), std::vector<Interval>{}));
+		song->setKeymap(0, std::make_shared<Keymap>(QStringLiteral("empty scale fixture"), std::vector<int>{0, 2},
+			0, 127, 69, 69, 440.0f));
+		QVERIFY2(song->getKeymap(0)->getDegree(70) != -1, "key 70 must be mapped so keyToFreq reaches the scale");
+		float actual = -1.0f;
+		{
+			Microtuner microtuner;
+			actual = microtuner.keyToFreq(70, 69);
+		}
+		song->clearProject();
+
+		QCOMPARE(actual, 0.0f);
 	}
 
 	//! THE PROOF: transport playing, two sounding notes, one .scl, both tracks
@@ -1149,6 +1535,87 @@ QString writeKbmSized(QTemporaryDir& dir, const QString& name, const QString& de
 				.arg(mismatch)));
 	}
 
+	//! new-p10-395: a .kbm bound of -1 is the format's sentinel for "no bound
+	//! on this side" - the lowest key for the first field, the highest for the
+	//! last. The field-blind clamp in keyFieldOf() turned both into key 0, so
+	//! -1/-1 loaded as the single-key range 0..0 (every other key unmapped)
+	//! and a concrete first key with last=-1 was refused as first > last.
+	//! The sentinel is translated at the parse boundary, before that check:
+	//! first=-1 becomes 0 and last=-1 becomes NumKeys-1, while middle and
+	//! base keys keep their existing clamp.
+	void aKeymapWithSentinelBoundsLoadsAsTheFullRange()
+	{
+		Song* song = Engine::getSong();
+		song->clearProject();
+		SessionTuning* tuning = SessionTuning::instance();
+		tuning->reset();
+
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+
+		QStringList scaleLines{QStringLiteral("12-tone scale for new-p10-395"),
+			QStringLiteral("12")};
+		for (int degree = 0; degree < 12; ++degree)
+		{
+			scaleLines.append(QStringLiteral("%1/1").arg(degree + 1));
+		}
+		const QString scalePath = writeScl(dir, QStringLiteral("twelve.scl"), scaleLines);
+		QVERIFY2(!scalePath.isEmpty(), "the 12-tone .scl could not be written");
+		QVERIFY2(run(QStringLiteral("mts.load_scale"),
+			QJsonObject{{QStringLiteral("path"), scalePath}}).ok, "the 12-tone scale did not load");
+
+		QStringList twelveLines;
+		for (int degree = 0; degree < 12; ++degree)
+		{
+			twelveLines.append(QString::number(degree));
+		}
+
+		struct SentinelCase
+		{
+			QString name;
+			QString first;
+			QString last;
+			QString middle;
+			QString baseKey;
+			int expectedFirst;
+			int expectedLast;
+		};
+		// Middle/base inside each case's range: the table builder refuses a
+		// base key outside the mapped range (no reference frequency), which
+		// is not what these cases are about.
+		const QVector<SentinelCase> cases{
+			{QStringLiteral("both"), QStringLiteral("-1"), QStringLiteral("-1"),
+				QStringLiteral("0"), QStringLiteral("0"), 0, 127},
+			{QStringLiteral("first-only"), QStringLiteral("-1"), QStringLiteral("60"),
+				QStringLiteral("0"), QStringLiteral("0"), 0, 60},
+			{QStringLiteral("last-only"), QStringLiteral("60"), QStringLiteral("-1"),
+				QStringLiteral("60"), QStringLiteral("60"), 60, 127},
+		};
+		for (const SentinelCase& sentinelCase : cases)
+		{
+			const QString path = writeKbmSized(dir,
+				QStringLiteral("sentinel-%1.kbm").arg(sentinelCase.name), QStringLiteral("12"),
+				QStringList{sentinelCase.first, sentinelCase.last, sentinelCase.middle,
+					sentinelCase.baseKey, QStringLiteral("440.0")},
+				twelveLines);
+			QVERIFY2(!path.isEmpty(), "the sentinel fixture .kbm could not be written");
+			const ControlResult loaded = run(QStringLiteral("mts.load_keymap"),
+				QJsonObject{{QStringLiteral("path"), path}});
+			QVERIFY2(loaded.ok, qPrintable(QStringLiteral("a .kbm with sentinel bounds "
+				"(%1, %2) was refused: %3")
+					.arg(sentinelCase.first, sentinelCase.last, loaded.errorMessage)));
+			QVERIFY(tuning->keymap() != nullptr);
+			QCOMPARE(tuning->keymap()->getFirstKey(), sentinelCase.expectedFirst);
+			QCOMPARE(tuning->keymap()->getLastKey(), sentinelCase.expectedLast);
+			QVERIFY2(tuning->keymap()->getDegree(sentinelCase.expectedFirst) != -1,
+				"the first key of the sentinel range is unmapped");
+			QVERIFY2(tuning->keymap()->getDegree(sentinelCase.expectedLast) != -1,
+				"the last key of the sentinel range is unmapped");
+			QVERIFY2(tuning->noteToFreq(60) > 0.0f,
+				"a key inside the sentinel range renders no frequency");
+		}
+	}
+
 	//! Positive doubles that narrow to float zero are not usable render
 	//! frequencies. Mapped zero is different from the intentional unmapped marker.
 	void aKeymapFrequencyThatUnderflowsTheRenderFloatIsRefused()
@@ -1218,6 +1685,100 @@ QString writeKbmSized(QTemporaryDir& dir, const QString& name, const QString& de
 		QVERIFY(tuning->noteToFreq(0) > 0.0f);
 	}
 
+	//! {FIXTURES}/tuning/19-edo.scl of the 050/m0-train-57 sweep: the scale the
+	//! session had loaded when its keymap was refused.
+	QString writeNineteenEdoScl(QTemporaryDir& dir)
+	{
+		QStringList body{QStringLiteral("! 19-edo.scl"),
+			QStringLiteral("19 equal divisions of the octave"),
+			QStringLiteral("19")};
+		for (int degree = 1; degree <= 19; ++degree)
+		{
+			body.append(QString::number(degree * 1200.0 / 19.0, 'f', 5));
+		}
+		return writeScl(dir, QStringLiteral("19-edo.scl"), body);
+	}
+
+	//! The two .kbm files a zero size must NOT license: a header that stops
+	//! before its octave-degree line, and a size that is not a whole number.
+	QStringList refusedZeroSizeKeymaps(QTemporaryDir& dir)
+	{
+		return QStringList{
+			writeScl(dir, QStringLiteral("short-header.kbm"),
+				{QStringLiteral("0"), QStringLiteral("0"), QStringLiteral("127"),
+					QStringLiteral("60"), QStringLiteral("69"), QStringLiteral("440.0")}),
+			writeScl(dir, QStringLiteral("negative-size.kbm"),
+				{QStringLiteral("-1"), QStringLiteral("0"), QStringLiteral("127"),
+					QStringLiteral("60"), QStringLiteral("69"), QStringLiteral("440.0"),
+					QStringLiteral("0")})};
+	}
+
+	//! The sweep's middle-c.kbm is a VALID Scala keyboard map: a size of zero and
+	//! no mapping line, which is the format's own spelling of "no mapping" - the
+	//! Microtuner dialog's loader stops after the seven header fields for it and
+	//! Keymap::getDegree() reads an empty map as linear 1:1 (Keymap.cpp:78). The
+	//! parser wanted eight fields and then a POSITIVE size, so Edit > Session
+	//! Tuning > Load Keymap... refused a file the same rules accept everywhere
+	//! else. It loads now, the table is the linear reading of it, and a zero size
+	//! still licenses neither a truncated header nor a negative size.
+	void aZeroEntryKeymapLoadsAsALinearMapping()
+	{
+		Song* song = Engine::getSong();
+		song->clearProject();
+		SessionTuning* tuning = SessionTuning::instance();
+		tuning->reset();
+
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString scalePath = writeNineteenEdoScl(dir);
+		QVERIFY2(!scalePath.isEmpty(), "the 19-edo .scl could not be written");
+		QVERIFY2(run(QStringLiteral("mts.load_scale"),
+			QJsonObject{{QStringLiteral("path"), scalePath}}).ok, "the 19-edo scale did not load");
+
+		// middle-c.kbm as the sweep writes it: seven header fields, no mapping.
+		const QString keymapPath = writeScl(dir, QStringLiteral("middle-c.kbm"),
+			{QStringLiteral("! middle-c.kbm"), QStringLiteral("0"),
+				QStringLiteral("0"), QStringLiteral("127"), QStringLiteral("60"),
+				QStringLiteral("69"), QStringLiteral("440.0"), QStringLiteral("0")});
+		QVERIFY2(!keymapPath.isEmpty(), "the middle-c .kbm could not be written");
+		const ControlResult loaded = run(QStringLiteral("mts.load_keymap"),
+			QJsonObject{{QStringLiteral("path"), keymapPath}});
+		QVERIFY2(loaded.ok, qPrintable(QStringLiteral("a zero-entry .kbm was refused: %1")
+			.arg(loaded.errorMessage)));
+		QCOMPARE(tuning->keymap()->getSize(), std::size_t{0});
+		QVERIFY2(tuning->isActive(), "loading a keymap must leave the .scl's activation alone");
+
+		// Linear 1:1 over the scale: the base note sounds at the 440 Hz the file
+		// states, and 19 keys up is exactly one octave up (19-edo).
+		QVERIFY2(closeTo(tuning->noteToFreq(69), 440.0),
+			qPrintable(QStringLiteral("the base note reads %1 Hz, not the file's 440")
+				.arg(tuning->noteToFreq(69))));
+		for (int key = 0; key + 19 < SessionTuning::TableSize; ++key)
+		{
+			const float low = tuning->noteToFreq(key);
+			const float high = tuning->noteToFreq(key + 19);
+			QVERIFY2(low > 0.0f && closeTo(high, 2.0 * low),
+				qPrintable(QStringLiteral("keys %1 and %2 do not read as a linear mapping "
+					"over 19-edo: %3 Hz then %4 Hz").arg(key).arg(key + 19).arg(low).arg(high)));
+		}
+
+		// The loosened header rule refuses neither of the two malformed files it
+		// could be mistaken for a licence for, and the standing table stays.
+		const QJsonObject before = snapshotState(run(QStringLiteral("mts.get_state")).result);
+		for (const QString& path : refusedZeroSizeKeymaps(dir))
+		{
+			QVERIFY2(!path.isEmpty(), "a refusal fixture could not be written");
+			const ControlResult refused = run(QStringLiteral("mts.load_keymap"),
+				QJsonObject{{QStringLiteral("path"), path}});
+			QVERIFY2(!refused.ok, qPrintable(QStringLiteral("'%1' was accepted").arg(path)));
+			QCOMPARE(refused.errorKind, ControlErrorKind::Refused);
+		}
+		int mismatch = 0;
+		QVERIFY2(sameTable(before, snapshotState(run(QStringLiteral("mts.get_state")).result),
+			&mismatch), qPrintable(QStringLiteral("a refused keymap changed the table at key %1")
+				.arg(mismatch)));
+	}
+
 	//! Project keymap XML used to retain arbitrary integer key fields, so a
 	//! minimum middle_key overflowed key - middle_key during pitch mapping. The
 	//! XML loader applies the same MIDI bounds as the .kbm loader, and Keymap's
@@ -1252,6 +1813,84 @@ QString writeKbmSized(QTemporaryDir& dir, const QString& name, const QString& de
 			0, 127, std::numeric_limits<int>::min(), 0, 440.0f);
 		QCOMPARE(directlyConstructed.getDegree(60), 8);
 		QCOMPARE(directlyConstructed.getOctave(60), 178956975);
+	}
+
+	//! A keymap's persisted base_freq is the reference pitch every keymap-derived
+	//! frequency starts from: Microtuner::keyToFreq() divides it by the base
+	//! degree and multiplies by the interval ratios (Microtuner.cpp). The XML
+	//! attribute went through QString::toDouble(), whose 0.0 answer for a missing
+	//! or malformed value overwrote the constructor's 440 Hz default, so every
+	//! key of such a keymap read 0 Hz. The loader now keeps the default unless
+	//! the attribute is a positive frequency the render path can carry - the rule
+	//! the .kbm loader already applies to its field 6 (SessionTuningScala.cpp).
+	void aKeymapWithAnUnusableBaseFrequencyKeepsTheReferencePitch()
+	{
+		// A QStringList cannot hold "attribute absent", and an absent attribute
+		// and an empty one mean the same "no frequency here": the empty string
+		// stands for the absent case.
+		const QStringList unusableValues{QString(), QStringLiteral("not-a-frequency"),
+			QStringLiteral("0"), QStringLiteral("-440"), QStringLiteral("inf"),
+			QStringLiteral("nan"), QStringLiteral("1e-320")};
+		for (const QString& value : unusableValues)
+		{
+			checkUnusableBaseFrequencyKeepsTheDefault(value);
+		}
+	}
+
+	//! The other half of the contract: a frequency that IS usable is loaded
+	//! exactly as written, and the fallback does not stick to the object.
+	void aUsableBaseFrequencyIsLoadedAsWritten()
+	{
+		QDomDocument document;
+		QDomElement element = twelveDegreeKeymapElement(document);
+
+		element.setAttribute(QStringLiteral("base_freq"), QStringLiteral("432.5"));
+		Keymap loaded;
+		loaded.loadSettings(element);
+		QCOMPARE(loaded.getBaseFreq(), 432.5f);
+
+		element.setAttribute(QStringLiteral("base_freq"), QStringLiteral("not-a-frequency"));
+		loaded.loadSettings(element);
+		QCOMPARE(loaded.getBaseFreq(), DefaultBaseFreq);
+
+		element.setAttribute(QStringLiteral("base_freq"), QStringLiteral("415"));
+		loaded.loadSettings(element);
+		QCOMPARE(loaded.getBaseFreq(), 415.0f);
+	}
+
+	//! \a value is the base_freq attribute text; empty means the attribute is
+	//! absent. Both the stored reference frequency and the pitch it produces
+	//! must stay usable.
+	void checkUnusableBaseFrequencyKeepsTheDefault(const QString& value)
+	{
+		QDomDocument document;
+		QDomElement element = twelveDegreeKeymapElement(document);
+		if (!value.isEmpty()) { element.setAttribute(QStringLiteral("base_freq"), value); }
+
+		Keymap loaded;
+		loaded.loadSettings(element);
+		const QString shown = value.isEmpty() ? QStringLiteral("(absent)") : value;
+		QVERIFY2(loaded.getBaseFreq() == DefaultBaseFreq,
+			qPrintable(QStringLiteral("base_freq %1 loaded as %2 Hz, not the %3 Hz default")
+				.arg(shown).arg(loaded.getBaseFreq()).arg(DefaultBaseFreq)));
+
+		// The consequence on the pitch side: this keymap's own base key, through
+		// the same Microtuner a track reads its frequencies from.
+		Song* song = Engine::getSong();
+		song->clearProject();
+		installNegativeDegreeFixture(song, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11});
+		song->setKeymap(0, std::make_shared<Keymap>(loaded.getDescription(), loaded.getMap(),
+			loaded.getFirstKey(), loaded.getLastKey(), loaded.getMiddleKey(),
+			loaded.getBaseKey(), loaded.getBaseFreq()));
+		float pitch = 0.0f;
+		{
+			Microtuner microtuner;
+			pitch = microtuner.keyToFreq(69, 69);
+		}
+		song->clearProject();
+		QVERIFY2(closeTo(pitch, DefaultBaseFreq),
+			qPrintable(QStringLiteral("base_freq %1 makes the keymap's base key %2 Hz")
+				.arg(shown).arg(pitch)));
 	}
 
 	//! The recorded undo step restores the Scale/Keymap the table was BUILT from,
@@ -1321,6 +1960,132 @@ QString writeKbmSized(QTemporaryDir& dir, const QString& name, const QString& de
 		QCOMPARE(channel, static_cast<signed char>(0));
 	}
 
+	//! cluster new-p14-143: MTS_FilterNote(true, note, -1) means "ignore this
+	//! note on all MIDI channels", so a client asking about channel 0 - a
+	//! channel inside the multi-channel tuning system - is still told to
+	//! filter it. Before the fix the multi-channel filter was the only one
+	//! consulted there and the note was allowed through.
+	void localMtsAllChannelFilterSurvivesMultiChannelTuning()
+	{
+		FakeMtsMaster master;
+		master.filterEveryChannel(60);
+		master.enableMultiChannelTuning(0);
+
+		MTSClient client;
+		QVERIFY(localMtsShouldFilterNote(&client, 60, 0));
+		QVERIFY(!localMtsShouldFilterNote(&client, 59, 0));
+	}
+
+	//! The same hole in its per-channel form: MTS_FilterNote(true, 61, 0).
+	void localMtsChannelFilterSurvivesMultiChannelTuning()
+	{
+		FakeMtsMaster master;
+		master.filterChannel(61, 0);
+		master.enableMultiChannelTuning(0);
+
+		MTSClient client;
+		QVERIFY(localMtsShouldFilterNote(&client, 61, 0));
+		QVERIFY(!localMtsShouldFilterNote(&client, 61, 1));
+	}
+
+	//! The multi-channel filter set keeps working beside the general one.
+	void localMtsMultiChannelFilterStillApplies()
+	{
+		FakeMtsMaster master;
+		master.filterMultiChannel(62, 0);
+		master.filterEveryChannel(60);
+		master.enableMultiChannelTuning(0);
+
+		MTSClient client;
+		QVERIFY(localMtsShouldFilterNote(&client, 62, 0));
+		QVERIFY(localMtsShouldFilterNote(&client, 60, 0));
+		QVERIFY(!localMtsShouldFilterNote(&client, 62, 1));
+	}
+
+	void localMtsUnfilteredNoteIsAllowed()
+	{
+		FakeMtsMaster master;
+		master.enableMultiChannelTuning(0);
+
+		MTSClient client;
+		QVERIFY(!localMtsShouldFilterNote(&client, 60, 0));
+		QVERIFY(!localMtsShouldFilterNote(&client, 60, 1));
+	}
+
+	//! Without multi-channel tuning the general filter was consulted all
+	//! along; that path must not change.
+	void localMtsAllChannelFilterAppliesWithoutMultiChannelTuning()
+	{
+		FakeMtsMaster master;
+		master.filterEveryChannel(60);
+
+		MTSClient client;
+		QVERIFY(localMtsShouldFilterNote(&client, 60, 0));
+		QVERIFY(localMtsShouldFilterNote(&client, 60, 15));
+		QVERIFY(!localMtsShouldFilterNote(&client, 61, 0));
+	}
+
+	//! Frequency-to-note: note 60's own frequency must not map back to note 60
+	//! while 60 is filtered on every channel and multi-channel tuning is on.
+	//! Notes 59 and 61 are equidistant, and the search breaks that tie upwards.
+	void localMtsFrequencyToNoteSkipsAllChannelFilteredNote()
+	{
+		FakeMtsMaster master;
+		master.filterEveryChannel(60);
+		master.enableMultiChannelTuning(0);
+
+		MTSClient client;
+		QCOMPARE(static_cast<int>(localMtsFrequencyToNote(&client, master.multiChannelFrequency(60, 0), 0)), 61);
+	}
+
+	//! The multi-channel filter keeps excluding notes from that same search.
+	void localMtsFrequencyToNoteSkipsMultiChannelFilteredNote()
+	{
+		FakeMtsMaster master;
+		master.filterMultiChannel(60, 0);
+		master.enableMultiChannelTuning(0);
+
+		MTSClient client;
+		QCOMPARE(static_cast<int>(localMtsFrequencyToNote(&client, master.multiChannelFrequency(60, 0), 0)), 61);
+	}
+
+	//! The channel-reporting overload walks every multi-channel pair, so the
+	//! all-channel filter has to exclude the (channel 0, note 60) pair there.
+	void localMtsFrequencyToNoteAndChannelSkipsAllChannelFilteredNote()
+	{
+		FakeMtsMaster master;
+		master.filterEveryChannel(60);
+		master.enableMultiChannelTuning(0);
+
+		MTSClient client;
+		signed char channel = -1;
+		const char note = localMtsFrequencyToNoteAndChannel(&client,
+			master.multiChannelFrequency(60, 0), &channel);
+		QCOMPARE(static_cast<int>(note), 61);
+		QCOMPARE(static_cast<int>(channel), 0);
+	}
+
+	void localMtsFrequencyToNoteSkipsAllChannelFilteredNoteWithoutMultiChannelTuning()
+	{
+		FakeMtsMaster master;
+		master.filterEveryChannel(60);
+
+		MTSClient client;
+		QCOMPARE(static_cast<int>(localMtsFrequencyToNote(&client, master.frequency(60), 0)), 61);
+	}
+
+	//! A client that supplies no channel (-1) has always taken the general
+	//! filter; the frequency of a filtered note still maps to its neighbour.
+	void localMtsFrequencyToNoteSkipsFilteredNoteWhenChannelIsUnknown()
+	{
+		FakeMtsMaster master;
+		master.filterEveryChannel(60);
+
+		MTSClient client;
+		QCOMPARE(static_cast<int>(localMtsFrequencyToNote(&client, master.frequency(60),
+			static_cast<signed char>(-1))), 61);
+	}
+
 	void localMtsTuningDumpRequestPreservesMapMetadata()
 	{
 		MtsClientPtr client(MTS_RegisterClient(), &MTS_DeregisterClient);
@@ -1337,6 +2102,95 @@ QString writeKbmSized(QTemporaryDir& dir, const QString& name, const QString& de
 		QCOMPARE(MTS_GetMapSize(client.get()), static_cast<signed char>(12));
 		QCOMPARE(MTS_GetMapStartKey(client.get()), static_cast<signed char>(60));
 		QCOMPARE(MTS_NoteToFrequency(client.get(), 0, 0), frequency);
+	}
+
+	//! A bulk entry marked "no change" (7F 7F 7F, packed 0x1FFFFF) retains the
+	//! note's tuning. The parser compared the packed 21-bit value with 16383 (the
+	//! fraction mask), so every no-change entry retuned its note to semitone 127
+	//! plus a full-semitone fraction - MIDI 128's frequency (cluster 5090).
+	void localMtsBulkNoChangeEntryKeepsTheCurrentTuning()
+	{
+		MtsClientPtr client(MTS_RegisterClient(), &MTS_DeregisterClient);
+		QVERIFY(client != nullptr);
+
+		// Phase 1: note 60 moves to MIDI 69 (440 Hz); every other entry says
+		// "no change", which on a fresh table must leave 12-TET standing.
+		sendLocalMts(client.get(), localMtsBulkTuningDump(mtsNoChangeEntry, {{60, 69 << 14}}));
+		const double moved = MTS_NoteToFrequency(client.get(), 60, 0);
+		std::fprintf(stdout, "MTS5090_EVIDENCE bulk note60=%.4f Hz\n", moved);
+		QVERIFY2(sameFrequency(moved, 440.0),
+			qPrintable(QStringLiteral("a bulk entry with a real value did not retune note "
+				"60 to 440 Hz: got %1 Hz").arg(moved)));
+
+		const int untouched[] = {0, 61, 69, 126, 127};
+		for (const int note : untouched)
+		{
+			const double expected = twelveTetFrequency(note);
+			const double seen = MTS_NoteToFrequency(client.get(), static_cast<char>(note), 0);
+			QVERIFY2(sameFrequency(seen, expected),
+				qPrintable(QStringLiteral("a 'no change' bulk entry moved note %1: got "
+					"%2 Hz, the note was tuned to %3 Hz")
+					.arg(note).arg(seen, 0, 'f', 4).arg(expected, 0, 'f', 4)));
+		}
+
+		// Phase 2: "no change" retains the tuning a previous dump installed, so an
+		// all-no-change dump must leave note 60 at 440 Hz instead of resetting it.
+		sendLocalMts(client.get(), localMtsBulkTuningDump(mtsNoChangeEntry));
+		const double retained = MTS_NoteToFrequency(client.get(), 60, 0);
+		std::fprintf(stdout, "MTS5090_EVIDENCE bulk retained note60=%.4f Hz\n", retained);
+		QVERIFY2(sameFrequency(retained, 440.0),
+			qPrintable(QStringLiteral("an all-'no change' bulk dump did not retain the "
+				"previous tuning of note 60: got %1 Hz, expected 440 Hz")
+				.arg(retained, 0, 'f', 4)));
+	}
+
+	//! The same sentinel reaches updateTuning() through the single-note dump
+	//! (format 2): 7F 7F 7F in its frequency field must change nothing.
+	void localMtsSingleNoChangeEntryKeepsTheCurrentTuning()
+	{
+		MtsClientPtr client(MTS_RegisterClient(), &MTS_DeregisterClient);
+		QVERIFY(client != nullptr);
+
+		sendLocalMts(client.get(), localMtsSingleTuningDump(61, mtsNoChangeEntry));
+		const double seen = MTS_NoteToFrequency(client.get(), 61, 0);
+		std::fprintf(stdout, "MTS5090_EVIDENCE single note61=%.4f Hz\n", seen);
+		QVERIFY2(sameFrequency(seen, twelveTetFrequency(61)),
+			qPrintable(QStringLiteral("a 'no change' single-note entry moved note 61: "
+				"got %1 Hz, expected %2 Hz")
+				.arg(seen, 0, 'f', 4).arg(twelveTetFrequency(61), 0, 'f', 4)));
+
+		// Note 127 is the one entry the old guard tried to exempt; 7F 7F 7F on it is
+		// 127|0x1FFFFF, never 16383, so it was retuned like every other sentinel.
+		sendLocalMts(client.get(), localMtsSingleTuningDump(127, mtsNoChangeEntry));
+		QVERIFY2(sameFrequency(MTS_NoteToFrequency(client.get(), 127, 0), twelveTetFrequency(127)),
+			qPrintable(QStringLiteral("a 'no change' single-note entry moved note 127")));
+
+		// The other path into updateTuning still applies a real value.
+		sendLocalMts(client.get(), localMtsSingleTuningDump(62, 60 << 14));
+		QVERIFY2(sameFrequency(MTS_NoteToFrequency(client.get(), 62, 0), twelveTetFrequency(60)),
+			qPrintable(QStringLiteral("a single-note entry with a real value did not retune "
+				"note 62 to MIDI 60's frequency")));
+	}
+
+	//! 7F 7F 7E is the highest frequency the format can name, not the sentinel:
+	//! the fix must not swallow its neighbours.
+	void localMtsHighestTuningEntryIsStillApplied()
+	{
+		MtsClientPtr client(MTS_RegisterClient(), &MTS_DeregisterClient);
+		QVERIFY(client != nullptr);
+		const double expected = 440.0 * std::pow(2.0, ((127.0 + 16382.0 / 16383.0) - 69.0) / 12.0);
+
+		sendLocalMts(client.get(), localMtsBulkTuningDump(mtsHighestEntry));
+		QVERIFY2(sameFrequency(MTS_NoteToFrequency(client.get(), 60, 0), expected),
+			qPrintable(QStringLiteral("the highest bulk entry (7F 7F 7E) was not applied to "
+				"note 60: got %1 Hz, expected %2 Hz")
+				.arg(MTS_NoteToFrequency(client.get(), 60, 0), 0, 'f', 4)
+				.arg(expected, 0, 'f', 4)));
+
+		sendLocalMts(client.get(), localMtsSingleTuningDump(61, mtsHighestEntry));
+		QVERIFY2(sameFrequency(MTS_NoteToFrequency(client.get(), 61, 0), expected),
+			qPrintable(QStringLiteral("the highest single-note entry (7F 7F 7E) was not "
+				"applied to note 61")));
 	}
 
 	//! This box has no libMTS.so: arming is a typed REFUSAL that writes nothing
@@ -1396,6 +2250,80 @@ QString writeKbmSized(QTemporaryDir& dir, const QString& name, const QString& de
 		QCOMPARE(Engine::projectJournal()->undoDepth(), depthBefore);
 	}
 
+	//! The armed-master lifecycle over unmapped keys (new-p17-169, r2): with
+	//! the controllable backend PRESENT (ForcedMtsEspPresence), arming over a
+	//! whole table succeeds; loading a holed table while armed brings the
+	//! master down (state must not claim publication of a table clients never
+	//! received); undoing that mutation restores BOTH the whole table and the
+	//! armed master; redoing it reproduces the disarmed state; and arming
+	//! directly over the holed table is refused naming the unmapped keys.
+	//! Every transition is asserted on this host - no library-present branch.
+	void masterSetRefusesTableWithUnmappedKeys()
+	{
+		const ForcedMtsEspPresence forced;
+		QVERIFY2(SessionTuning::mtsEspLibraryPresent(),
+			"the controllable-backend seam did not force presence");
+		Song* song = Engine::getSong();
+		song->clearProject();
+		const ControlResult disarmed = run(QStringLiteral("mts.master_set"),
+			QJsonObject{{QStringLiteral("enabled"), false}});
+		QVERIFY2(disarmed.ok, qPrintable(disarmed.errorMessage));
+		QVERIFY(!masterArmed());
+
+		const ControlResult whole = run(QStringLiteral("mts.set_tuning"),
+			QJsonObject{{QStringLiteral("frequencies"),
+					frequenciesOf(SessionTuning::TableSize, 440.0)},
+				{QStringLiteral("source"), QStringLiteral("whole-table fixture")}});
+		QVERIFY2(whole.ok, qPrintable(whole.errorMessage));
+		QCOMPARE(unmappedKeyCount(), 0);
+
+		const ControlResult armed = run(QStringLiteral("mts.master_set"),
+			QJsonObject{{QStringLiteral("enabled"), true}});
+		QVERIFY2(armed.ok, qPrintable(armed.errorMessage));
+		QVERIFY2(masterArmed(), "arming over a whole table did not arm the master");
+
+		const ControlResult holed = run(QStringLiteral("mts.set_tuning"),
+			QJsonObject{{QStringLiteral("frequencies"), holedFrequencies()},
+				{QStringLiteral("source"), QStringLiteral("holed-while-armed fixture")}});
+		QVERIFY2(holed.ok, qPrintable(holed.errorMessage));
+		QCOMPARE(unmappedKeyCount(), 1);
+		QVERIFY2(!masterArmed(),
+			"mts_master still claims publication after a holed table replaced "
+			"the published one");
+
+		const ControlResult records = run(QStringLiteral("control.transactions"));
+		QVERIFY(records.ok);
+		const QJsonArray transactions = records.result.value(QStringLiteral("transactions")).toArray();
+		QVERIFY(!transactions.isEmpty());
+		const QJsonObject inverse = transactions.last().toObject().value(QStringLiteral("inverse")).toObject();
+		QCOMPARE(inverse.value(QStringLiteral("op")).toString(), QStringLiteral("control.undo"));
+		QVERIFY(inverse.value(QStringLiteral("args")).toObject().isEmpty());
+
+		REV_UNDO_OR_FAIL();
+		QCOMPARE(unmappedKeyCount(), 0);
+		QVERIFY2(masterArmed(),
+			"undoing the holed load restored the table but not the master "
+			"publication it had automatically disarmed");
+
+		const ControlResult redone = run(QStringLiteral("control.redo"));
+		QVERIFY2(redone.ok, qPrintable(redone.errorMessage));
+		QCOMPARE(unmappedKeyCount(), 1);
+		QVERIFY2(!masterArmed(),
+			"redoing the holed load did not reproduce the disarmed state");
+
+		QString error;
+		QVERIFY2(!SessionTuning::instance()->setMtsMaster(true, &error),
+			"arming the MTS-ESP master succeeded over a table with an unmapped key");
+		QVERIFY2(error.contains(QStringLiteral("unmapped")), qPrintable(error));
+		QVERIFY(!SessionTuning::instance()->mtsMasterEnabled());
+
+		const ControlResult reset = run(QStringLiteral("mts.reset"));
+		QVERIFY2(reset.ok, qPrintable(reset.errorMessage));
+		const ControlResult down = run(QStringLiteral("mts.master_set"),
+			QJsonObject{{QStringLiteral("enabled"), false}});
+		QVERIFY2(down.ok, qPrintable(down.errorMessage));
+	}
+
 	//! A repeated mts.master_set changes nothing and must not sit on the undo
 	//! stack: the real table edit before it is the step control.undo unwinds.
 	void repeatedMasterSetLeavesTheRealEditForUndo()
@@ -1428,6 +2356,99 @@ QString writeKbmSized(QTemporaryDir& dir, const QString& name, const QString& de
 		QCOMPARE(Engine::projectJournal()->undoDepth(), depthBefore);
 	}
 
+	//! A null buffer with len 0, -5 or 1 must be ignored: the local client keeps its scale.
+	void localMtsParseIgnoresNullUnsignedBuffer()
+	{
+		MtsClientPtr client(MTS_RegisterClient(), &MTS_DeregisterClient);
+		QVERIFY(client != nullptr);
+		seedLocalMtsScale(client.get());
+		const QByteArray name(MTS_GetScaleName(client.get()));
+		QCOMPARE(name, QByteArrayLiteral("Test scale"));
+		const signed char mapSize = MTS_GetMapSize(client.get());
+		const signed char mapStartKey = MTS_GetMapStartKey(client.get());
+		const double frequency = MTS_NoteToFrequency(client.get(), 60, 0);
+
+		MTS_ParseMIDIDataU(client.get(), nullptr, 0);
+		MTS_ParseMIDIDataU(client.get(), nullptr, -5);
+		MTS_ParseMIDIDataU(client.get(), nullptr, 1);
+		QCOMPARE(QByteArray(MTS_GetScaleName(client.get())), name);
+		QCOMPARE(MTS_GetMapSize(client.get()), mapSize);
+		QCOMPARE(MTS_GetMapStartKey(client.get()), mapStartKey);
+		QCOMPARE(MTS_NoteToFrequency(client.get(), 60, 0), frequency);
+
+		seedLocalMtsScale(client.get());
+		QCOMPARE(QByteArray(MTS_GetScaleName(client.get())), name);
+		QCOMPARE(MTS_NoteToFrequency(client.get(), 60, 0), frequency);
+	}
+
+	//! Cluster 2287-port: the two-byte scale/octave parser accumulates
+	//! sysex_value across all 12 detune pairs without clearing it, so pairs
+	//! after the first read garbage (and signed-overflow UB). Each pair must
+	//! decode independently, in both format 6 and format 9.
+	void localMtsTwoByteScaleOctaveDoesNotAccumulateAcrossNotes()
+	{
+		MtsClientPtr client(MTS_RegisterClient(), &MTS_DeregisterClient);
+		QVERIFY(client != nullptr);
+
+		std::vector<double> detunes(12, 0.0);
+		detunes[0] = 0.0;
+		detunes[1] = 0.5;
+		detunes[2] = -0.5;
+		detunes[3] = 0.25;
+		detunes[11] = -1.0;
+
+		sendLocalMts(client.get(), localMtsScaleOctaveTwoByteDump(detunes));
+
+		for (int pitchClass = 0; pitchClass < 12; ++pitchClass)
+		{
+			const double expected = 440.0 * std::pow(2.0,
+				((pitchClass + decodedTwoByteDetune(detunes[pitchClass])) - 69.0) / 12.0);
+			const int note = pitchClass;
+			const double seen = MTS_NoteToFrequency(client.get(), static_cast<char>(note), 0);
+			QVERIFY2(sameFrequency(seen, expected),
+				qPrintable(QStringLiteral("format 6 pitch class %1: got %2 Hz, expected %3 Hz "
+					"(detune %4)")
+					.arg(pitchClass).arg(seen, 0, 'f', 4).arg(expected, 0, 'f', 4)
+					.arg(detunes[pitchClass])));
+		}
+		const double expectedOctave = 440.0 * std::pow(2.0,
+			((60 + decodedTwoByteDetune(detunes[0])) - 69.0) / 12.0);
+		QVERIFY2(sameFrequency(MTS_NoteToFrequency(client.get(), 60, 0), expectedOctave),
+			qPrintable(QStringLiteral("format 6 note 60: got %1 Hz, expected %2 Hz")
+				.arg(MTS_NoteToFrequency(client.get(), 60, 0), 0, 'f', 4)
+				.arg(expectedOctave, 0, 'f', 4)));
+
+		MtsClientPtr extClient(MTS_RegisterClient(), &MTS_DeregisterClient);
+		QVERIFY(extClient != nullptr);
+		sendLocalMts(extClient.get(), localMtsScaleOctaveTwoByteExtDump(detunes));
+		for (int pitchClass = 0; pitchClass < 12; ++pitchClass)
+		{
+			const double expected = 440.0 * std::pow(2.0,
+				((pitchClass + decodedTwoByteDetune(detunes[pitchClass])) - 69.0) / 12.0);
+			const double seen = MTS_NoteToFrequency(
+				extClient.get(), static_cast<char>(pitchClass), 0);
+			QVERIFY2(sameFrequency(seen, expected),
+				qPrintable(QStringLiteral("format 9 pitch class %1: got %2 Hz, expected %3 Hz")
+					.arg(pitchClass).arg(seen, 0, 'f', 4).arg(expected, 0, 'f', 4)));
+		}
+	}
+
+	//! A null signed buffer with len 3 must be ignored: no MTS sysex is recorded.
+	void localMtsParseIgnoresNullSignedBuffer()
+	{
+		MtsClientPtr client(MTS_RegisterClient(), &MTS_DeregisterClient);
+		QVERIFY(client != nullptr);
+		QCOMPARE(MTS_HasReceivedMTSSysEx(client.get()), false);
+		QCOMPARE(QByteArray(MTS_GetScaleName(client.get())), QByteArrayLiteral("12-TET"));
+
+		MTS_ParseMIDIData(client.get(), nullptr, 3);
+		QCOMPARE(MTS_HasReceivedMTSSysEx(client.get()), false);
+		QCOMPARE(QByteArray(MTS_GetScaleName(client.get())), QByteArrayLiteral("12-TET"));
+
+		seedLocalMtsScale(client.get());
+		QCOMPARE(QByteArray(MTS_GetScaleName(client.get())), QByteArrayLiteral("Test scale"));
+		QCOMPARE(MTS_HasReceivedMTSSysEx(client.get()), true);
+	}
 };
 
 QTEST_GUILESS_MAIN(SessionTuningTest)

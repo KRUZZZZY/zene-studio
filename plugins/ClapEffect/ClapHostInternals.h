@@ -39,12 +39,16 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <functional>
+#include <limits>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include <clap/clap.h>
 
 #include "PluginEditorHost.h"
+#include "PluginWindowSystem.h"
 
 namespace lmms::clap
 {
@@ -77,11 +81,18 @@ inline auto normalize(const ParamDescriptor& descriptor, double value) -> float
 //! A value on its way into a parameter slot, from either boundary (the caller and the plug-in's own
 //! reported value). std::clamp does NOT sanitize NaN - every comparison against it is false, so a
 //! non-finite value would be returned unchanged and then handed to the processor as a
-//! CLAP_EVENT_PARAM_VALUE. A value that is not a number falls back to the descriptor's default.
+//! CLAP_EVENT_PARAM_VALUE. A value that is not a number becomes @a fallback.
+inline auto sanitizedValue(const ParamDescriptor& descriptor, double value, double fallback) -> double
+{
+	return std::isfinite(value) ? std::clamp(value, descriptor.minValue, descriptor.maxValue) : fallback;
+}
+
+//! The main-thread boundaries, where no one writes the descriptor while they run: its own default is the
+//! fallback. The audio thread passes ParamSlot::defaultValue instead, because an info rescan writes that
+//! default field in place on the main thread.
 inline auto sanitizedValue(const ParamDescriptor& descriptor, double value) -> double
 {
-	return std::isfinite(value) ? std::clamp(value, descriptor.minValue, descriptor.maxValue)
-							   : descriptor.defaultValue;
+	return sanitizedValue(descriptor, value, descriptor.defaultValue);
 }
 
 //! Static identity of one CLAP class inside a module. DECLARED here and
@@ -125,6 +136,17 @@ struct HostedPlugin::Impl
 	{
 		std::atomic<double> value{0.0};
 		std::atomic<std::uint32_t> revision{0};
+		//! The revision process() last handed the plug-in (stress-4): while it is behind `revision` the
+		//! host's own change has not reached the plug-in yet, and a rescan's read-back must not replace it.
+		std::atomic<std::uint32_t> delivered{0};
+		//! The descriptor's default value, mirrored for the audio thread: an info rescan writes
+		//! `params[i].defaultValue` in place on the main thread while process() may run (refreshParamInfo),
+		//! so the fallback a non-finite output-event report takes is read from this atomic, not from that
+		//! field. Written by scanParams() and by the in-place refresh; the range it is clamped to is stable
+		//! while the plug-in is active (a range change goes the deactivated full-rescan way).
+		std::atomic<double> defaultValue{0.0};
+		//! The begin and end marks the plug-in reported (Q050-214), drained by the GUI poll.
+		PluginParamGesture gesture;
 	};
 
 	// --- module -----------------------------------------------------------
@@ -211,6 +233,11 @@ struct HostedPlugin::Impl
 		int outputChannels, int offset, int chunk) -> bool;
 
 	std::atomic<bool> needsReprepare{false};
+	//! The plug-in announced a latency change (clap_host_latency.changed) since the owner last took it.
+	//! A REPORT, not a re-read: the callback may run on any thread (a plug-in's processing thread is
+	//! one), while re-reading the plug-in and re-aligning the effect chain (EffectChain::refreshLatency)
+	//! allocates and may log. The owner takes this on its control-thread poll.
+	std::atomic<bool> latencyChangePending{false};
 	std::atomic<bool> callbackRequested{false};
 	//! E8: what the plug-in asked of the host, serviced on the main thread (serviceMainThread)
 	std::atomic<std::uint32_t> rescanFlags{0};
@@ -247,8 +274,22 @@ struct HostedPlugin::Impl
 	std::uint32_t guiRequestedWidth = 0;
 	std::uint32_t guiRequestedHeight = 0;
 	bool guiClosedByPlugin = false;
+	//! Cluster 5540: the window that embeds the editor, told the size the plug-in asked for (main thread).
+	//! True when it took the size; empty when nothing embeds the editor (the plug-in's own size is all there is).
+	std::function<bool(int, int)> editorResize;
+	//! A request_resize made off the main thread (CLAP: it may come from any thread, the audio thread among them),
+	//! packed width << 32 | height; kNoResize when there is none. The latest one wins. Only an atomic store happens
+	//! on the calling thread - the plug-in's GUI and the window are touched by serviceMainThread alone.
+	static constexpr std::uint64_t kNoResize = ~std::uint64_t{0};
+	std::atomic<std::uint64_t> pendingResize{kNoResize};
+	//! The size the host window shows the editor at, in CLAP units (0 x 0: none known): set when the editor opens, when
+	//! the host resizes it and when a request is granted; what a refused request puts the window and plug-in back to.
+	std::uint32_t shownWidth = 0;
+	std::uint32_t shownHeight = 0;
 	//! 0.5.0 L10 (MX-094): the zoom the editor is created at (clap.gui set_scale), the device's option.
 	double editorScale = 1.0;
+	//! Q050-490: the window system a test asked for (HostedPlugin::setEditorWindowSystem); unset, the running one.
+	std::optional<PluginWindowSystem> editorWindowSystem;
 	auto guiExt() const -> const clap_plugin_gui_t*
 	{
 		return plugin != nullptr ? static_cast<const clap_plugin_gui_t*>(plugin->get_extension(plugin, CLAP_EXT_GUI))
@@ -289,14 +330,95 @@ struct HostedPlugin::Impl
 	// --- clap.gui, the host half (R4.3) ---------------------------------------
 	static void CLAP_ABI guiResizeHintsChanged(const clap_host_t*) {}
 
-	//! The plug-in asks for a new size: granted (the embedding window follows the view).
+	//! Main thread: the window that embeds the editor and the plug-in's size follow a request. The window goes first
+	//! (editorResize), so a size it cannot show is refused before the plug-in is told anything; then the plug-in takes
+	//! it (set_size). @a async: the plug-in was already told "taken" (a request made off the main thread, CLAP gui.h),
+	//! so a refusal must put it back with set_size - to the size the window shows, never get_size(), which a plug-in
+	//! that adopts a size on acknowledgement already reports as the new one.
+	auto applyResize(std::uint32_t width, std::uint32_t height, bool async) -> bool
+	{
+		guiRequestedWidth = width;
+		guiRequestedHeight = height;
+		const auto* gui = guiExt();
+		if (gui == nullptr || !guiCreated) { return false; }
+		if (!editorResize) { return rememberShownIf(gui->set_size(plugin, width, height), width, height); }
+		if (!windowTakes(width, height)) { return refuseResize(gui, async, false); }
+		if (!gui->set_size(plugin, width, height)) { return refuseResize(gui, async, true); }
+		return rememberShownIf(true, width, height);
+	}
+
+	//! The window that embeds the editor takes a @a width x @a height view (CLAP units).
+	auto windowTakes(std::uint32_t width, std::uint32_t height) -> bool
+	{
+		constexpr auto maxInt = static_cast<std::uint32_t>(std::numeric_limits<int>::max());
+		return width <= maxInt && height <= maxInt && editorResize(static_cast<int>(width), static_cast<int>(height));
+	}
+
+	//! A refused request: the window goes back to the size it showed when it had already moved, and the plug-in is
+	//! put back there too when it was told the request was taken (@a async). Always false.
+	auto refuseResize(const clap_plugin_gui_t* gui, bool async, bool windowMoved) -> bool
+	{
+		const bool shownKnown = shownWidth != 0 && shownHeight != 0;
+		if (windowMoved && shownKnown) { windowTakes(shownWidth, shownHeight); }
+		if (async && shownKnown) { gui->set_size(plugin, shownWidth, shownHeight); }
+		return false;
+	}
+
+	//! @a granted: the window now shows @a width x @a height. Returns @a granted.
+	auto rememberShownIf(bool granted, std::uint32_t width, std::uint32_t height) -> bool
+	{
+		if (granted)
+		{
+			shownWidth = width;
+			shownHeight = height;
+		}
+		return granted;
+	}
+
+	//! The size the plug-in's editor reports is the size the host window is opened at (PluginNativeEditor sizes it
+	//! from editorSize, i.e. get_size).
+	void rememberEditorSize(const clap_plugin_gui_t* gui)
+	{
+		std::uint32_t width = 0;
+		std::uint32_t height = 0;
+		if (gui->get_size(plugin, &width, &height)) { rememberShownIf(true, width, height); }
+	}
+
+	//! The editor is gone (closed, destroyed by the plug-in, unloaded): no size is shown and no request is waiting.
+	void forgetShownSize()
+	{
+		shownWidth = 0;
+		shownHeight = 0;
+		pendingResize.store(kNoResize, std::memory_order_relaxed);
+	}
+
+	//! Any thread, the audio thread included: record the request and acknowledge it (CLAP: off the main thread the
+	//! return only says the request was taken). No GUI call, allocation or lock here; serviceMainThread applies it
+	//! and, when it cannot be granted, calls set_size to put the plug-in back.
+	auto queueResize(std::uint32_t width, std::uint32_t height) -> bool
+	{
+		constexpr auto maxInt = static_cast<std::uint32_t>(std::numeric_limits<int>::max());
+		if (width == 0 || height == 0 || width > maxInt || height > maxInt) { return false; }
+		pendingResize.store((std::uint64_t{width} << 32) | height, std::memory_order_release);
+		return true;
+	}
+
+	//! Main thread: apply the request queueResize took, if any.
+	void servicePendingResize()
+	{
+		const std::uint64_t packed = pendingResize.exchange(kNoResize, std::memory_order_acquire);
+		if (packed != kNoResize) { applyResize(static_cast<std::uint32_t>(packed >> 32), static_cast<std::uint32_t>(packed), true); }
+	}
+
+	//! Off the main thread only the queue is touched. On it, a request still queued from another thread is older
+	//! than this one and is dropped first, so it can never be applied over it; that request was acknowledged, so a
+	//! refusal of this one also puts the plug-in back at the shown size.
 	static auto CLAP_ABI guiRequestResize(const clap_host_t* host, std::uint32_t width, std::uint32_t height) -> bool
 	{
 		auto* self = static_cast<Impl*>(host->host_data);
-		self->guiRequestedWidth = width;
-		self->guiRequestedHeight = height;
-		const auto* gui = self->guiExt();
-		return gui != nullptr && self->guiCreated && gui->set_size(self->plugin, width, height);
+		if (!t_isMainThread) { return self->queueResize(width, height); }
+		const bool droppedQueued = self->pendingResize.exchange(kNoResize, std::memory_order_acquire) != kNoResize;
+		return self->applyResize(width, height, droppedQueued);
 	}
 
 	static auto CLAP_ABI guiRequestShow(const clap_host_t*) -> bool { return true; }
@@ -312,7 +434,11 @@ struct HostedPlugin::Impl
 	{
 		auto* self = static_cast<Impl*>(host->host_data);
 		self->guiClosedByPlugin = true;
-		if (wasDestroyed) { self->guiCreated = false; }
+		if (wasDestroyed)
+		{
+			self->guiCreated = false;
+			self->forgetShownSize();  // cluster 5540: no editor, no size shown
+		}
 	}
 
 	// --- clap.posix-fd-support / clap.timer-support (R4.1) -----------------
@@ -441,12 +567,20 @@ struct HostedPlugin::Impl
 	}
 
 	//! Main thread: mirror the plug-in's current parameter values into the lock-free slots,
-	//! without bumping the revisions (that would echo them back).
-	void mirrorParamValues()
+	//! without bumping the revisions (that would echo them back). With @a keepPending a slot whose
+	//! host change has not been delivered yet keeps it (stress-4): the plug-in's value is the one
+	//! from before that change - a rescan the plug-in asks for after loading its state replaced the
+	//! value the host restored over it, on an effect that had not processed, with the old one.
+	void mirrorParamValues(bool keepPending = false)
 	{
 		if (paramsExt == nullptr) { return; }
 		for (std::size_t i = 0; i < params.size(); ++i)
 		{
+			if (keepPending && paramSlots[i].delivered.load(std::memory_order_relaxed)
+				!= paramSlots[i].revision.load(std::memory_order_relaxed))
+			{
+				continue;
+			}
 			double value = params[i].defaultValue;
 			if (paramsExt->get_value(plugin, params[i].id, &value))
 			{
@@ -455,7 +589,14 @@ struct HostedPlugin::Impl
 		}
 	}
 
-	static void CLAP_ABI latencyChanged(const clap_host_t*) {}
+	//! The plug-in's latency changed. Only the report is recorded here: the read and the chain re-align
+	//! happen on the owner's control thread (latencyChangePending), so this callback - which a plug-in
+	//! may make from its processing thread - allocates nothing, takes no lock, waits for nothing and
+	//! logs nothing.
+	static void CLAP_ABI latencyChanged(const clap_host_t* host)
+	{
+		static_cast<Impl*>(host->host_data)->latencyChangePending.store(true, std::memory_order_relaxed);
+	}
 
 	static void CLAP_ABI logMessage(const clap_host_t*, clap_log_severity severity, const char* message)
 	{
@@ -495,11 +636,27 @@ struct HostedPlugin::Impl
 		return &state->notes[index].header;
 	}
 
+	//! The audio thread (a plug-in reports these from process()): preallocated atomics only (Q050-214).
+	void markGesture(const clap_event_header_t* event)
+	{
+		if (event->size < sizeof(clap_event_param_gesture_t)) { return; }
+		const auto index = indexOfParam(reinterpret_cast<const clap_event_param_gesture_t*>(event)->param_id);
+		if (index < 0) { return; }
+		auto& slot = paramSlots[index];
+		if (event->type == CLAP_EVENT_PARAM_GESTURE_BEGIN) { slot.gesture.begin(slot.value); }
+		else { slot.gesture.end(slot.value); }
+	}
+
 	static auto CLAP_ABI outEventsTryPush(const clap_output_events_t* list,
 		const clap_event_header_t* event) -> bool
 	{
 		auto* self = static_cast<Impl*>(list->ctx);
-		if (event->space_id == CLAP_CORE_EVENT_SPACE_ID &&
+		if (event->space_id == CLAP_CORE_EVENT_SPACE_ID
+			&& (event->type == CLAP_EVENT_PARAM_GESTURE_BEGIN || event->type == CLAP_EVENT_PARAM_GESTURE_END))
+		{
+			self->markGesture(event);
+		}
+		else if (event->space_id == CLAP_CORE_EVENT_SPACE_ID &&
 			event->type == CLAP_EVENT_PARAM_VALUE &&
 			event->size >= sizeof(clap_event_param_value_t))
 		{
@@ -509,7 +666,16 @@ struct HostedPlugin::Impl
 			{
 				// Plug-in -> host change: publish the value without bumping the
 				// revision, otherwise the host would echo it back next block.
-				self->paramSlots[index].value.store(value->value, std::memory_order_relaxed);
+				// It is one more way into a slot, so it goes through the same
+				// sanitizer as the caller's and the read-back's. The fallback for
+				// a non-finite report comes from the slot's mirrored default: an
+				// active info rescan writes the descriptor's own default on the
+				// main thread, so reading that field here would race with it.
+				const auto slot = static_cast<std::size_t>(index);
+				self->paramSlots[slot].value.store(
+					sanitizedValue(self->params[slot], value->value,
+						self->paramSlots[slot].defaultValue.load(std::memory_order_relaxed)),
+					std::memory_order_relaxed);
 			}
 		}
 		return true;

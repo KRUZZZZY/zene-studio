@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 #include <QElapsedTimer>
@@ -248,7 +249,17 @@ void registerMidiRetroCaptureStatus(ControlRegistry& registry)
 		{
 			windowBounds(snapshot.events, &oldest, &newest);
 		}
-		const tick_t span = snapshot.events.empty() ? 0 : newest - oldest;
+		// The span in 64 bits: newest-oldest in tick_t (int32) overflows
+		// signed for a window holding ticks near opposite extremes (the
+		// ALSA sequencer stamps its own queue tick, not a song position).
+		// ticks_span then saturates at MaxSongLength, this schema's
+		// maximum (the same cap clipLengthFor applies); seconds_span
+		// below is derived from the full 64-bit span.
+		const std::int64_t span64 = snapshot.events.empty() ? 0 :
+			std::max<std::int64_t>(0,
+				static_cast<std::int64_t>(newest) - oldest);
+		const tick_t span = static_cast<tick_t>(
+			std::min<std::int64_t>(span64, MaxSongLength));
 		// A span read against the CURRENT tempo: the honest approximation, because
 		// the window can straddle a tempo change and the ring stores ticks, not
 		// seconds (docs/MIDI-RETRO-CAPTURE.md 3.5).
@@ -275,7 +286,7 @@ void registerMidiRetroCaptureStatus(ControlRegistry& registry)
 			static_cast<double>(client != nullptr ? client->outputQueueOverflowCount() : 0));
 		result.insert(QStringLiteral("ticks_span"), span);
 		result.insert(QStringLiteral("seconds_span"),
-			TimePos::ticksToMilliseconds(span, tempo) / 1000.0);
+			TimePos::ticksToMilliseconds(static_cast<double>(span64), tempo) / 1000.0);
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(cmd);
@@ -325,6 +336,13 @@ Track* captureTargetTrack(const QString& trackId, QString* rule, ControlResult* 
 //! clip no one can grab and loop). A window that is ALREADY a whole number of
 //! bars is that many bars: adding a bar after the division made a note played
 //! from tick 0 and released at the end of bar 1 produce a two-bar clip.
+//!
+//! The rounding is 64-bit and the result is capped at MaxSongLength - the
+//! largest length this command's resultSchema, and clip.add's `length`
+//! argument, admit. A window stamped near the top of tick_t (the ALSA
+//! sequencer records its own queue tick, src/core/midi/MidiAlsaSeq.cpp:1003,
+//! which is not a song position) made `span + bar - 1` wrap negative, and a
+//! window of two billion ticks came out one bar long.
 tick_t clipLengthFor(const QJsonObject& args, tick_t windowStart, tick_t windowEnd)
 {
 	if (args.contains(QStringLiteral("length")))
@@ -333,10 +351,13 @@ tick_t clipLengthFor(const QJsonObject& args, tick_t windowStart, tick_t windowE
 			static_cast<tick_t>(args.value(QStringLiteral("length")).toDouble());
 		if (requested > 0) { return requested; }
 	}
-	const tick_t bar = std::max<tick_t>(1, Engine::getSong() != nullptr
+	const std::int64_t bar = std::max<tick_t>(1, Engine::getSong() != nullptr
 		? Engine::getSong()->ticksPerBar() : DefaultTicksPerBar);
-	const tick_t span = std::max<tick_t>(0, windowEnd - windowStart);
-	return std::max<tick_t>(bar, ((span + bar - 1) / bar) * bar);
+	const std::int64_t span = std::max<std::int64_t>(0,
+		static_cast<std::int64_t>(windowEnd) - windowStart);
+	const std::int64_t rounded =
+		std::max<std::int64_t>(bar, ((span + bar - 1) / bar) * bar);
+	return static_cast<tick_t>(std::min<std::int64_t>(rounded, MaxSongLength));
 }
 
 //! The refusal an empty (or unreadable) window earns. A distinct helper so the

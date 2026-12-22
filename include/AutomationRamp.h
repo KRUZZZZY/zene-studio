@@ -88,13 +88,17 @@ public:
 		float value;
 	};
 
-	//! Reset to an empty ramp for a block of @a frames frames.
+	/*! Reset to an empty ramp for a block of @a frames frames. That length is also
+	 *  the endpoint addKnot() checks knots against. */
 	void reset(f_cnt_t frames) noexcept;
 
 	/*! Append the knot at @a frame (frames must not go BACKWARDS; two knots at
 	 *  one frame are allowed and the LATER one wins, which is how a step in the
 	 *  curve is represented). Returns false and counts a refusal when the frame
-	 *  order is broken or the capacity is full. */
+	 *  order is broken, the capacity is full, or the frame is past the block's
+	 *  end - @a frame == frames() itself IS inside the contract, because that is
+	 *  where the block's own end knot goes. A ramp that was never reset has no
+	 *  block length (frames() == 0) and so no endpoint to refuse. */
 	bool addKnot(f_cnt_t frame, float value) noexcept;
 
 	/*! Q050-037: give every knot whose frame is BEFORE @a frameExclusive the
@@ -103,6 +107,18 @@ public:
 	 *  only the pre-first prefix, so no ramp is rebuilt under a second clip
 	 *  lock. Bounded by MaxKnots; no allocation, no lock. */
 	void setValueBefore(f_cnt_t frameExclusive, float value) noexcept;
+
+	/*! new-p11-66: a transport jump at @a frame inside the block. Every frame
+	 *  before it keeps this ramp's curve, and from @a frame on the value HOLDS
+	 *  the one the curve had on the frame before the jump (frame 0 holds the
+	 *  ramp's first value). Bounded by MaxKnots; no allocation, no lock. */
+	void holdFrom(f_cnt_t frame) noexcept;
+
+	/*! new-p11-66: the frames from @a frame on follow @a tail - a ramp built for
+	 *  the position the transport jumped to, whose frame 0 is this block's
+	 *  @a frame - and every frame before it keeps this ramp's curve. A tail
+	 *  knot that does not fit is refused and counted like any other. */
+	void spliceFrom(f_cnt_t frame, const AutomationRamp& tail) noexcept;
 
 	//! One knot at frame 0: the block-quantised behaviour, for comparison.
 	void setBlockValue(float value) noexcept;
@@ -115,7 +131,8 @@ public:
 
 	int knotCount() const noexcept { return m_knotCount; }
 	f_cnt_t frames() const noexcept { return m_frames; }
-	//! Knots refused since the last reset() - capacity or order.
+	//! Knots refused since the last reset() - capacity, order, or a frame past
+	//! the block's end.
 	std::uint32_t refusals() const noexcept { return m_refusals; }
 
 	//! Knot @a index, for the surface and the tests. Out of range returns

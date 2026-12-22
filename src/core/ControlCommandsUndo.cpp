@@ -60,6 +60,7 @@
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
 #include "ControlUndoCoalescing.h"
+#include "ControlUndoRefusal.h"
 #include "Engine.h"
 #include "ProjectJournal.h"
 
@@ -84,6 +85,19 @@ QJsonObject coalescingState(const ControlRegistry& registry)
 	return out;
 }
 
+//! Q050-512: `can_undo` is what control.undo would do - false when the newest record refuses (a first save), even
+//! though the journal still holds steps; `journal_can_undo` is the journal's own answer (the GUI's Ctrl+Z), and
+//! `undo_refused_by` / `undo_refusal` name the refusal while there is one.
+void insertUndoAvailability(QJsonObject* out, bool live)
+{
+	const UndoAvailability undo = controlUndoAvailability();
+	out->insert(QStringLiteral("can_undo"), live && undo.canUndo);
+	out->insert(QStringLiteral("journal_can_undo"), live && undo.journalCanUndo);
+	if (undo.refusedBy.isEmpty()) { return; }
+	out->insert(QStringLiteral("undo_refused_by"), undo.refusedBy);
+	out->insert(QStringLiteral("undo_refusal"), undo.refusal);
+}
+
 //! The engine's own view of its undo stack. Every field is always present (0 /
 //! false when there is no journal at all), because a client may poll this before
 //! the engine exists and a checker cannot read optional keys.
@@ -104,7 +118,7 @@ QJsonObject boundsReport(ProjectJournal* journal)
 	// retains" - the same rule the transaction record follows.
 	out.insert(QStringLiteral("bounded"), evicted > 0);
 	out.insert(QStringLiteral("coalesced_steps"), live ? journal->coalescedSteps() : 0);
-	out.insert(QStringLiteral("can_undo"), live && journal->canUndo());
+	insertUndoAvailability(&out, live);
 	out.insert(QStringLiteral("can_redo"), live && journal->canRedo());
 	return out;
 }
@@ -233,6 +247,9 @@ void registerUndoDepthCommand(ControlRegistry& registry)
 	cmd.group = QStringLiteral("control");
 	cmd.verb = QStringLiteral("undo_depth");
 	cmd.description = QStringLiteral("Read the engine's own undo stack: its depth and redo depth, the "
+		"answer control.undo would give now ('can_undo' false when the newest record refuses - a first save, an "
+		"irreversible command - with 'undo_refused_by' and 'undo_refusal' naming it; 'journal_can_undo' is the "
+		"journal's own answer, what the GUI's Ctrl+Z would unwind), the "
 		"TWO bounds it is kept within (a count cap and a byte budget), the serialised bytes it retains, "
 		"how many steps a bound has evicted, and the coalescing rule in force (the window, and which "
 		"commands it groups). Writes nothing.");
@@ -249,6 +266,9 @@ void registerUndoDepthCommand(ControlRegistry& registry)
 		{QStringLiteral("bounded"), booleanProperty()},
 		{QStringLiteral("coalesced_steps"), integerProperty()},
 		{QStringLiteral("can_undo"), booleanProperty()},
+		{QStringLiteral("journal_can_undo"), booleanProperty()},
+		{QStringLiteral("undo_refused_by"), stringProperty()},
+		{QStringLiteral("undo_refusal"), stringProperty()},
 		{QStringLiteral("can_redo"), booleanProperty()},
 		// {window_ms, enabled, rule, commands[]}
 		{QStringLiteral("coalescing"), objectProperty()},
@@ -285,6 +305,9 @@ void registerSetUndoDepthCommand(ControlRegistry& registry)
 		{QStringLiteral("bounded"), booleanProperty()},
 		{QStringLiteral("can_redo"), booleanProperty()},
 		{QStringLiteral("can_undo"), booleanProperty()},
+		{QStringLiteral("journal_can_undo"), booleanProperty()},
+		{QStringLiteral("undo_refused_by"), stringProperty()},
+		{QStringLiteral("undo_refusal"), stringProperty()},
 		{QStringLiteral("coalesced_steps"), numberProperty()},
 		{QStringLiteral("redo_depth"), numberProperty()},
 	});

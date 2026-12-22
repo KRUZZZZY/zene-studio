@@ -121,12 +121,11 @@ Write writeFor(NoteLane lane, const QString& clipId, const QString& noteId, int 
 	case NoteLane::Release: return noteEdit(args, noteId, QStringLiteral("release_velocity"), v);
 	case NoteLane::Spread: return noteEdit(args, noteId, QStringLiteral("velocity_spread"), v / 100.0);
 	case NoteLane::Repeats: return noteEdit(args, noteId, QStringLiteral("repeats"), v);
-	case NoteLane::Timbre: args.insert(QStringLiteral("timbre"), v); break;
-	case NoteLane::Pressure: args.insert(QStringLiteral("pressure"), v); break;
-	case NoteLane::Pitch: args.insert(QStringLiteral("pitch"), v); break;
+	case NoteLane::Timbre: return noteEdit(args, noteId, QStringLiteral("timbre"), v);
+	case NoteLane::Pressure: return noteEdit(args, noteId, QStringLiteral("pressure"), v);
+	case NoteLane::Pitch: return noteEdit(args, noteId, QStringLiteral("pitch"), v);
 	}
-	args.insert(QStringLiteral("note"), noteId);
-	return {QStringLiteral("note.expression_set"), args};
+	return noteEdit(args, noteId, QStringLiteral("velocity"), v);
 }
 
 } // namespace lmms::gui::notelanes

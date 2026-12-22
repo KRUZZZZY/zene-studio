@@ -29,7 +29,9 @@ smaller periods to timely handle per-buffer updates like **non-sample-accurate a
   frame make a step (the later one wins). No allocation, no lock and no growth by construction, and a
   knot that does not fit is **refused and counted** (`refusals()`).
 * **`AutomationClip::writeBlockRamp()`** — builds the ramp for one block, under the clip's own lock
-  (once per block rather than once per knot). The knots are the curve's value at the block's first
+  (once per block rather than once per knot). The audio thread takes that lock with `tryLock` through
+  `AutomationClip::RenderLock` and never waits for it: a clip a control thread is editing is left out
+  of that block (no ramp, so the per-tick value stands), and the per-tick read skips it the same way. The knots are the curve's value at the block's first
   sample, at every tick boundary inside the block, and at the block's end.
 * **`AutomatableModel::publishAutomationRamp()` / `valueBuffer()`** — the ramp is stamped with the
   period it was built for and copied into the model; `valueBuffer()` then fills the per-sample buffer
@@ -92,7 +94,9 @@ Stated here rather than left to be discovered, and carried in the A16 row's own 
    start value and no per-sample movement.
 2. **A clip in a PATTERN has no single block timeline** — its automation is re-read against the
    pattern's own tick grid — so `automation.ramp_set` **refuses** it typed (`Refused`) rather than
-   pretending.
+   pretending: asking for `sample` there is the refusal. The clip always renders at block precision,
+   so `automation.ramp_get` reports its mode as `block` and a `block` request is answered
+   `changed: false` — a no-op that records no checkpoint, not a second way in.
 3. **`CubicHermite` (tangent-edited) curves are approximated.** The stored shape inside one tick is a
    cubic and a ramp is piecewise linear, so a tangent-edited curve is interpolated as one straight
    segment per tick. `Linear` and `Discrete` are exact; the surface reports the progression type beside
@@ -101,9 +105,21 @@ Stated here rather than left to be discovered, and carried in the A16 row's own 
    tick boundary plus the block's ends — about 400 BPM with a 512-frame block at 44.1 kHz and 192 ticks
    per bar. Beyond that the surplus knots are refused (`refused_knots` in `automation.ramp_get`) and the
    ramp interpolates over the knots it kept. Nothing allocates.
-5. **A transport jump inside a block is read with the block's own ramp.** A loop wrap or a seek that
-   lands mid-block leaves the remaining frames of that block on the old position's curve; the next
-   block is exact again.
+5. **A loop wrap or a seek inside a block follows the destination from the frame it lands on** (new-p11-66,
+   2026-11-29, round 3). `Song::processNextBuffer()` compares the play position with the one the ramps
+   assume before every stretch of the block. A seek made while a stretch rendered takes effect at the
+   NEXT stretch, a tick start, at its destination itself (the offset `Timeline::setTicks` gave it is
+   kept, so no extra tick is transferred); a seek made during the last stretch takes effect at the next
+   block, which starts at the destination at frame offset 0 and keeps this block's curve for every frame
+   of it. On a jump `Song::rebaseAutomationRampsAfterJump()` holds every model that was given a ramp
+   this block from the landing frame on, by walking an intrusive list those deliveries kept: it reads no
+   clip and takes no lock. The destination curve is spliced by the per-tick read of the song that
+   follows, inside the clip lock that read already holds (`Song::spliceAutomationRampLocked()`, asked
+   for through an optional argument of `TrackContainer::collectAutomatedValues()`), so a clip that does
+   not cover the destination leaves its models holding. A target with no ramp at the block start gets
+   the destination curve from the jump frame on and keeps its ordinary per-sample output before it (the
+   value buffer is filled by the ordinary path first, then the ramp overwrites the frames from the
+   jump). `AutomationRampJumpTest` covers wraps and `AutomationRampSeekTest` covers seeks.
 
 ## The proof
 

@@ -54,7 +54,7 @@ public:
 	static ReferenceProject& instance();
 
 	//! Parse the project file at @a path (.mmp / .mmpz) as the reference, replacing any other; false and
-	//! @a why when it is not a project with song tracks.
+	//! @a why (when not nullptr) when it is not a project with song tracks.
 	bool open(const QString& path, QString* why);
 	void close();
 	bool isOpen() const { return m_file != nullptr; }
@@ -89,6 +89,8 @@ private:
 	std::unique_ptr<DataFile> m_file;
 	QString m_path;
 	QDateTime m_parsedAt;
+	qint64 m_parsedSize = -1;
+	QByteArray m_parsedHash;
 };
 
 } // namespace lmms

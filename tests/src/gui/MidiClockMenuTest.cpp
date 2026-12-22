@@ -26,15 +26,20 @@
  *  Its Tempo is offered only while it follows; Send Clock's check mark is the master's enabled flag
  *  whether the switch was accepted or refused (a headless engine may have no MIDI client to send
  *  through), and a refusal is named on the indicator line. The line's text is pinned per state.
- *  Clock Source is the GUI half of Q050-026's source selection: it lists what midi.device_list lists,
- *  choosing an entry drives clock.slave_set, and it never changes the follower's mode by itself. */
+ *  Clock Source is the GUI half of Q050-026's source selection: it lists what midi.device_list lists
+ *  MINUS the names the follower cannot hold (cluster new-p16-115), choosing an entry drives
+ *  clock.slave_set, and it never changes the follower's mode by itself. */
 
 #include <QtTest>
 
 #include <QAction>
+#include <QDir>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QMenu>
 #include <QTemporaryDir>
+
+#include <functional>
 
 #include "ConfigManager.h"
 #include "ControlRegistry.h"
@@ -80,6 +85,88 @@ QMenu* sourceMenu(QMenu* clock)
 	return entry != nullptr ? entry->menu() : nullptr;
 }
 
+//! A clock-source name the follower can hold, exactly at its capacity: the
+//! boundary the Clock Source submenu must still offer.
+QString holdableSourceName() { return QString(MidiClock::SourceNameCapacity, QLatin1Char('x')); }
+
+//! One character past that capacity: clock.slave_set refuses this name, so the
+//! submenu must not offer it (cluster new-p16-115).
+QString unholdableSourceName() { return holdableSourceName() + QLatin1Char('x'); }
+
+/*! cluster new-p16-115: a midi.device_list reply that reports a client with @a ports,
+ *  in force for as long as this object lives. The Clock Source submenu is built from
+ *  that command's reply and this box has no MIDI backend (the list is empty), so
+ *  answering the command is how the REAL submenu path is driven with a device list it
+ *  cannot get from hardware here. The registered handler goes back on destruction - an
+ *  early return from a failed assertion included - so no later slot sees it. */
+class DeviceListReply
+{
+public:
+	explicit DeviceListReply(const QStringList& ports)
+	{
+		ControlCommand* command = registered();
+		if (command == nullptr) { return; }
+		m_original = command->handler;
+		command->handler = [ports](const QJsonObject&) {
+			QJsonArray readable;
+			for (const QString& port : ports) { readable.append(port); }
+			QJsonObject result;
+			result.insert(QStringLiteral("client"), QStringLiteral("test client"));
+			result.insert(QStringLiteral("configured"), QString());
+			result.insert(QStringLiteral("readable"), readable);
+			result.insert(QStringLiteral("writable"), QJsonArray{});
+			result.insert(QStringLiteral("count"), readable.size());
+			return ControlResult::success(result);
+		};
+		m_installed = true;
+	}
+	~DeviceListReply() { remove(); }
+	DeviceListReply(const DeviceListReply&) = delete;
+	DeviceListReply& operator=(const DeviceListReply&) = delete;
+
+	bool installed() const { return m_installed; }
+
+	//! The readable ports midi.device_list answers now: what the submenu reads.
+	QStringList reported() const
+	{
+		QStringList names;
+		const QJsonArray readable = ControlRegistry::instance()
+			->invoke(QStringLiteral("midi.device_list"), QJsonObject{})
+			.result.value(QStringLiteral("readable")).toArray();
+		for (const QJsonValue& value : readable) { names.append(value.toString()); }
+		return names;
+	}
+
+private:
+	//! The registered command, mutable: the registry keeps it as a value, so casting
+	//! away the const of command()'s pointer is what lets a test answer it.
+	static ControlCommand* registered()
+	{
+		return const_cast<ControlCommand*>(
+			ControlRegistry::instance()->command(QStringLiteral("midi.device_list")));
+	}
+
+	void remove()
+	{
+		if (!m_installed) { return; }
+		m_installed = false;
+		if (ControlCommand* command = registered()) { command->handler = m_original; }
+	}
+
+	std::function<ControlResult(const QJsonObject&)> m_original;
+	bool m_installed = false;
+};
+
+//! Evidence only: with ZENE_MIDI_CLOCK_SHOT_DIR set, the rendered menu is saved there.
+void saveShot(QMenu* menu, const QString& name)
+{
+	const QString dir = qEnvironmentVariable("ZENE_MIDI_CLOCK_SHOT_DIR");
+	if (dir.isEmpty()) { return; }
+	menu->ensurePolished();
+	menu->resize(menu->sizeHint());
+	menu->grab().save(QDir(dir).filePath(name));
+}
+
 } // namespace
 
 class MidiClockMenuTest : public QObject
@@ -101,7 +188,8 @@ private slots:
 		// for the whole run, and a slot that stops early (a failed assertion
 		// returns from the slot) must not leave the slave following.
 		ControlRegistry::instance()->invoke(QStringLiteral("clock.slave_set"),
-			{{QStringLiteral("enabled"), false}, {QStringLiteral("follow_tempo"), false}});
+			{{QStringLiteral("enabled"), false}, {QStringLiteral("follow_tempo"), false},
+				{QStringLiteral("source_port"), QString()}});
 	}
 
 	void cleanupTestCase()
@@ -142,6 +230,61 @@ private slots:
 			!= midiClockStatusText(state(true, true)));
 		QVERIFY(midiClockStatusText(state(true, false))
 			!= midiClockStatusText(state(false, false)));
+	}
+
+	// The line names the follower's source when one is chosen, on every branch; with
+	// "Any Input" (empty source_port) the text is exactly what it was before.
+	void theLineNamesTheChosenSource()
+	{
+		const auto state = [](bool following, bool locked, const QString& port) {
+			return QJsonObject{{QStringLiteral("master"), QJsonObject{{QStringLiteral("enabled"), false},
+					{QStringLiteral("port_ready"), true}}},
+				{QStringLiteral("slave"), QJsonObject{{QStringLiteral("enabled"), following},
+					{QStringLiteral("locked"), locked}, {QStringLiteral("tempo_bpm"), 123.44},
+					{QStringLiteral("source_port"), port}}}};
+		};
+		const QString port = QStringLiteral("System:Timer");
+		QCOMPARE(midiClockStatusText(state(false, false, port)),
+			QStringLiteral("Clock not sending, not following (source: System:Timer)"));
+		QCOMPARE(midiClockStatusText(state(true, false, port)),
+			QStringLiteral("Clock not sending, following: no lock (source: System:Timer)"));
+		QCOMPARE(midiClockStatusText(state(true, true, port)),
+			QStringLiteral("Clock not sending, following: locked at 123.4 BPM (source: System:Timer)"));
+		QCOMPARE(midiClockStatusText(state(false, false, QString())),
+			QStringLiteral("Clock not sending, not following"));
+		QCOMPARE(midiClockStatusText(state(true, true, QString())),
+			QStringLiteral("Clock not sending, following: locked at 123.4 BPM"));
+	}
+
+	// With no MIDI backend the submenu offers "Any Input" alone, so a named source is
+	// set through the command; the menu line must show it when the menu opens, and
+	// choosing "Any Input" must refresh the line AT ONCE (not on the next open), drop
+	// the suffix, and leave both modes as they were.
+	void choosingASourceRefreshesTheLine()
+	{
+		QMenu parent;
+		QMenu* clock = addMidiClockMenu(&parent);
+		QAction* any = item(sourceMenu(clock), QStringLiteral("Any Input"));
+		QVERIFY(any != nullptr);
+		ControlRegistry* registry = ControlRegistry::instance();
+		QVERIFY(registry->invoke(QStringLiteral("clock.slave_set"),
+			{{QStringLiteral("enabled"), true}, {QStringLiteral("source_port"), QStringLiteral("System:Timer")}}).ok);
+		emit clock->aboutToShow();
+		QVERIFY2(clock->actions().last()->text().contains(QStringLiteral("System:Timer")),
+			qPrintable(clock->actions().last()->text()));
+		saveShot(clock, QStringLiteral("clock-menu-named-source.png"));
+
+		// Changed behind the menu's back: the line is stale until the choice refreshes it.
+		QVERIFY(registry->invoke(QStringLiteral("clock.slave_set"),
+			{{QStringLiteral("enabled"), true}, {QStringLiteral("source_port"), QStringLiteral("System:Announce")}}).ok);
+		const bool sending = clockPart("master").value(QStringLiteral("enabled")).toBool();
+		any->trigger();
+		const QString line = clock->actions().last()->text();
+		QVERIFY2(!line.contains(QStringLiteral("source:")), qPrintable(line));
+		QVERIFY(!line.contains(QStringLiteral("System:")));
+		saveShot(clock, QStringLiteral("clock-menu-any-input.png"));
+		QVERIFY(clockPart("slave").value(QStringLiteral("enabled")).toBool());
+		QCOMPARE(clockPart("master").value(QStringLiteral("enabled")).toBool(), sending);
 	}
 
 	void followingIsSwitchedFromTheMenu()
@@ -284,6 +427,59 @@ private slots:
 
 		// The state line is still the LAST item: the submenu was inserted above it.
 		QVERIFY(clock->actions().last()->text().startsWith(QStringLiteral("Clock ")));
+	}
+
+	/*! cluster new-p16-115: Clock Source must offer the ports midi.device_list lists
+	 *  MINUS the ones the follower cannot hold. midi.device_list reports what the MIDI
+	 *  client has; the follower stores the chosen name in a buffer of
+	 *  MidiClock::SourceNameCapacity, and clock.slave_set REFUSES a longer one rather
+	 *  than truncating it. Offering such a name lets a person pick an entry that
+	 *  changes nothing while the old source stays active. Pinned on both sides of the
+	 *  boundary, against the command's own verdict: every entry the submenu keeps is
+	 *  one clock.slave_set accepts, and the name it drops is one the command refuses. */
+	void theSourceSubmenuOffersOnlyNamesTheCommandAccepts()
+	{
+		const QString holdable = holdableSourceName();
+		const QString unholdable = unholdableSourceName();
+		QVERIFY2(MidiClock::sourcePortProblem(holdable).isEmpty(),
+			"the boundary name must be holdable, or this slot pins nothing");
+		QVERIFY2(!MidiClock::sourcePortProblem(unholdable).isEmpty(),
+			"one character past the bound must be unholdable");
+
+		// A client that reports both names, one on each side of the bound.
+		DeviceListReply devices({holdable, unholdable});
+		QVERIFY2(devices.installed(), "midi.device_list is not registered");
+		QCOMPARE(devices.reported(), (QStringList{holdable, unholdable}));
+
+		// The REAL submenu, rebuilt the way opening it rebuilds it.
+		QMenu parent;
+		QMenu* clock = addMidiClockMenu(&parent);
+		QMenu* source = sourceMenu(clock);
+		QVERIFY2(source != nullptr, "the clock menu must offer a Clock Source submenu");
+		emit source->aboutToShow();
+		QVERIFY2(item(source, unholdable) == nullptr,
+			qPrintable(QStringLiteral("the submenu offers a name clock.slave_set refuses: %1")
+				.arg(labels(source))));
+		QVERIFY2(item(source, holdable) != nullptr,
+			qPrintable(QStringLiteral("the submenu dropped a name the follower can hold: %1")
+				.arg(labels(source))));
+		QCOMPARE(source->actions().size(), 2);   // "Any Input" and the holdable port
+		saveShot(source, QStringLiteral("clock-source-offered.png"));
+
+		// Choosing the offered entry drives the command and takes effect.
+		item(source, holdable)->trigger();
+		QCOMPARE(clockPart("slave").value(QStringLiteral("source_port")).toString(), holdable);
+		QVERIFY(item(source, holdable)->isChecked());
+		saveShot(source, QStringLiteral("clock-source-chosen.png"));
+		saveShot(clock, QStringLiteral("clock-line-chosen.png"));
+
+		// The name the submenu withholds is the one the command refuses, typed,
+		// leaving the source that was in force - the state the entry could not change.
+		const ControlResult refused = ControlRegistry::instance()->invoke(QStringLiteral("clock.slave_set"),
+			{{QStringLiteral("enabled"), true}, {QStringLiteral("source_port"), unholdable}});
+		QVERIFY2(!refused.ok, "the withheld name must be one clock.slave_set refuses");
+		QCOMPARE(refused.errorKind, ControlErrorKind::InvalidArgs);
+		QCOMPARE(clockPart("slave").value(QStringLiteral("source_port")).toString(), holdable);
 	}
 
 private:

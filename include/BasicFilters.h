@@ -34,6 +34,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <concepts>
 #include <limits>
 #include <memory>
 #include <numbers>
@@ -74,8 +75,12 @@ public:
 	inline void setCoeffs( float freq )
 	{
 		using namespace std::numbers;
-		const double nyquist = static_cast<double>(m_sampleRate) * 0.5;
-		const double maxFreq = std::nextafter(nyquist, 0.0);
+		// Just below Nyquist the bilinear transform puts a four-fold pole
+		// next to z = -1, so the filter rings for ages and grows over a long
+		// input once rounding is added. 0.49 * rate keeps the poles well
+		// inside the unit circle and stays above the 20 kHz model maximum
+		// for every rate from 44.1 kHz up.
+		const double maxFreq = static_cast<double>(m_sampleRate) * 0.49;
 		const double minFreq = std::min(
 			static_cast<double>(std::numeric_limits<float>::min()), maxFreq * 0.5);
 		const double requestedFreq = std::isnan(freq) ? minFreq : static_cast<double>(freq);
@@ -270,6 +275,15 @@ public:
 
 	inline void setFilterType( const FilterType _idx )
 	{
+		setFilterType( _idx, nullptr );
+	}
+
+	/*! subFilter: the caller's own second stage for the double types, kept alive by
+	 *  the caller. A caller on the audio thread passes storage it preallocated, so
+	 *  the double filter types do not allocate there (cluster new-p12-96). A null
+	 *  pointer keeps the original behaviour: this object allocates and owns one. */
+	inline void setFilterType( const FilterType _idx, BasicFilters<CHANNELS>* subFilter )
+	{
 		m_doubleFilter = _idx == FilterType::DoubleLowPass || _idx == FilterType::DoubleMoog;
 		if( !m_doubleFilter )
 		{
@@ -282,22 +296,44 @@ public:
 		m_type = _idx == FilterType::DoubleLowPass 
 			? FilterType::LowPass
 			: FilterType::Moog;
-		if( m_subFilter == nullptr )
+		if( subFilter != nullptr )
 		{
-			m_subFilter = std::make_unique<BasicFilters<CHANNELS>>(
+			m_subFilter = subFilter;
+		}
+		else if( m_subFilter == nullptr )
+		{
+			m_ownedSubFilter = std::make_unique<BasicFilters<CHANNELS>>(
 						static_cast<sample_rate_t>(
 							m_sampleRate ) );
+			m_subFilter = m_ownedSubFilter.get();
 		}
 		m_subFilter->m_type = m_type;
 	}
 
 	inline BasicFilters( const sample_rate_t _sample_rate ) :
+		m_type( FilterType::LowPass ),
 		m_doubleFilter( false ),
 		m_sampleRate( (float)( _sample_rate > 0 ? _sample_rate : 1 ) ),
 		m_sampleRatio( 1.0f / m_sampleRate ),
+		m_ownedSubFilter( nullptr ),
 		m_subFilter( nullptr )
 	{
 		clearHistory();
+	}
+
+	// Signed rates are checked before the conversion to sample_rate_t: a
+	// negative value would otherwise wrap to a large positive rate. A
+	// nonpositive value maps to 0 and takes the zero paths above.
+	template<std::signed_integral SampleRate>
+	static constexpr sample_rate_t toSampleRate( const SampleRate _sample_rate )
+	{
+		return _sample_rate > 0 ? static_cast<sample_rate_t>( _sample_rate ) : 0;
+	}
+
+	template<std::signed_integral SampleRate>
+	inline BasicFilters( const SampleRate _sample_rate ) :
+		BasicFilters( toSampleRate( _sample_rate ) )
+	{
 	}
 
 	inline ~BasicFilters() = default;
@@ -336,6 +372,13 @@ public:
 		{
 			m_subFilter->clearHistory();
 		}
+	}
+
+	template<std::signed_integral SampleRate>
+	inline void setSampleRate( const SampleRate _sample_rate )
+	{
+		// a nonpositive value maps to 0 and is rejected below
+		setSampleRate( toSampleRate( _sample_rate ) );
 	}
 
 	inline void setSampleRate(const sample_rate_t sampleRate)
@@ -920,12 +963,16 @@ private:
 	// in/out history for Lowpass_SV (state-variant lowpass)
 	frame m_delay1, m_delay2, m_delay3, m_delay4;
 
+	// LowPass until setFilterType() is called
 	FilterType m_type;
 	bool m_doubleFilter;
 
 	float m_sampleRate;
 	float m_sampleRatio;
-	std::unique_ptr<BasicFilters<CHANNELS>> m_subFilter;
+	//! The second stage this object allocated; null when the caller supplied one.
+	std::unique_ptr<BasicFilters<CHANNELS>> m_ownedSubFilter;
+	//! The active second stage: m_ownedSubFilter.get() or the caller's storage.
+	BasicFilters<CHANNELS>* m_subFilter;
 
 } ;
 

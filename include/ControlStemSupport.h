@@ -105,11 +105,14 @@ namespace control
  *  contract's constants (`sample_rate`, `segment_frames`, `lookahead_seconds`,
  *  `stem_order`) and `realtime: false` with the reason no live mode exists.
  *
- *  THE PROBE IS REMEMBERED WHEN IT SUCCEEDS and re-run while it fails: the
- *  discovery and isAvailable helpers read the environment and the filesystem once and
- *  a successful probe cannot go stale in a way that matters, while a caller
- *  that has just placed the model on disk must not be told "absent" by a cached
- *  answer. `stem.job_start` uses the same answer.
+ *  THE PROBE IS RE-RUN ON EVERY CALL: the model file, the interpreter and
+ *  the CLI script can all change under a long-lived process, so a cached
+ *  success would let `available` stay true after the model disappeared -
+ *  beside a fresh `model_present: false` - and `stem.job_start` skipped the
+ *  gate. The probe is cheap and staleness-free either way: the helpers read
+ *  the filesystem per call and interpreter discovery itself is cached (and
+ *  key-invalidated) by the external backend. `stem.job_start` uses the same
+ *  answer.
  */
 LMMS_EXPORT QJsonObject stemState();
 
@@ -184,8 +187,13 @@ LMMS_EXPORT bool stemWriteResult(int jobId,
  *  them as tracks (`stem.tracks_create`) rather than as files. Same validation
  *  as stemWriteResult(), and the same instance ledger: false with a typed
  *  message when \a jobId was never issued by this surface, and false when the
- *  job exists but has not COMPLETED. The buffers are shared and immutable, so a
- *  returned StemSet can be handed straight to SampleClips (StemTypes.h:62-64).
+ *  job exists but has not COMPLETED. A job that DID complete can still have no
+ *  buffers left: the engine retains finished results only while they fit its
+ *  budget and always keeps the newest (StemJobManager.h,
+ *  DefaultResultRetentionBytes), so an older job answers with that sentence
+ *  rather than with audio it no longer holds. The buffers are shared and
+ *  immutable, so a returned StemSet can be handed straight to SampleClips
+ *  (StemTypes.h:62-64).
  */
 LMMS_EXPORT bool stemTakeResult(int jobId, StemSet* stems, QString* error);
 
@@ -202,6 +210,31 @@ LMMS_EXPORT bool stemWriteWavFile(const QString& path,
 	const SampleBuffer& buffer,
 	int sampleRate,
 	QString* error);
+
+/*! Writes the four stems of \a stems into \a directory as `<stem>.wav`. All WAVs
+ *  are staged in a private directory on the output filesystem before publication.
+ *  If publication fails, completed replacements are rolled back. The error names
+ *  any backups that could not be restored and are kept for recovery.
+ *  The output directory must already exist. Returns false on failure.
+ */
+LMMS_EXPORT bool stemWriteStemSet(const StemSet& stems,
+	int sampleRate,
+	const QString& directory,
+	QString* error);
+
+/*! A test seam for stemWriteStemSet(): the file operations it performs, so a test
+ *  can make the Nth rename or write fail the way a full disk would. A null member
+ *  means the real operation. Not for production use; the control handlers run on one
+ *  thread, so the seam is not synchronised.
+ */
+struct StemSetFileOps
+{
+	bool (*rename)(const QString& from, const QString& to) = nullptr;
+	bool (*write)(const QString& path, const SampleBuffer& buffer, int sampleRate, QString* error) = nullptr;
+};
+
+//! Installs \a ops (default-constructed = the real operations) and returns the previous ones.
+LMMS_EXPORT StemSetFileOps stemSetFileOpsForTest(const StemSetFileOps& ops);
 
 //! Lowercase hex SHA-256 of \a path; empty when it cannot be read. The result
 //! verb reports this per stem, so a caller can verify the file it got.

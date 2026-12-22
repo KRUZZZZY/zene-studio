@@ -393,6 +393,45 @@ private slots:
 		QVERIFY(!QFileInfo::exists(wav));
 	}
 
+	/*! A flatten REPLACES the track, so a track that makes no audio must be refused before anything changes: an
+	 *  automation lane renders silence and flattening it would delete its automation. The lane holds a clip, so
+	 *  the empty-track refusal does not catch it; a folder holds no clip and is refused by that check instead of
+	 *  by its type, so both are pinned here.
+	 */
+	void flattenRefusesATrackThatCarriesNoAudio()
+	{
+		trackWithClip(QStringLiteral("Keep"));
+		Track* lane = Track::create(Track::Type::Automation, Engine::getSong());
+		lane->createClip(TimePos(0));
+		Track* folder = Track::create(Track::Type::Folder, Engine::getSong());
+		const int before = trackCount();
+		const QString wav = out(QStringLiteral("automation-flat.wav"));
+
+		for (Track* track : {lane, folder})
+		{
+			const ControlResult flat = run(QStringLiteral("track.flatten"), {{QStringLiteral("track"), control::trackIdOf(track)}, {QStringLiteral("out"), wav}});
+			QCOMPARE(flat.errorKind, ControlErrorKind::Refused);
+			QVERIFY2(flat.errorMessage.contains(QStringLiteral("no audio")), qPrintable(flat.errorMessage));
+		}
+		QCOMPARE(trackCount(), before);
+		QVERIFY(std::find(Engine::getSong()->tracks().begin(), Engine::getSong()->tracks().end(), lane) != Engine::getSong()->tracks().end());
+		QCOMPARE(lane->numOfClips(), 1);
+		QVERIFY(!QFileInfo::exists(wav));
+	}
+
+	//! The queued flatten is the same command, so it refuses the same track at submit - before any job exists.
+	void queuedFlattenRefusesATrackThatCarriesNoAudio()
+	{
+		Track* lane = Track::create(Track::Type::Automation, Engine::getSong());
+		lane->createClip(TimePos(0));
+		const int before = trackCount();
+		const ControlResult accepted = run(QStringLiteral("render.queue_bounce"), {{QStringLiteral("operation"), QStringLiteral("flatten")},
+			{QStringLiteral("track"), control::trackIdOf(lane)}, {QStringLiteral("out"), out(QStringLiteral("automation-queued.wav"))}});
+		QCOMPARE(accepted.errorKind, ControlErrorKind::Refused);
+		QVERIFY2(accepted.errorMessage.contains(QStringLiteral("no audio")), qPrintable(accepted.errorMessage));
+		QCOMPARE(trackCount(), before);
+	}
+
 	void rangeBounceRendersTheSelectedTracksTogetherOntoOneNewTrack()
 	{
 		Track* a = trackWithClip(QStringLiteral("A"));
@@ -513,6 +552,38 @@ private slots:
 		QCOMPARE(run(QStringLiteral("project.subprojects")).result.value(QStringLiteral("count")).toInt(), 1);
 	}
 
+	//! Cluster 2951: undoing a refresh puts EACH clip back on the file it had, not every clip on the entry's one render.
+	void undoingARefreshRestoresEachClipsOwnSample()
+	{
+		Song* song = Engine::getSong();
+		trackWithClip(QStringLiteral("Inner"));
+		const QString inner = out(QStringLiteral("inner-2951.mmp"));
+		QVERIFY(song->saveProjectFile(inner));
+		song->clearProject();
+		QVERIFY(song->guiSaveProjectAs(out(QStringLiteral("main-2951.mmp"))));
+
+		const ControlResult added = run(QStringLiteral("project.subproject_add"), {{QStringLiteral("path"), inner}});
+		QVERIFY2(added.ok, qPrintable(added.errorMessage));
+		const QString audio = added.result.value(QStringLiteral("audio")).toString();
+		Track* track = resolved(added.result.value(QStringLiteral("track")).toString());
+		QVERIFY(track != nullptr);
+
+		// A second clip on the track, playing a different file of the user's own.
+		const QString custom = out(QStringLiteral("custom-2951.wav"));
+		QVERIFY(QFile::copy(audio, custom));
+		auto* extra = dynamic_cast<SampleClip*>(track->createClip(TimePos(960)));
+		QVERIFY(extra != nullptr);
+		extra->setSampleFile(custom);
+		QCOMPARE(track->getClips().size(), size_t{2});
+
+		const ControlResult refreshed = run(QStringLiteral("project.subproject_refresh"), {{QStringLiteral("track"), control::trackIdOf(track)}});
+		QVERIFY2(refreshed.ok, qPrintable(refreshed.errorMessage));
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+
+		QCOMPARE(PathUtil::toAbsolute(dynamic_cast<SampleClip*>(track->getClips().front())->sampleFile()), audio);
+		QCOMPARE(PathUtil::toAbsolute(dynamic_cast<SampleClip*>(track->getClips().back())->sampleFile()), custom);
+	}
+
 	void subprojectRefusalsAreTypedAndLeaveNothingBehind()
 	{
 		Song* song = Engine::getSong();
@@ -553,6 +624,14 @@ private slots:
 		QCOMPARE(trackCount(), tracks);
 		QCOMPARE(run(QStringLiteral("project.subprojects")).result.value(QStringLiteral("count")).toInt(), 0);
 	}
+
+	//! new-p17-36, the save-time self-link regressions. Their bodies live in ControlSubprojectSaveTest.h,
+	//! included at the end of this file: the four cases and their fixtures push this one past the 500-line
+	//! ratchet (tests/file-length-gate.sh), and the assertions are the same either way.
+	void savingAnUnsavedSessionOverItsSubprojectIsRefused();
+	void savingANamedSessionOverItsSubprojectIsRefused();
+	void aSubprojectLinkedSessionStillSavesUnderAnotherName();
+	void aProjectAnOlderBuildSavedWithASelfLinkIsStillSaveable();
 };
 
 int main(int argc, char** argv)
@@ -563,4 +642,7 @@ int main(int argc, char** argv)
 	ControlBounceRenderTest test;
 	return QTest::qExec(&test, argc, argv);
 }
+// The save-time self-link regressions, declared above; included after the class so their definitions see it.
+#include "ControlSubprojectSaveTest.h"
+
 #include "ControlBounceRenderTest.moc"

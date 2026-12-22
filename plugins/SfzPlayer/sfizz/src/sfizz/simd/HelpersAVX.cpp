@@ -42,12 +42,12 @@ void gainAVX(const float* gain, const float* input, float* output, unsigned size
 
 #if SFIZZ_HAVE_AVX
     const auto* lastAligned = prevAligned<ByteAlignment>(sentinel);
-    while (unaligned<ByteAlignment>(input, output) && output < lastAligned)
+    while (unaligned<ByteAlignment>(input, output, gain) && output < lastAligned)
         *output++ = (*gain++) * (*input++);
 
     while (output < lastAligned) {
         _mm256_store_ps(output, _mm256_mul_ps(_mm256_load_ps(gain), _mm256_load_ps(input)));
-        incrementAll<TypeAlignment>(input, output);
+        incrementAll<TypeAlignment>(gain, input, output);
     }
 #endif
 

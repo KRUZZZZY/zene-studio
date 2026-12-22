@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <chrono>
 #include <thread>
 #include <QThread>
@@ -74,32 +75,53 @@ AudioBusHandle::AudioBusHandle(const QString& name, bool hasEffectChain,
 	FloatModel* volumeModel, FloatModel* panningModel,
 	BoolModel* mutedModel) :
 	m_bufferUsage(false),
-	m_buffer(BufferManager::acquire()),
-	m_trackChannels(m_buffer.data()),
-	m_bus(&m_trackChannels, 1, m_buffer.size()),
-	m_extOutputEnabled(false),
+	m_trackChannels(nullptr),
+	m_bus(&m_trackChannels, 1, 0),
 	m_nextMixerChannel(0),
 	m_name(name),
-	m_effects(hasEffectChain ? new EffectChain(nullptr) : nullptr),
+	m_hasEffectChain(hasEffectChain),
 	m_volumeModel(volumeModel),
 	m_panningModel(panningModel),
 	m_mutedModel(mutedModel)
 {
 	// Mark all track channels as quiet
 	m_bus.quietChannels().set();
+	if (RealtimeScope::isActive())
+	{
+		// The audio path (cluster new-p15-253): no storage, no lock, no device call. The engine links
+		// the bus onto its registration stack (pending), and the port request is linked too; the control
+		// thread prepares the storage and applies the port on its next service tick.
+		Engine::audioEngine()->addAudioBusHandle(this);
+		setExtOutputEnabled(true);
+		return;
+	}
+	// Buffer, compensation history and effect chain (PDC #605 preallocates on the control thread).
+	prepareStorage();
 
-	// PDC (#605): preallocate the compensation history on the control thread.
-	m_compensation.init(m_buffer.size());
 	// Track and instrument buses reserve one full bounded polyphony batch on the
 	// control thread. Standalone sample buses created on the audio path use the
 	// inline handle slot below until the main thread tops up their list.
-	if (!RealtimeScope::isActive() && QThread::currentThread() == Engine::audioEngine()->thread())
+	if (QThread::currentThread() == Engine::audioEngine()->thread())
 	{
 		m_playHandles.reserve(static_cast<qsizetype>(PlayHandle::MaxNumber));
 	}
 
 	Engine::audioEngine()->addAudioBusHandle(this);
 	setExtOutputEnabled(true);
+}
+
+
+void AudioBusHandle::prepareStorage()
+{
+	if (!m_buffer.empty()) { return; }
+	m_buffer = BufferManager::acquire();
+	m_trackChannels = m_buffer.data();
+	// AudioBus has const members, so it cannot be assigned: rebuild it in place.
+	std::destroy_at(&m_bus);
+	std::construct_at(&m_bus, &m_trackChannels, 1, m_buffer.size());
+	m_bus.quietChannels().set();
+	m_compensation.init(m_buffer.size());
+	if (m_hasEffectChain && !m_effects) { m_effects = std::make_unique<EffectChain>(nullptr); }
 }
 
 
@@ -116,6 +138,13 @@ void AudioBusHandle::setSourceLatencyFrames(int frames)
 }
 
 
+void AudioBusHandle::setOffsetFrames(int frames)
+{
+	const int bound = LatencyCompensation::MaxManualOffsetFrames;
+	m_offsetFrames.store(std::clamp(frames, -bound, bound), std::memory_order_relaxed);
+}
+
+
 
 
 AudioBusHandle::~AudioBusHandle()
@@ -129,18 +158,15 @@ AudioBusHandle::~AudioBusHandle()
 
 void AudioBusHandle::setExtOutputEnabled(bool enabled)
 {
-	if (enabled != m_extOutputEnabled)
+	if (m_extOutputWanted.exchange(enabled, std::memory_order_acq_rel) == enabled) { return; }
+	// The device call allocates and can block (the JACK backend registers a port per
+	// channel), so a realtime thread only requests it (cluster new-p15-253 / new-p12-313).
+	if (RealtimeScope::isActive())
 	{
-		m_extOutputEnabled = enabled;
-		if (m_extOutputEnabled)
-		{
-			Engine::audioEngine()->audioDev()->registerPort(this);
-		}
-		else
-		{
-			Engine::audioEngine()->audioDev()->unregisterPort(this);
-		}
+		Engine::audioEngine()->requestDevicePortUpdate(this, enabled);
+		return;
 	}
+	Engine::audioEngine()->applyDevicePortState(this);
 }
 
 
@@ -191,6 +217,8 @@ void AudioBusHandle::applyVolumeAndPanning(const f_cnt_t fpp)
 
 void AudioBusHandle::doProcessing()
 {
+	// Not prepared yet (a bus on the audio path before the control thread prepared it): nothing to do.
+	if (m_buffer.empty()) { return; }
 	// Cluster 5467: non-worker off-stage edits land here before this bus reads the list. Worker-stage
 	// edits are drained by the render owner after the worker queue joins.
 	applyPlayHandleEdits();
@@ -255,12 +283,22 @@ void AudioBusHandle::doProcessing()
 	// PDC (#605): delay this track's output to the alignment point of the
 	// mixer channel it feeds. A zero delay is an exact no-op, so a track whose
 	// chain reports no latency is bit-identical to the uncompensated path.
-	m_compensation.setDelayFrames(
-		Engine::mixer()->channelInputLatency(m_nextMixerChannel) - latencyFrames());
+	// Q050-339: a manual offset is part of the path's latency as the graph sees it (alignedLatencyFrames), so a
+	// positive one delays this track by that much more and a negative one raises the channel's alignment point.
+	// Q050-174: a latent instrument monitored in low-latency mode skips its alignment delay (0 is the no-op).
+	m_compensation.setDelayFrames(monitorUnaligned()
+		? 0 : Engine::mixer()->channelInputLatency(m_nextMixerChannel) - alignedLatencyFrames());
 	m_compensation.processInPlace(m_buffer.data(), fpp);
+	// new-p17-221: the delay line can emit a held tail while this period's input is silent, so the
+	// quiet flags measured before the delay no longer describe m_buffer; re-measure them
+	// (as InstrumentOutputBuses::send does) before the bus is mixed.
+	if (m_compensation.delayFrames() > 0) { m_bus.updateAll(); }
 
 	if (anyOutputAfterEffects || m_bufferUsage || m_compensation.delayFrames() > 0)
 	{
+		float peak = 0.f;
+		for (const SampleFrame& frame : m_buffer) { peak = std::max({peak, std::abs(frame.left()), std::abs(frame.right())}); }
+		recordPeak(peak);
 		// TODO: improve the flow here - convert to pull model
 		Engine::mixer()->mixToChannel(m_bus, m_nextMixerChannel); // send output to mixer
 		m_bufferUsage = false;
@@ -268,39 +306,38 @@ void AudioBusHandle::doProcessing()
 }
 
 
-void AudioBusHandle::addPlayHandle(PlayHandle* handle)
+bool AudioBusHandle::addPlayHandle(PlayHandle* handle)
 {
 	topUpPlayHandleCapacityOnControlThread();
-	postPlayHandleEdit(PlayHandleEdit{handle, true});
+	return postPlayHandleEdit(PlayHandleEdit{handle, true});
 }
 
 void AudioBusHandle::removePlayHandle(PlayHandle* handle)
 {
-	postPlayHandleEdit(PlayHandleEdit{handle, false});
+	static_cast<void>(postPlayHandleEdit(PlayHandleEdit{handle, false}));
 }
 
 void AudioBusHandle::removePlayHandleUnderEngineChangeLock(PlayHandle* handle)
 {
 	// Engine removal already holds its change lock, so drain prior edits and apply this one in order.
 	applyPlayHandleEdits();
-	applyPlayHandleEdit(PlayHandleEdit{handle, false});
+	static_cast<void>(applyPlayHandleEdit(PlayHandleEdit{handle, false}));
 }
 
-void AudioBusHandle::postPlayHandleEdit(PlayHandleEdit edit)
+bool AudioBusHandle::postPlayHandleEdit(PlayHandleEdit edit)
 {
 	if (s_renderStageOwnsList)
 	{
 		// Note setup and post-worker cleanup run between bus reads. Editing here avoids
 		// waiting for a consumer stage that cannot start until this stage returns.
-		applyPlayHandleEdit(edit);
-		return;
+		return applyPlayHandleEdit(edit);
 	}
 	if (RealtimeScope::isActive() && AudioEngineWorkerThread::deferPlayHandleEdit(this, edit.handle, edit.add))
 	{
-		return;
+		return true;
 	}
-	if (m_playHandleEdits.push(edit)) { return; }
-	if (!RealtimeScope::isActive() && pushPlayHandleEditWhileConsumerDrains(edit)) { return; }
+	if (m_playHandleEdits.push(edit)) { return true; }
+	if (!RealtimeScope::isActive() && pushPlayHandleEditWhileConsumerDrains(edit)) { return true; }
 	if (RealtimeScope::isActive())
 	{
 		// An unexpected realtime producer has no safe list-ownership handoff here.
@@ -308,7 +345,7 @@ void AudioBusHandle::postPlayHandleEdit(PlayHandleEdit edit)
 		// while owner-stage additions defer at capacity for the next period.
 		m_droppedPlayHandleEdits.fetch_add(1, std::memory_order_relaxed);
 		Engine::audioEngine()->recordDroppedPlayHandleEdit();
-		return;
+		return false;
 	}
 
 	// Nothing has drained the queue for a while (no render is running, or it is blocked behind a change lock
@@ -318,8 +355,9 @@ void AudioBusHandle::postPlayHandleEdit(PlayHandleEdit edit)
 	engine->requestChangeInModel();
 	m_producerDrainedPlayHandleEdits.fetch_add(1, std::memory_order_relaxed);
 	applyPlayHandleEdits();
-	applyPlayHandleEdit(edit);
+	const bool applied = applyPlayHandleEdit(edit);
 	engine->doneChangeInModel();
+	return applied;
 }
 
 void AudioBusHandle::applyPlayHandleEdits()
@@ -338,7 +376,8 @@ void AudioBusHandle::applyPlayHandleEdits()
 	PlayHandleEdit edit{};
 	while (m_playHandleEdits.pop(&edit))
 	{
-		applyPlayHandleEdit(edit);
+		// An add dropped here was already reported as accepted when it was queued (follow-up, not new-p17-223).
+		static_cast<void>(applyPlayHandleEdit(edit));
 		m_playHandleEditsConsumed.fetch_add(1, std::memory_order_release);
 	}
 }
@@ -362,11 +401,11 @@ bool AudioBusHandle::pushPlayHandleEditWhileConsumerDrains(const PlayHandleEdit&
 	return false;
 }
 
-void AudioBusHandle::applyPlayHandleEdit(const PlayHandleEdit& edit)
+bool AudioBusHandle::applyPlayHandleEdit(const PlayHandleEdit& edit)
 {
 	if (edit.add)
 	{
-		if (appendPlayHandleWithoutGrowth(edit.handle)) { return; }
+		if (appendPlayHandleWithoutGrowth(edit.handle)) { return true; }
 		m_capacityDeferredPlayHandleEditCountTotal.fetch_add(1, std::memory_order_relaxed);
 		if (m_capacityDeferredPlayHandleEditCount < m_capacityDeferredPlayHandleEdits.size())
 		{
@@ -378,19 +417,20 @@ void AudioBusHandle::applyPlayHandleEdit(const PlayHandleEdit& edit)
 			// Keep the refusal visible in the engine's control.ping audio status.
 			m_droppedPlayHandleEdits.fetch_add(1, std::memory_order_relaxed);
 			Engine::audioEngine()->recordDroppedPlayHandleEdit();
+			return false;
 		}
-		return;
+		return true;
 	}
 	PlayHandleList::Iterator it = std::find(m_playHandles.begin(), m_playHandles.end(), edit.handle);
 	if (it != m_playHandles.end())
 	{
 		m_playHandles.erase(it);
-		return;
+		return true;
 	}
 	if (m_inlinePlayHandle == edit.handle)
 	{
 		m_inlinePlayHandle = nullptr;
-		return;
+		return true;
 	}
 	for (std::size_t i = 0; i < m_capacityDeferredPlayHandleEditCount; ++i)
 	{
@@ -400,8 +440,10 @@ void AudioBusHandle::applyPlayHandleEdit(const PlayHandleEdit& edit)
 			m_capacityDeferredPlayHandleEdits[move - 1] = m_capacityDeferredPlayHandleEdits[move];
 		}
 		--m_capacityDeferredPlayHandleEditCount;
-		return;
+		return true;
 	}
+	// A removal of a handle the bus never listed has nothing to undo.
+	return true;
 }
 
 bool AudioBusHandle::appendPlayHandleWithoutGrowth(PlayHandle* handle) noexcept

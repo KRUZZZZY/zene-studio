@@ -60,6 +60,22 @@ namespace lmms
 // Helper to get the phase increment per sample, given a note's frequency and the current sample rate
 static inline float phaseInc(float freq) { return freq / Engine::audioEngine()->outputSampleRate(); }
 
+namespace
+{
+
+//! Pending-note marker for NotePlayHandle::m_pluginData, stored by
+//! Lb302Synth::playNoteImpl() when a note is first queued. The handle's
+//! m_pluginData then walks nullptr (never queued) -> this marker (queued,
+//! not yet started) -> the synth itself (started, set by processNote() on
+//! first consumption). The marker's only job is to make the handle's
+//! destructor call Lb302Synth::deleteNotePluginData() for a note that is
+//! destroyed while still queued, so the pending queue entry is cancelled
+//! instead of being dereferenced by playImpl() after the pooled handle
+//! has been released (and possibly reused for another note).
+char s_queuedNoteMarker = 0;
+
+} // namespace
+
 extern "C"
 {
 
@@ -238,9 +254,8 @@ Lb302Synth::Lb302Synth(InstrumentTrack* instrumentTrack)
 	connect(&m_db24Toggle, &BoolModel::dataChanged, this, &Lb302Synth::db24Toggled);
 	connect(&m_distKnob, &FloatModel::dataChanged, this, &Lb302Synth::filterChanged);
 
-	// db24Toggled() would be called here, but all it does is call
-	// recalcFilter(), which is already done in filterChanged(), so there's no
-	// need to explicitly call recalcFilter() again.
+	// filterChanged() publishes the whole snapshot, including the 24 dB
+	// switch, so there is no need to call db24Toggled() here as well.
 	filterChanged();
 	decayChanged();
 
@@ -287,35 +302,55 @@ void Lb302Synth::loadSettings(const QDomElement& el)
 	m_deadToggle.loadSettings(el, "dead");
 	m_db24Toggle.loadSettings(el, "db24");
 
-	// db24Toggled() would be called here, but all it does is call
-	// recalcFilter(), which is already done in filterChanged(), so there's no
-	// need to explicitly call recalcFilter() again.
+	// filterChanged() publishes the whole snapshot, including the 24 dB
+	// switch, so there is no need to call db24Toggled() here as well.
 	filterChanged();
 	decayChanged();
 }
 
 
-void Lb302Synth::filterChanged()
-{
-	m_fs.cutoff = m_vcfCutKnob.value();
-	m_fs.reso   = m_vcfResKnob.value();
-	m_fs.envmod = m_vcfModKnob.value();
-	m_fs.dist   = m_distKnob.value() * s_distRatio;
-	recalcFilter();
-}
+void Lb302Synth::filterChanged() { publishFilterSettings(); }
 
 
-void Lb302Synth::decayChanged()
-{
-	float d = (2.3f * m_vcfDecKnob.value() + 0.2f) * Engine::audioEngine()->outputSampleRate();
-	m_fs.envdecay = std::pow(0.1f, 1.0f / d * s_envInc);
-}
+void Lb302Synth::decayChanged() { publishFilterSettings(); }
 
 
-void Lb302Synth::db24Toggled() { recalcFilter(); }
+void Lb302Synth::db24Toggled() { publishFilterSettings(); }
 
 
 QString Lb302Synth::nodeName() const { return lb302_plugin_descriptor.name; }
+
+
+void Lb302Synth::publishFilterSettings()
+{
+	m_filterMailbox.publish([this]
+	{
+		const float d = (2.3f * m_vcfDecKnob.value() + 0.2f) * Engine::audioEngine()->outputSampleRate();
+		return Lb302FilterSettings{
+			m_vcfCutKnob.value(),
+			m_vcfResKnob.value(),
+			m_vcfModKnob.value(),
+			std::pow(0.1f, 1.0f / d * s_envInc),
+			m_distKnob.value() * s_distRatio,
+			m_db24Toggle.value(),
+		};
+	});
+}
+
+
+void Lb302Synth::applyPublishedFilterSettings()
+{
+	Lb302FilterSettings settings;
+	if (!m_filterMailbox.take(settings)) { return; }
+
+	m_fs.cutoff = settings.cutoff;
+	m_fs.reso   = settings.reso;
+	m_fs.envmod = settings.envmod;
+	m_fs.envdecay = settings.envdecay;
+	m_fs.dist   = settings.dist;
+	m_db24Active = settings.db24;
+	recalcFilter();
+}
 
 
 void Lb302Synth::recalcFilter()
@@ -327,6 +362,8 @@ void Lb302Synth::recalcFilter()
 
 void Lb302Synth::process(SampleFrame* outbuf, const f_cnt_t size)
 {
+	applyPublishedFilterSettings();
+
 	if (m_releaseFrame == 0 || !m_playingNote) { m_vcaMode = VcaMode::Decay; }
 
 	if (m_playingNote)
@@ -544,7 +581,18 @@ void Lb302Synth::playNoteImpl(NotePlayHandle* nph, std::span<SampleFrame>)
 		) { break; } // Note sent
 	}
 
-	m_notes[index & s_notesBufMask] = nph;
+	// Arm the handle for deleteNotePluginData() while it is pending: the
+	// destructor only calls it when m_pluginData is non-null, and
+	// processNote() has not run yet. Only the never-queued state is
+	// marked, so a started note keeps m_pluginData == this and a note
+	// queued twice before consumption stays pending until first use.
+	// This runs inside NotePlayHandle::play(), which holds the handle's
+	// lock -- the same lock the destructor takes before calling
+	// deleteNotePluginData() -- so marking and cancellation cannot race
+	// for the same handle.
+	if (nph->m_pluginData == nullptr) { nph->m_pluginData = &s_queuedNoteMarker; }
+
+	m_notes[index & s_notesBufMask].store(nph, std::memory_order_relaxed);
 	m_notesReadySeq[index & s_notesBufMask].store(nextIndex, std::memory_order_release);
 }
 
@@ -570,7 +618,9 @@ void Lb302Synth::reportDroppedNotes()
 
 void Lb302Synth::processNote(NotePlayHandle* nph)
 {
-	/// Start a new note.
+	/// Start a new note. The pending marker set on enqueue is not this,
+	/// so first consumption still starts the voice here and promotes
+	/// m_pluginData to this; later periods for the same note leave it.
 	if (nph->m_pluginData != this)
 	{
 		m_playingNote = nph;
@@ -607,17 +657,19 @@ void Lb302Synth::playImpl(std::span<SampleFrame> out)
 	{
 		++writeReady;
 	}
-	// Process notes, but process new notes last
+	// Process notes, but process new notes last. A null slot is a note
+	// cancelled by deleteNotePluginData() while it was pending: skip it,
+	// but still advance the read sequence past it below.
 	for (auto i = readIdx; i < writeReady; ++i)
 	{
-		const auto& nph = m_notes[i & s_notesBufMask];
-		if (nph->totalFramesPlayed() == 0) { continue; }
+		const auto nph = m_notes[i & s_notesBufMask].load(std::memory_order_relaxed);
+		if (nph == nullptr || nph->totalFramesPlayed() == 0) { continue; }
 		processNote(nph);
 	}
 	for (auto i = readIdx; i < writeReady; ++i)
 	{
-		const auto& nph = m_notes[i & s_notesBufMask];
-		if (nph->totalFramesPlayed() != 0) { continue; }
+		const auto nph = m_notes[i & s_notesBufMask].load(std::memory_order_relaxed);
+		if (nph == nullptr || nph->totalFramesPlayed() != 0) { continue; }
 		processNote(nph);
 	}
 	// Mark the processed notes as having been read so that playNote() calls can overwrite them
@@ -630,6 +682,20 @@ void Lb302Synth::playImpl(std::span<SampleFrame> out)
 void Lb302Synth::deleteNotePluginData(NotePlayHandle* nph)
 {
 	if (m_playingNote == nph) { m_playingNote = nullptr; }
+
+	// Cancel any copies of this handle still queued for playImpl(): the
+	// handle is being destroyed (and its pooled slot may be reused), so
+	// draining it would dereference a dead or recycled note. Bounded
+	// scan of the fixed ring, atomic slot stores only -- no allocation,
+	// lock or log, so this stays safe on the paths that call it from
+	// handle destruction during render-stage teardown.
+	for (auto& slot : m_notes)
+	{
+		if (slot.load(std::memory_order_relaxed) == nph)
+		{
+			slot.store(nullptr, std::memory_order_relaxed);
+		}
+	}
 }
 
 

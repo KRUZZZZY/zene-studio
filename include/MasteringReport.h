@@ -80,7 +80,8 @@ LMMS_EXPORT QJsonObject masteringCandidateJson(const MasteringCandidate& candida
  *  true peak at or below the ceiling) and the level-consistency FLAG (a
  *  lane-defined warning, never a standard's verdict).
  */
-LMMS_EXPORT QJsonObject masteringCandidateReportJson(const MasteringCandidateReport& report);
+LMMS_EXPORT QJsonObject masteringCandidateReportJson(const MasteringCandidateReport& report,
+	const QString& genre, const QString& deliveryTarget);
 
 /*! The whole run: the candidate rows, how many project renders it cost
  *  (MasteringJob's own counted number), the sample rate, the single source
@@ -91,7 +92,8 @@ LMMS_EXPORT QJsonObject masteringRunReportJson(const MasteringJob& job);
 
 /*! Writes masteringRunReportJson() to \p path as an indented JSON document.
  *  False (with \p error filled) when the file cannot be written or is short.
- *  \p error may be nullptr.
+ *  \p error may be nullptr; a non-null sink is cleared on entry, so a caller
+ *  that reuses one QString reads this call's outcome, never an earlier failure.
  */
 LMMS_EXPORT bool writeMasteringReport(const MasteringJob& job, const QString& path, QString* error);
 

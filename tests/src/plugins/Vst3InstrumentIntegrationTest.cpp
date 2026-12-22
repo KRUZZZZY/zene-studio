@@ -49,7 +49,9 @@
 
 #include <QApplication>
 #include <QJsonObject>
+#include <QTemporaryDir>
 #include <QWidget>
+#include <QLabel>
 #include <QToolButton>
 
 #include "ControlVocabulary.h"
@@ -65,6 +67,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <span>
 #include <vector>
@@ -86,11 +89,14 @@
 #include "Plugin.h"
 #include "PluginFactory.h"
 #include "PluginView.h"
+#include "PluginWindowPlatform.h"
 #include "Knob.h"
 #include "Vst3Instrument.h"
 #include "Song.h"
 #include "TimePos.h"
+#include "Track.h"
 #include "Vst3Instrument.h"
+#include "pluginterfaces/vst/ivstprocesscontext.h"
 
 #ifndef VST3_INSTRUMENT_PLUGIN_PATH
 #define VST3_INSTRUMENT_PLUGIN_PATH ""
@@ -100,6 +106,9 @@
 #endif
 #ifndef VST3_TEST_INSTRUMENT_BUNDLE
 #define VST3_TEST_INSTRUMENT_BUNDLE ""
+#endif
+#ifndef VST3_TEST_EFFECT_BUNDLE
+#define VST3_TEST_EFFECT_BUNDLE ""
 #endif
 
 namespace lmms
@@ -231,6 +240,29 @@ private:
 	QByteArray m_previous;
 };
 
+void verifyInstrumentPeriod(vst3::HostedPlugin& plugin, const char* stage,
+	std::int64_t expected, bool playing)
+{
+	using Context = Steinberg::Vst::ProcessContext;
+	Engine::audioEngine()->renderNextPeriod();
+	QByteArray component;
+	QByteArray controller;
+	QVERIFY(plugin.saveState(&component, &controller));
+
+	constexpr int offset = 2 * sizeof(float); // The fixture's magic and Level.
+	std::int64_t position = -1;
+	std::uint32_t flags = 0;
+	QCOMPARE(component.size(), int(offset + sizeof(position) + sizeof(flags)));
+	std::memcpy(&position, component.constData() + offset, sizeof(position));
+	std::memcpy(&flags, component.constData() + offset + sizeof(position), sizeof(flags));
+	QVERIFY2(position == expected, qPrintable(QStringLiteral("%1: plug-in position %2, expected %3")
+		.arg(QString::fromLatin1(stage)).arg(position).arg(expected)));
+	QCOMPARE((flags & Context::kPlaying) != 0, playing);
+	QCOMPARE(flags & Context::kContTimeValid, std::uint32_t{0});
+	qInfo("5458 instrument %s sample=%lld playing=%d continuous_valid=0",
+		stage, static_cast<long long>(position), playing);
+}
+
 } // namespace
 
 class Vst3InstrumentIntegrationTest : public QObject
@@ -246,6 +278,9 @@ private slots:
 	void testAMidiClipDrivesAudioWithSampleAccuracy();
 	void testAnUnpreparedInstrumentClearsItsOutput();
 	void testAFailedReprepareIsNotRetriedForEver();
+	void testAnEffectClassNamedAsAnInstrumentSaysWhyItIsUnavailable();
+	void testAFailedPrepareIsTheUnavailableReasonUntilItRecovers();
+	void testARecoveredInstrumentKeepsItsEditsWhenAPrepareFailsAgain();
 	void testDistinctInputGivesDistinctOutput();
 	void testTheLevelParameterReachesTheInstrument();
 	void testStateSurvivesTheProjectFile();
@@ -253,9 +288,13 @@ private slots:
 	void testAGuiLessInstrumentExposesItsParameters();
 	void testTheViewsEntryPointIsSafeOutsideAnInstrumentTrackWindow();
 	void testTheInstrumentsOwnEditorOpensInItsOwnWindow();
+	void testOnNativeWaylandTheEditorRefusesWithTheReason();
 	void testAnEffectsEditorOpensAtItsDeviceScale();
 	void testReadOnlyParametersAreNotKnobs();
 	void testReadOnlyParametersAreNotEffectKnobs();
+	void testReadOnlyParametersAreReportedAndRefusedOverControl();
+	void testAValueTheChunksDoNotCarryIsRestoredFromTheHost();
+	void testEnginePlaybackReportsProjectPosition();
 
 private:
 	//! The real module, loaded exactly as the plugin factory loads it.
@@ -269,6 +308,18 @@ private:
 	auto openModule() -> bool;
 	auto makeTrack() -> std::unique_ptr<InstrumentTrack>;
 	auto makeInstrument(InstrumentTrack* track) -> Instrument*;
+	//! A key for any VST3 bundle/class, loaded through the product path - what a project file names.
+	auto makeInstrumentFrom(InstrumentTrack* track, const QString& bundle, const QString& className) -> Instrument*;
+	//! A track that belongs to the song, so the project writer and reader see it.
+	auto makeSongTrack() -> InstrumentTrack*;
+	//! The first instrument track of the current song (after a project load).
+	static auto firstInstrumentTrack() -> InstrumentTrack*;
+	/*! One audio block plus the GUI thread's poll(), called directly instead of waiting for its 100 ms
+	 *  timer: the shipped path from "the plug-in is not prepared" to prepared again (processImpl()
+	 *  records the request, reprepare() services it) and the model -> plug-in mirror. */
+	auto driveOneBlockAndPoll(Vst3Instrument* instrument) -> bool;
+	//! The value attribute of <parameter id="@a id"> in a saved <instrument> element, or an empty string.
+	static auto savedParameterValue(const QDomElement& instrumentElement, const QString& id) -> QString;
 	//! Renders `note` through the track's own MIDI path, the way
 	//! InstrumentPlayHandle does: the track's NotePlayHandles first (that is
 	//! what emits the MIDI), then the instrument's block.
@@ -276,6 +327,8 @@ private:
 		f_cnt_t noteOffset, f_cnt_t noteFrames) -> std::vector<float>;
 
 	LoadedInstrument m_module;
+	//! The project file the new-p17-199 regression writes and reopens.
+	QTemporaryDir m_dir;
 };
 
 auto Vst3InstrumentIntegrationTest::openModule() -> bool
@@ -343,6 +396,53 @@ void Vst3InstrumentIntegrationTest::cleanupTestCase()
 	Engine::destroy();
 }
 
+void Vst3InstrumentIntegrationTest::testEnginePlaybackReportsProjectPosition()
+{
+	ScopedEnv witness{"VST3_TEST_INSTRUMENT_TRANSPORT_PROBE", "1"};
+	auto* song = Engine::getSong();
+	const auto originalTempo = song->getTempo();
+	auto& timeline = song->getTimeline(Song::PlayMode::Song);
+	struct RestoreTransport
+	{
+		Song& song;
+		bpm_t tempo;
+		~RestoreTransport()
+		{
+			song.stop();
+			song.getTimeline(Song::PlayMode::Song).setLoopEnabled(false);
+			song.setTempo(tempo);
+		}
+	} restore{*song, originalTempo};
+
+	constexpr int tempo = 125;
+	song->stop();
+	song->setTempo(tempo);
+	Engine::updateFramesPerTick();
+	const auto tickFrames = Engine::audioEngine()->outputSampleRate() * 60.0 * 4 / DefaultTicksPerBar / tempo;
+	const auto period = Engine::audioEngine()->framesPerPeriod();
+	QVERIFY(tickFrames >= period);
+
+	auto track = makeTrack();
+	auto* instrument = makeInstrument(track.get());
+	QVERIFY(instrument != nullptr);
+	QCOMPARE(instrument->descriptor(), m_module.descriptor);
+	auto& plugin = *static_cast<Vst3Instrument*>(instrument)->vst3Plugin();
+	QVERIFY(plugin.isPrepared());
+
+	song->setPlayPos(96, Song::PlayMode::Song);
+	verifyInstrumentPeriod(plugin, "stopped seek", std::llround(96 * tickFrames), false);
+
+	timeline.setLoopPoints(TimePos(2), TimePos(6));
+	timeline.setLoopEnabled(true);
+	song->playSong();
+	song->setPlayPos(5, Song::PlayMode::Song);
+	timeline.setFrameOffset(static_cast<float>(tickFrames - period));
+	const auto loopStart = std::llround(2 * tickFrames);
+	verifyInstrumentPeriod(plugin, "before boundary wrap", std::llround(6 * tickFrames) - period, true);
+	verifyInstrumentPeriod(plugin, "boundary wrap", loopStart, true);
+	verifyInstrumentPeriod(plugin, "rolling after wrap", loopStart + period, true);
+}
+
 auto Vst3InstrumentIntegrationTest::makeTrack() -> std::unique_ptr<InstrumentTrack>
 {
 	return std::make_unique<InstrumentTrack>(Engine::getSong());
@@ -350,11 +450,18 @@ auto Vst3InstrumentIntegrationTest::makeTrack() -> std::unique_ptr<InstrumentTra
 
 auto Vst3InstrumentIntegrationTest::makeInstrument(InstrumentTrack* track) -> Instrument*
 {
+	return makeInstrumentFrom(track, QStringLiteral(VST3_TEST_INSTRUMENT_BUNDLE),
+		QStringLiteral("Zene VST3 Test Instrument"));
+}
+
+auto Vst3InstrumentIntegrationTest::makeInstrumentFrom(InstrumentTrack* track,
+	const QString& bundle, const QString& className) -> Instrument*
+{
 	Plugin::Descriptor::SubPluginFeatures::Key key;
 	key.desc = m_module.descriptor;
-	key.name = QStringLiteral("Zene VST3 Test Instrument");
-	key.attributes[QStringLiteral("file")] = QStringLiteral(VST3_TEST_INSTRUMENT_BUNDLE);
-	key.attributes[QStringLiteral("class")] = QStringLiteral("Zene VST3 Test Instrument");
+	key.name = className;
+	key.attributes[QStringLiteral("file")] = bundle;
+	key.attributes[QStringLiteral("class")] = className;
 
 	// InstrumentTrack::loadInstrument() is the product's path: it asks the
 	// plug-in factory for the module, which dlopens it and calls its
@@ -364,6 +471,44 @@ auto Vst3InstrumentIntegrationTest::makeInstrument(InstrumentTrack* track) -> In
 	// no instrument (src/tracks/InstrumentTrack.cpp:467-473).
 	track->loadInstrument(QStringLiteral("vst3instrument"), &key);
 	return track->instrument();
+}
+
+auto Vst3InstrumentIntegrationTest::makeSongTrack() -> InstrumentTrack*
+{
+	// Track::create() is what puts the track in the song; a directly constructed InstrumentTrack is not
+	// saved by the project writer, and the regression below has to go through a real project file.
+	return dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, Engine::getSong()));
+}
+
+auto Vst3InstrumentIntegrationTest::firstInstrumentTrack() -> InstrumentTrack*
+{
+	for (Track* track : Engine::getSong()->tracks())
+	{
+		if (auto* instrumentTrack = dynamic_cast<InstrumentTrack*>(track)) { return instrumentTrack; }
+	}
+	return nullptr;
+}
+
+auto Vst3InstrumentIntegrationTest::driveOneBlockAndPoll(Vst3Instrument* instrument) -> bool
+{
+	std::vector<SampleFrame> output(BlockFrames, SampleFrame{0.0f, 0.0f});
+	instrument->play(std::span<SampleFrame>{output});
+	return QMetaObject::invokeMethod(instrument, "poll", Qt::DirectConnection);
+}
+
+auto Vst3InstrumentIntegrationTest::savedParameterValue(const QDomElement& instrumentElement,
+	const QString& id) -> QString
+{
+	const auto parameters = instrumentElement.elementsByTagName(QStringLiteral("parameter"));
+	for (int i = 0; i < parameters.size(); ++i)
+	{
+		const auto parameter = parameters.item(i).toElement();
+		if (parameter.attribute(QStringLiteral("id")) == id)
+		{
+			return parameter.attribute(QStringLiteral("value"));
+		}
+	}
+	return {};
 }
 
 auto Vst3InstrumentIntegrationTest::renderNote(InstrumentTrack* track,
@@ -554,6 +699,172 @@ void Vst3InstrumentIntegrationTest::testAFailedReprepareIsNotRetriedForEver()
 		"the failed re-prepare was retried on every poll: the request is never given up");
 }
 
+/*! BUGS 5 (cluster new-p17-199): a project can name a VST3 EFFECT class as an instrument. The class loads,
+ *  its parameters are real, but Vst3Instrument's constructor deliberately skips the instrument setup for it
+ *  (no channel layout, no event input), so the track's MIDI goes nowhere - and `unavailableReason()` said
+ *  there was nothing wrong, because it only asked whether the module loaded. A track in that state is a
+ *  placeholder (include/Instrument.h:258-260), so the reason must say so.
+ *
+ *  The subject is the SDK's own gain effect, named by the same key a project file carries; the control is
+ *  the in-tree instrument fixture on the SAME code path, whose reason must stay empty. */
+void Vst3InstrumentIntegrationTest::testAnEffectClassNamedAsAnInstrumentSaysWhyItIsUnavailable()
+{
+	auto track = makeTrack();
+	auto* instrument = static_cast<Vst3Instrument*>(makeInstrumentFrom(track.get(),
+		QStringLiteral(VST3_TEST_EFFECT_BUNDLE), QStringLiteral("AGain Sample Accurate")));
+	QVERIFY2(instrument != nullptr, "the module entry point returned no instrument for the effect class");
+
+	// The preconditions of the finding, asserted rather than assumed: the class LOADED, and it is not an
+	// instrument - that pair is exactly what the old reason could not tell apart from a usable instrument.
+	QVERIFY2(instrument->vst3Plugin()->isLoaded(), "the effect class did not load through the VST3 host");
+	QVERIFY2(!instrument->vst3Plugin()->isInstrument(),
+		"the SDK's gain effect was classified as an instrument, so this test would prove nothing");
+	QVERIFY2(!instrument->unavailableReason().isEmpty(),
+		"a VST3 effect class named as an instrument was reported as an available instrument");
+	QVERIFY2(instrument->unavailableReason().contains(QStringLiteral("not an instrument")),
+		qPrintable(QStringLiteral("the reason does not name the cause: %1").arg(instrument->unavailableReason())));
+
+	// The control: the same product path with the instrument class reports no reason at all.
+	auto controlTrack = makeTrack();
+	auto* control = static_cast<Vst3Instrument*>(makeInstrument(controlTrack.get()));
+	QVERIFY(control != nullptr);
+	QVERIFY2(control->vst3Plugin()->isInstrument(), "the fixture instrument was not classified as an instrument");
+	QVERIFY2(control->unavailableReason().isEmpty(),
+		qPrintable(QStringLiteral("a usable instrument reported itself unavailable: %1")
+			.arg(control->unavailableReason())));
+}
+
+/*! BUGS 5 (cluster new-p17-199), second half: a prepare the host attempted and lost. The plug-in is loaded
+ *  and is an instrument, but nothing is set up, so every block renders silence - and `unavailableReason()`
+ *  said the instrument was fine. The reason must report the failed setup, and it must go away once the GUI
+ *  thread's re-prepare path (the one Vst3Instrument::poll() drives) gets the plug-in set up.
+ *
+ *  The failure is injected by the fixture itself (VST3_TEST_INSTRUMENT_FAIL_PREPARE makes its
+ *  setupProcessing() refuse), so the host sees a real failed prepare() - a value, not a timing. */
+void Vst3InstrumentIntegrationTest::testAFailedPrepareIsTheUnavailableReasonUntilItRecovers()
+{
+	auto track = makeTrack();
+	{
+		ScopedEnv failPrepare("VST3_TEST_INSTRUMENT_FAIL_PREPARE", "1");
+		auto* instrument = static_cast<Vst3Instrument*>(makeInstrument(track.get()));
+		QVERIFY(instrument != nullptr);
+		QVERIFY2(!instrument->vst3Plugin()->isPrepared(),
+			"the fixture accepted a prepare it was told to refuse, so this test would prove nothing");
+		QVERIFY2(!instrument->unavailableReason().isEmpty(),
+			"an instrument that could not be prepared was reported as available");
+	}
+
+	// Same instrument, plug-in now accepting the setup: one audio block makes the audio thread record the
+	// re-prepare request (processImpl() does that while the plug-in is not prepared) and the GUI thread's
+	// poll() - called directly, not by its 100 ms timer - sets the plug-in up again. That is the shipped
+	// recovery path; the reason is withdrawn with it.
+	auto* instrument = static_cast<Vst3Instrument*>(track->instrument());
+	QVERIFY(instrument != nullptr);
+	std::vector<SampleFrame> output(BlockFrames, SampleFrame{0.0f, 0.0f});
+	instrument->play(std::span<SampleFrame>{output});
+	QVERIFY2(instrument->needsReprepare(), "the unprepared instrument did not record a re-prepare request");
+	QVERIFY(QMetaObject::invokeMethod(instrument, "poll", Qt::DirectConnection));
+	QVERIFY2(instrument->vst3Plugin()->isPrepared(), "the re-prepare did not set the plug-in up");
+	QVERIFY2(instrument->unavailableReason().isEmpty(),
+		qPrintable(QStringLiteral("a prepared instrument still reported itself unavailable: %1")
+			.arg(instrument->unavailableReason())));
+}
+
+/*! Cluster new-p17-199, round 2 (the reviewer's case): the project's original instrument XML is kept while the
+ *  device cannot be used - and it is what a save writes back then. But an instrument that RECOVERS must not
+ *  have that stale snapshot brought back over the user's later edits by a second prepare failure: the live
+ *  instrument is the better record from the moment it worked.
+ *
+ *  The whole scenario is driven through the product, with the fixture's own "refuse the setup" switch as the
+ *  failure injection and poll() called directly instead of waited for:
+ *    project saved -> project loaded with prepare refused (the XML is kept) -> recovery -> edit (level 0.75,
+ *    mirrored by poll()) -> second prepare failure -> save -> reload into a fresh instrument. */
+void Vst3InstrumentIntegrationTest::testARecoveredInstrumentKeepsItsEditsWhenAPrepareFailsAgain()
+{
+	QVERIFY(m_dir.isValid());
+	// The fixture's single automatable parameter: its normalized value IS the level it renders.
+	const QString levelId = QStringLiteral("100");
+	constexpr float DefaultLevel = 0.5f;   // the fixture's own default, and what the seed project carries
+	constexpr float EditedLevel = 0.75f;
+
+	// Phase A: a project with the fixture instrument, written by the product's project writer.
+	auto* seedTrack = makeSongTrack();
+	QVERIFY(seedTrack != nullptr);
+	QVERIFY(makeInstrumentFrom(seedTrack, QStringLiteral(VST3_TEST_INSTRUMENT_BUNDLE),
+		QStringLiteral("Zene VST3 Test Instrument")) != nullptr);
+	const QString project = m_dir.filePath(QStringLiteral("original.mmp"));
+	QVERIFY2(Engine::getSong()->saveProjectFile(project), "the project writer refused the seed project");
+
+	// Phase B: the project load with the prepare refused. The file's XML must be kept - the half of
+	// Q050-018 the reviewer asked to preserve.
+	{
+		ScopedEnv failPrepare("VST3_TEST_INSTRUMENT_FAIL_PREPARE", "1");
+		Engine::getSong()->loadProject(project);
+	}
+	auto* track = firstInstrumentTrack();
+	QVERIFY2(track != nullptr, "the loaded project has no instrument track");
+	auto* instrument = static_cast<Vst3Instrument*>(track->instrument());
+	QVERIFY(instrument != nullptr);
+	QVERIFY2(!instrument->vst3Plugin()->isPrepared(),
+		"the fixture accepted a prepare it was told to refuse, so this test would prove nothing");
+	QVERIFY2(!track->preservedInstrument().isNull(),
+		"the project's original instrument XML was not kept while the device could not be used");
+	QVERIFY2(!instrument->unavailableReason().isEmpty(),
+		"an instrument that could not be prepared was reported as available");
+	const auto keptElement = track->preservedInstrument();
+	QCOMPARE(savedParameterValue(keptElement, levelId), QStringLiteral("0.5"));
+
+	// Phase C: the plug-in accepts the setup again; one block + poll() is the shipped recovery path.
+	QVERIFY(driveOneBlockAndPoll(instrument));
+	QVERIFY2(instrument->vst3Plugin()->isPrepared(), "the re-prepare did not set the plug-in up");
+	QVERIFY2(instrument->unavailableReason().isEmpty(),
+		qPrintable(QStringLiteral("a recovered instrument still reported itself unavailable: %1")
+			.arg(instrument->unavailableReason())));
+
+	// Phase D: the user edits the instrument. poll() is what mirrors a model into the plug-in's own state
+	// (its 100 ms timer does this in the product); calling it directly keeps the test free of wall clock.
+	auto* level = instrument->parameterModel(0);
+	QVERIFY(level != nullptr);
+	QCOMPARE(level->displayName(), QStringLiteral("Level"));
+	level->setValue(EditedLevel);
+	QVERIFY(QMetaObject::invokeMethod(instrument, "poll", Qt::DirectConnection));
+
+	// Phase E: a SECOND prepare failure, after the recovery. The instrument is unavailable again and says
+	// so - but the load-time XML is now the older record.
+	{
+		ScopedEnv failPrepare("VST3_TEST_INSTRUMENT_FAIL_PREPARE", "1");
+		instrument->vst3Plugin()->release();
+		QVERIFY2(!instrument->vst3Plugin()->isPrepared(), "release() left the plug-in prepared");
+		QVERIFY(driveOneBlockAndPoll(instrument));
+	}
+	QVERIFY2(!instrument->unavailableReason().isEmpty(),
+		"the second failed prepare was not reported at all");
+
+	// Phase F: save through the project writer, exactly as tests above do.
+	QDomDocument doc;
+	auto trackElement = doc.createElement(QStringLiteral("track"));
+	doc.appendChild(trackElement);
+	track->saveState(doc, trackElement);
+	const auto instrumentElement =
+		trackElement.elementsByTagName(QStringLiteral("instrument")).item(0).toElement();
+	QVERIFY2(!instrumentElement.isNull(), "the project writer produced no <instrument> element");
+	QCOMPARE(instrumentElement.attribute(QStringLiteral("name")), QStringLiteral("vst3instrument"));
+	QCOMPARE(savedParameterValue(instrumentElement, levelId), QStringLiteral("0.75"));
+	QVERIFY2(savedParameterValue(instrumentElement, levelId) != savedParameterValue(keptElement, levelId),
+		"the stale load-time XML was written instead of the edited instrument state");
+
+	// Phase G: reload what was saved into a fresh instrument of the same class - the edit must be there.
+	auto freshTrack = makeTrack();
+	auto* fresh = static_cast<Vst3Instrument*>(makeInstrumentFrom(freshTrack.get(),
+		QStringLiteral(VST3_TEST_INSTRUMENT_BUNDLE), QStringLiteral("Zene VST3 Test Instrument")));
+	QVERIFY(fresh != nullptr);
+	fresh->restoreState(instrumentElement.firstChildElement());
+	auto* freshLevel = fresh->parameterModel(0);
+	QVERIFY(freshLevel != nullptr);
+	QCOMPARE(freshLevel->value<float>(), EditedLevel);
+	QVERIFY2(freshLevel->value<float>() != DefaultLevel, "the reload restored the fixture's default, not the edit");
+}
+
 void Vst3InstrumentIntegrationTest::testDistinctInputGivesDistinctOutput()
 {
 	auto track = makeTrack();
@@ -713,7 +1024,11 @@ void Vst3InstrumentIntegrationTest::testStateSurvivesTheProjectFile()
 	QVERIFY2(freshInstrument != nullptr, "the project carried no instrument to reload");
 	QCOMPARE(QString::fromLatin1(freshInstrument->descriptor()->name),
 		QStringLiteral("vst3instrument"));
-	QCOMPARE(freshInstrument->parameterModel(0)->value<float>(), FixtureLevel);
+	// The fixture's controller does not read the component state back, so straight after the chunks are applied
+	// it still reports its default (0.5) while the processor renders the saved 0.75. The host's saved value of
+	// the parameter is put back over that disagreement (stress-4), so the model now shows what is rendered -
+	// it used to show the stale FixtureLevel.
+	QCOMPARE(freshInstrument->parameterModel(0)->value<float>(), WrittenLevel);
 
 	const auto restored = renderNote(freshTrack.get(), freshInstrument, note, 0,
 		Blocks * BlockFrames);
@@ -891,6 +1206,56 @@ void Vst3InstrumentIntegrationTest::testTheInstrumentsOwnEditorOpensInItsOwnWind
 	ControlRegistry::setReady(false);
 }
 
+/*! Q050-502: on Qt's native wayland platform a window id is not an X11 window, so the VST3 view is never handed one:
+ *  the instrument's open, plugin.editor_open (typed 'requires') and the view's "Show plugin editor" button all refuse
+ *  with the reason, and no editor opens. The platform is faked through the module's test seam (no compositor here);
+ *  back on the real platform the same command opens the editor as before. */
+void Vst3InstrumentIntegrationTest::testOnNativeWaylandTheEditorRefusesWithTheReason()
+{
+	auto track = makeTrack();
+	auto* instrument = makeInstrument(track.get());
+	QVERIFY(instrument != nullptr);
+	const QJsonObject address{{QStringLiteral("target"), control::trackIdOf(track.get())},
+		{QStringLiteral("plugin"), QStringLiteral("inst")}};
+	ControlRegistry::setReady(true);
+	const bool headless = ControlRegistry::instance()->isHeadless();
+	ControlRegistry::instance()->setHeadless(false);
+	QWidget parent;
+	gui::PluginView* view = instrument->createView(&parent);
+	QToolButton* show = nullptr;
+	for (QToolButton* button : view->findChildren<QToolButton*>())
+	{
+		if (button->property("controlCommand").toString() == QLatin1String("plugin.editor_open")) { show = button; }
+	}
+
+	pluginwindow::setPlatformForTesting(QStringLiteral("wayland"), pluginwindow::Decision{pluginwindow::Choice::NoXWayland, {}});
+	QString error;
+	const bool openedDirectly = instrument->openNativeEditor(&error);
+	const ControlResult refused = ControlRegistry::instance()->invoke(QStringLiteral("plugin.editor_open"), address);
+	if (show != nullptr) { QTest::mouseClick(show, Qt::LeftButton); }
+	const bool openedByButton = instrument->nativeEditorOpen();
+	const QLabel* reason = show != nullptr ? show->parentWidget()->findChild<QLabel*>() : nullptr;
+	const QString shown = reason != nullptr && reason->isVisibleTo(&parent) ? reason->text() : QString();
+	pluginwindow::setPlatformForTesting({}, {});
+
+	const ControlResult opened = ControlRegistry::instance()->invoke(QStringLiteral("plugin.editor_open"), address);
+	instrument->closeNativeEditor();
+	ControlRegistry::instance()->setHeadless(headless);
+	ControlRegistry::setReady(false);
+
+	QVERIFY2(show != nullptr, "the instrument view has no plugin-editor button");
+	QVERIFY2(!openedDirectly, "the VST3 view was handed a Wayland window id");
+	QVERIFY2(error.contains(QStringLiteral("no XWayland")), qPrintable(error));
+	QVERIFY(!refused.ok);
+	QCOMPARE(refused.errorKind, ControlErrorKind::Requires);
+	QVERIFY2(refused.errorMessage.contains(address.value(QStringLiteral("target")).toString())
+		&& refused.errorMessage.contains(QStringLiteral("X11 windows")), qPrintable(refused.errorMessage));
+	QVERIFY2(!openedByButton, "the view's button opened an editor on Wayland");
+	QVERIFY2(shown.contains(QStringLiteral("XWayland")), qPrintable(shown));
+	QVERIFY2(opened.ok, qPrintable(opened.errorMessage));  // the X11 (here: offscreen) path is unchanged
+	QVERIFY(opened.result.value(QStringLiteral("open")).toBool());
+}
+
 /*! 0.5.0 MX-094, through the product's own path: the installed vst3effect module, hosting the
  *  fixture's class in an effect chain, opens the plug-in's editor at the device's editor-scale
  *  option (plugin.options editor_scale). The fixture's view scales itself, so the window takes the
@@ -987,6 +1352,95 @@ void Vst3InstrumentIntegrationTest::testReadOnlyParametersAreNotEffectKnobs()
 	QCOMPARE(knobs.size(), 1);
 	QVERIFY2(knobs.first()->model()->displayName() == QStringLiteral("Level"),
 		"the surviving effect knob is not the automatable Level parameter");
+}
+
+/*! stress-4 (a): the plug-in stress run's state round-trip "lost" read-only parameters - DPF's "Buffer Size"
+ *  and "Sample Rate", AIDA-X's "Meter Out" - because plugin.param_get listed them with a range and
+ *  plugin.param_set accepted a write the plug-in then overwrote. The fixture's "Meter" is declared with
+ *  ParameterInfo::kIsReadOnly: over the control surface it must say read_only, a write to it must be refused
+ *  with a typed error and leave it as it was, and plugin.randomise must not move it - while "Level", the
+ *  writable parameter beside it, keeps working exactly as before. */
+void Vst3InstrumentIntegrationTest::testReadOnlyParametersAreReportedAndRefusedOverControl()
+{
+	auto track = makeTrack();
+	auto* instrument = makeInstrument(track.get());
+	QVERIFY(instrument != nullptr);
+	QCOMPARE(instrument->parameterName(1), QStringLiteral("Meter"));
+
+	ControlRegistry::setReady(true);
+	auto* registry = ControlRegistry::instance();
+	const auto address = [&track](int index) {
+		return QJsonObject{{QStringLiteral("target"), control::trackIdOf(track.get())},
+			{QStringLiteral("plugin"), QStringLiteral("inst")}, {QStringLiteral("index"), index}};
+	};
+	const auto parameterOf = [](const ControlResult& reply) {
+		return reply.result.value(QStringLiteral("parameter")).toObject();
+	};
+
+	const ControlResult meter = registry->invoke(QStringLiteral("plugin.param_get"), address(1));
+	QVERIFY2(meter.ok, qPrintable(meter.errorMessage));
+	QVERIFY2(parameterOf(meter).value(QStringLiteral("read_only")).toBool(),
+		"plugin.param_get does not report the kIsReadOnly Meter as read_only");
+	const ControlResult level = registry->invoke(QStringLiteral("plugin.param_get"), address(0));
+	QVERIFY2(level.ok, qPrintable(level.errorMessage));
+	QVERIFY2(!parameterOf(level).contains(QStringLiteral("read_only")), "the writable Level is reported read-only");
+
+	AutomatableModel* meterModel = instrument->parameterModel(1);
+	const float before = meterModel->value<float>();
+	QJsonObject write = address(1);
+	write.insert(QStringLiteral("value"), before < 0.5f ? 1.0 : 0.0);
+	const ControlResult refused = registry->invoke(QStringLiteral("plugin.param_set"), write);
+	QVERIFY2(!refused.ok, "plugin.param_set wrote a read-only parameter");
+	QCOMPARE(refused.errorKind, ControlErrorKind::Refused);
+	QCOMPARE(meterModel->value<float>(), before);
+
+	// A sibling write path: plugin.randomise changes the device's settings, and a read-only one is not one.
+	const QJsonObject randomise{{QStringLiteral("target"), control::trackIdOf(track.get())},
+		{QStringLiteral("plugin"), QStringLiteral("inst")}, {QStringLiteral("amount"), 1.0}, {QStringLiteral("seed"), 7}};
+	const ControlResult randomised = registry->invoke(QStringLiteral("plugin.randomise"), randomise);
+	QVERIFY2(randomised.ok, qPrintable(randomised.errorMessage));
+	QCOMPARE(meterModel->value<float>(), before);
+
+	// The writable parameter is untouched by any of it.
+	QJsonObject levelWrite = address(0);
+	levelWrite.insert(QStringLiteral("value"), 0.25);
+	const ControlResult written = registry->invoke(QStringLiteral("plugin.param_set"), levelWrite);
+	QVERIFY2(written.ok, qPrintable(written.errorMessage));
+	QCOMPARE(instrument->parameterModel(0)->value<float>(), 0.25f);
+	ControlRegistry::setReady(false);
+}
+
+/*! stress-4 (b): a SUCCESSFUL chunk load that does not bring a writable parameter back must not lose it. The
+ *  stress run lost parameters this way on real instruments (Odin2, Vitalium: the controller reports the old value
+ *  after setComponentState; Surge: slots it resets on load). Here the chunk is made to disagree with the host the
+ *  way a project saved before the plug-in processed an edit does: "Level" is set and the instrument is saved
+ *  before any block or poll has carried it to the processor, so its component state still holds the default
+ *  while the host's saved <parameters> hold the edit. Loading that state back must leave Level at the edit - in
+ *  the host's model AND in what the instrument renders. No timers: nothing here spins the event loop. */
+void Vst3InstrumentIntegrationTest::testAValueTheChunksDoNotCarryIsRestoredFromTheHost()
+{
+	auto track = makeTrack();
+	auto* instrument = makeInstrument(track.get());
+	QVERIFY(instrument != nullptr);
+	auto* level = instrument->parameterModel(0);
+	QVERIFY(level != nullptr);
+	level->setValue(WrittenLevel);
+
+	QDomDocument doc;
+	QDomElement parent = doc.createElement(QStringLiteral("parent"));
+	QDomElement state = instrument->saveState(doc, parent);
+	QVERIFY2(!state.firstChildElement(QStringLiteral("componentstate")).isNull(),
+		"the instrument wrote no state chunk: this case is about a SUCCESSFUL chunk load");
+	QVERIFY(!state.firstChildElement(QStringLiteral("parameters")).isNull());
+
+	level->setValue(0.25f);
+	instrument->restoreState(state);
+	QCOMPARE(level->value<float>(), WrittenLevel);
+
+	const Note note{TimePos::fromFrames(Blocks * BlockFrames, 1.0), TimePos(0), 60, DefaultVolume};
+	const auto rendered = renderNote(track.get(), instrument, note, 0, Blocks * BlockFrames);
+	QVERIFY2(std::all_of(rendered.begin(), rendered.end(), [](float sample) { return sample == WrittenLevel; }),
+		"the instrument does not render the Level the host restored");
 }
 
 } // namespace lmms

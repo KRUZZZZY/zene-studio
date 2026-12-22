@@ -24,6 +24,8 @@
 #include "CompSwipeStrip.h"
 
 #include <algorithm>
+#include <cstdint>
+#include <limits>
 
 #include <QJsonArray>
 #include <QKeyEvent>
@@ -41,7 +43,9 @@
 #include "ControlRegistry.h"
 #include "DesignTokens.h"
 #include "Engine.h"
+#include "MidiClip.h"
 #include "MusicalTime.h"
+#include "Note.h"
 #include "SampleClip.h"
 #include "Song.h"
 #include "TimePos.h"
@@ -190,9 +194,8 @@ void CompSwipeStrip::paintEvent(QPaintEvent*)
 	QPainter p(this);
 	p.fillRect(rect(), palette().base());
 
-	// 0.5.0 L03 (Q050-123): each take's own waveform in its lane, at its own place on the strip's
-	// span. The active comp segments are drawn OVER the waveforms, translucent, so a musician sees
-	// both which take supplies a segment and the audio it was chosen for.
+	// 0.5.0 L03 (Q050-123, Q050-054.2): draw each audio waveform or MIDI take's notes
+	// in its lane at its own place on the strip. Translucent comp segments are drawn over them.
 	for (const TakeBand& band : m_takeBands)
 	{
 		const QRect visible = band.rect.intersected(rect());
@@ -202,35 +205,67 @@ void CompSwipeStrip::paintEvent(QPaintEvent*)
 		{
 			m_waves.paint(p, *sample, band.rect, visible, palette().text().color());
 		}
+		else if (const auto* midi = dynamic_cast<const MidiClip*>(band.clip.data()); midi != nullptr && !midi->notes().empty())
+		{
+			paintMidiNotes(p, *midi, band.rect, visible);
+		}
 	}
 
 	for (std::size_t row = 0; row < m_lanes.size(); ++row)
 	{
-		const int y = static_cast<int>(row) * RowHeight;
-		p.setPen(palette().mid().color());
-		p.drawLine(0, y + RowHeight - 1, width(), y + RowHeight - 1);
-		for (const Segment& segment : m_segments)
-		{
-			if (segment.lane != m_lanes[row]) { continue; }
-			const QRect segmentRect(xOf(segment.begin), y + 2, xOf(segment.end) - xOf(segment.begin), RowHeight - 4);
-			QColor highlight = palette().highlight().color();
-			highlight.setAlpha(90);
-			p.fillRect(segmentRect, highlight);
-			p.setPen(palette().highlight().color());
-			p.setBrush(Qt::NoBrush);
-			p.drawRect(segmentRect.adjusted(0, 0, -1, -1));
-		}
-		if (m_dragLane == m_lanes[row])
-		{
-			QColor drag = palette().highlight().color();
-			drag.setAlpha(110);
-			p.fillRect(QRect(xOf(std::min(m_dragFrom, m_dragTo)), y, std::abs(xOf(m_dragTo) - xOf(m_dragFrom)), RowHeight), drag);
-		}
-		p.setPen(palette().text().color());
-		p.drawText(QRect(4, y, width() - 8, RowHeight), Qt::AlignVCenter | Qt::AlignLeft, tr("Lane %1").arg(m_lanes[row]));
+		paintLaneRow(p, row);
 	}
 	paintKeyCursor(p);
 	a11y::paintCanvasCues(p, this);
+}
+
+void CompSwipeStrip::paintMidiNotes(QPainter& p, const MidiClip& midi, const QRect& band, const QRect& visible) const
+{
+	int lowestKey = midi.notes().front()->key();
+	int highestKey = lowestKey;
+	for (const auto* note : midi.notes())
+	{
+		lowestKey = std::min(lowestKey, note->key());
+		highestKey = std::max(highestKey, note->key());
+	}
+	p.save();
+	p.setClipRect(visible);
+	for (const auto* note : midi.notes())
+	{
+		const int songTick = midi.startPosition().getTicks() + midi.startTimeOffset().getTicks() + note->pos().getTicks();
+		const int left = xOf(songTick);
+		const int right = std::max(left + 1, xOf(songTick + note->length().getTicks()));
+		const int y = highestKey == lowestKey ? band.center().y() - 1
+			: band.top() + (highestKey - note->key()) * (band.height() - 2) / (highestKey - lowestKey);
+		p.fillRect(QRect(left, y, right - left, 2), palette().text().color());
+	}
+	p.restore();
+}
+
+void CompSwipeStrip::paintLaneRow(QPainter& p, std::size_t row) const
+{
+	const int y = static_cast<int>(row) * RowHeight;
+	p.setPen(palette().mid().color());
+	p.drawLine(0, y + RowHeight - 1, width(), y + RowHeight - 1);
+	for (const Segment& segment : m_segments)
+	{
+		if (segment.lane != m_lanes[row]) { continue; }
+		const QRect segmentRect(xOf(segment.begin), y + 2, xOf(segment.end) - xOf(segment.begin), RowHeight - 4);
+		QColor highlight = palette().highlight().color();
+		highlight.setAlpha(90);
+		p.fillRect(segmentRect, highlight);
+		p.setPen(palette().highlight().color());
+		p.setBrush(Qt::NoBrush);
+		p.drawRect(segmentRect.adjusted(0, 0, -1, -1));
+	}
+	if (m_dragLane == m_lanes[row])
+	{
+		QColor drag = palette().highlight().color();
+		drag.setAlpha(110);
+		p.fillRect(QRect(xOf(std::min(m_dragFrom, m_dragTo)), y, std::abs(xOf(m_dragTo) - xOf(m_dragFrom)), RowHeight), drag);
+	}
+	p.setPen(palette().text().color());
+	p.drawText(QRect(4, y, width() - 8, RowHeight), Qt::AlignVCenter | Qt::AlignLeft, tr("Lane %1").arg(m_lanes[row]));
 }
 
 int CompSwipeStrip::xOf(int tick) const
@@ -432,13 +467,17 @@ bool CompSwipeStrip::moveKey(const QKeyEvent* event)
 
 int CompSwipeStrip::movedTick(int key, bool byBar) const
 {
-	const int step = byBar ? TimePos::ticksPerBar() : beatTicks();
+	// A comp's span may end at the top of the tick range (comp.select takes any tick a project can
+	// hold), so the step is added in 64-bit: a signed 32-bit add there would overflow, and the clamp
+	// in moveKey() cannot repair undefined behaviour. The sum saturates, moveKey() then clamps it.
+	const std::int64_t step = byBar ? TimePos::ticksPerBar() : beatTicks();
+	const std::int64_t cursor = m_keyTick;
 	switch (key)
 	{
 		case Qt::Key_Home: return m_begin;
 		case Qt::Key_End: return m_end;
-		case Qt::Key_Left: return std::max(0, m_keyTick - step);
-		case Qt::Key_Right: return m_keyTick + step;
+		case Qt::Key_Left: return static_cast<int>(std::max<std::int64_t>(0, cursor - step));
+		case Qt::Key_Right: return static_cast<int>(std::min<std::int64_t>(cursor + step, std::numeric_limits<int>::max()));
 		default: return -1;
 	}
 }
@@ -466,7 +505,10 @@ void CompSwipeStrip::compAtCursor()
 {
 	// The marked range, else the segment under the cursor, else the beat there: to the cursor's lane, ONE comp.select.
 	int begin = m_keyAnchor >= 0 ? std::min(m_keyAnchor, m_keyTick) : m_keyTick;
-	int end = m_keyAnchor >= 0 ? std::max(m_keyAnchor, m_keyTick) : std::min(m_keyTick + beatTicks(), m_end);
+	// The beat is added in 64-bit and clamped to the span there: at the top of the tick range a signed
+	// 32-bit add would overflow and the clamp could not repair it.
+	int end = m_keyAnchor >= 0 ? std::max(m_keyAnchor, m_keyTick)
+		: static_cast<int>(std::min<std::int64_t>(static_cast<std::int64_t>(m_keyTick) + beatTicks(), m_end));
 	if (const Segment* under = segmentAt(m_keyTick); under != nullptr && m_keyAnchor < 0)
 	{
 		begin = under->begin;

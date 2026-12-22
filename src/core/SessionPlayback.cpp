@@ -13,6 +13,7 @@
 #include "SessionPlayback.h"
 
 #include <algorithm>
+#include <limits>
 
 #include "Engine.h"
 #include "SessionAudioCells.h"
@@ -194,11 +195,54 @@ SessionSlotPlayback SessionScheduler::playbackForColumn( int track ) const noexc
 		{
 			position %= view.loopLengthTicks;
 		}
-		position += start;
+		// A cell's start is model data (any int); checked here so a huge one saturates instead
+		// of wrapping a negative position into the render. position >= 0, so only a positive start can overflow.
+		const tick_t headroom = std::numeric_limits<tick_t>::max() - position;
+		position = start > headroom ? std::numeric_limits<tick_t>::max() : position + start;
 		view.positionTicks = position;
 		return view;   // the column's first active slot is the one playing
 	}
 	return view;
+}
+
+bool publishSessionCell( SessionScheduler& scheduler, int track, int scene, const ClipSlot& slot ) noexcept
+{
+	// A MIDI cell publishes the pattern it references. Anything else -
+	// an empty cell, or an audio cell (whose playback path is a later
+	// slice) - publishes "nothing to render" explicitly, so a cell that
+	// changed kind stops rendering instead of keeping a stale pattern.
+	const int patternId = slot.isEmpty() ? -1 : slot.patternId();
+	// WF-055: an audio cell's clip, loaded (and its column's track given a renderer) here, on the
+	// model thread; nullptr for every other cell, so a cell that stopped being audio stops sounding.
+	Song* song = Engine::getSong();
+	sessionaudio::Prepared audio;
+	if( song != nullptr && slot.type() == ClipSlot::Type::Audio )
+	{
+		audio = sessionaudio::prepare( *song, track, slot, song->getTempo() );
+	}
+	const SampleBuffer* clip = audio.clip;
+
+	// The loop length is left 0: PatternStore::play wraps the position
+	// by the pattern's own length (src/core/PatternStore.cpp:56), so the
+	// render is correct without the model computing one, and a length
+	// published here would be a second source of truth for it.
+	return scheduler.publishSlotContent( track, scene, patternId, 0, slot.legato(), slot.loopStart(), clip, audio.shape );
+}
+
+std::size_t sessionContentCommandCount( const SessionModel& model ) noexcept
+{
+	std::size_t cells = 0;
+	for( int track = 0; track < model.trackCount(); ++track )
+	{
+		for( int scene = 0; scene < model.sceneCount(); ++scene )
+		{
+			if( !model.slot( track, scene ).isEmpty() )
+			{
+				++cells;
+			}
+		}
+	}
+	return cells;
 }
 
 int publishSessionSlotContent( SessionScheduler& scheduler, const SessionModel& model ) noexcept
@@ -210,28 +254,16 @@ int publishSessionSlotContent( SessionScheduler& scheduler, const SessionModel& 
 	{
 		for( int scene = 0; scene < scenes; ++scene )
 		{
+			// An empty cell costs no queue entry (4927): the queue is bounded and the grid may hold
+			// 256 x 512 cells, so a push per cell filled it with "nothing to render" before the cells
+			// that hold content were reached. Cells that lost their content are published by
+			// syncSessionLauncher at the edit (which resets the launcher when it cannot), not here.
 			const ClipSlot& slot = model.slot( track, scene );
-
-			// A MIDI cell publishes the pattern it references. Anything else -
-			// an empty cell, or an audio cell (whose playback path is a later
-			// slice) - publishes "nothing to render" explicitly, so a cell that
-			// changed kind stops rendering instead of keeping a stale pattern.
-			const int patternId = slot.isEmpty() ? -1 : slot.patternId();
-			// WF-055: an audio cell's clip, loaded (and its column's track given a renderer) here, on the
-			// model thread; nullptr for every other cell, so a cell that stopped being audio stops sounding.
-			Song* song = Engine::getSong();
-			sessionaudio::Prepared audio;
-			if( song != nullptr && slot.type() == ClipSlot::Type::Audio )
+			if( slot.isEmpty() )
 			{
-				audio = sessionaudio::prepare( *song, track, slot, song->getTempo() );
+				continue;
 			}
-			const SampleBuffer* clip = audio.clip;
-
-			// The loop length is left 0: PatternStore::play wraps the position
-			// by the pattern's own length (src/core/PatternStore.cpp:56), so the
-			// render is correct without the model computing one, and a length
-			// published here would be a second source of truth for it.
-			if( scheduler.publishSlotContent( track, scene, patternId, 0, slot.legato(), slot.loopStart(), clip, audio.shape ) )
+			if( publishSessionCell( scheduler, track, scene, slot ) )
 			{
 				++published;
 			}

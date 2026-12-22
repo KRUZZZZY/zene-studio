@@ -33,12 +33,14 @@
 
 #include "AutomationClip.h"
 #include "AutomationTrack.h"
+#include "AudioEngine.h"
 #include "Effect.h"
 #include "EffectChain.h"
 #include "Engine.h"
 #include "Mixer.h"
 #include "MixerPostInserts.h"
 #include "PatternStore.h"
+#include "RealtimeScope.h"
 #include "Song.h"
 #include "Track.h"
 
@@ -128,6 +130,23 @@ void forEachAutomationClip(Visit visit)
 			if (auto* automation = dynamic_cast<AutomationClip*>(clip)) { visit(automation); }
 		}
 	}
+}
+
+//! A mixed-target clip is rejected while compensation is enabled because it has no valid shared read time.
+constexpr int IncompatibleTargetLatencies = -1;
+
+int sharedTargetLatency(const AutomationClip::objectVector& targets, bool on)
+{
+	if (!on || targets.empty()) { return 0; }
+	int frames = IncompatibleTargetLatencies;
+	for (const auto& target : targets)
+	{
+		if (target == nullptr) { continue; }
+		const int targetFrames = AutomationLatency::upstreamFrames(target.data());
+		if (frames >= 0 && targetFrames != frames) { return IncompatibleTargetLatencies; }
+		frames = targetFrames;
+	}
+	return frames < 0 ? 0 : frames;
 }
 
 } // namespace
@@ -239,6 +258,24 @@ void AutomationLatency::poll(bool on)
 
 void AutomationLatency::refresh() { refreshAs(enabled(), false); }
 
+void AutomationLatency::refreshAfterClipEdit()
+{
+	// Off: every bank entry is 0 already, so there is nothing to publish and an old project renders as it did.
+	if (!enabled()) { return; }
+	// On the render thread the walk below would allocate and take each clip's mutex; the poll takes the
+	// edit up, exactly as it did before this hook (an automation edit made under a RealtimeScope is not a
+	// compensation change either: the clip's targets are only added to from the control thread).
+	AudioEngine* const engine = Engine::audioEngine();
+	if (RealtimeScope::isActive() || (engine != nullptr && engine->isRenderThread())) { return; }
+	refresh();  // the poll's own path: fill the free bank and publish it once
+}
+
+void AutomationLatency::refreshAfterProjectLoad()
+{
+	if (Engine::mixer() == nullptr || Engine::patternStore() == nullptr) { return; }
+	refreshClips(enabled(), true);
+}
+
 void AutomationLatency::refreshAs(bool on, bool waitForFreeBank)
 {
 	Song* song = Engine::getSong();
@@ -259,7 +296,8 @@ bool AutomationLatency::refreshClips(bool on, bool waitForFreeBank)
 		slot = (state & SlotBit) ^ 1u;
 	}
 	forEachAutomationClip([on, slot](AutomationClip* clip) {
-		clip->setLatencyFramesForSnapshot(slot, on && !clip->objects().empty() ? upstreamFrames(clip->firstObject()) : 0);
+		const auto targets = clip->objectsSnapshot();
+		clip->setLatencyFramesForSnapshot(slot, sharedTargetLatency(targets, on));
 	});
 	state = m_state.load(std::memory_order_seq_cst);
 	const std::uint32_t generation = (state + GenerationStep) & ~(SlotBit | EnabledBit);

@@ -45,6 +45,8 @@
 #include <QTemporaryDir>
 #include <QVector>
 
+#include "AudioDevice.h"
+#include "AudioEngine.h"
 #include "ControlDeviceSupport.h"
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
@@ -54,6 +56,7 @@
 #include "EffectControls.h"
 #include "EffectChain.h"
 #include "Engine.h"
+#include "MasterLoudnessTap.h"
 #include "Plugin.h"
 #include "ProjectJournal.h"
 #include "ReversibilityTestSupport.h"
@@ -252,6 +255,45 @@ private slots:
 			QStringLiteral("true_inverse"));
 		REV_UNDO_OR_FAIL();
 		QVERIFY(!clipMuted(clipId));
+	}
+
+
+	//! clip.set_mute with the mute the clip ALREADY carries changes nothing, so it
+	//! must record nothing: the real edit before it stays the newest record and ONE
+	//! control.undo takes that edit back. A no-op that records a step shadows it -
+	//! the undo then refuses 'irreversible' and the clip keeps the mute the real
+	//! edit set, which is the defect (Luna cluster new-p22-2). clip.set_record's
+	//! no-op guard is the same contract in the same command family.
+	void clipMuteNoOpRecordsNoUndoStepThatShadowsTheRealEdit()
+	{
+		const QString track = addTrack();
+		const ControlResult added = run(QStringLiteral("clip.add"),
+			{{QStringLiteral("track"), track}, {QStringLiteral("position"), 0},
+				{QStringLiteral("length"), 192}});
+		QVERIFY2(added.ok, qPrintable(added.errorMessage));
+		const QString clip = added.result.value(QStringLiteral("clip")).toString();
+		const QJsonObject mute{{QStringLiteral("clip"), clip}, {QStringLiteral("muted"), true}};
+
+		const ControlResult real = run(QStringLiteral("clip.set_mute"), mute);
+		QVERIFY2(real.ok, qPrintable(real.errorMessage));
+		QVERIFY(clipMuted(clip));
+
+		// The same request again: the clip keeps the flag, the reply reports the
+		// unchanged state, and no record is written on top of the real edit.
+		const ControlResult repeated = run(QStringLiteral("clip.set_mute"), mute);
+		QVERIFY2(repeated.ok, qPrintable(repeated.errorMessage));
+		QCOMPARE(repeated.result.value(QStringLiteral("clip")).toString(), clip);
+		QCOMPARE(repeated.result.value(QStringLiteral("muted")).toBool(), true);
+		const bool newestRecordIsReversible = stateOf(QStringLiteral("clip.set_mute"))
+			.value(QStringLiteral("reversible")).toBool();
+
+		// ONE undo reaches the REAL edit. With a record for the no-op on top, this
+		// fails 'irreversible' ("the call left none there") and the clip stays muted.
+		REV_UNDO_OR_FAIL();
+		QVERIFY2(!clipMuted(clip),
+			"the no-op shadowed the real mute edit: one control.undo left the clip muted");
+		QVERIFY2(newestRecordIsReversible,
+			"the idempotent clip.set_mute recorded a transaction that claims no reversible step");
 	}
 
 
@@ -634,6 +676,33 @@ private slots:
 			"handed a <song> element it ignores, and restored:true was returned");
 		QVERIFY2(!restored.result.value(QStringLiteral("restored")).toBool(),
 			"the refusal still carried restored:true");
+	}
+
+	//! A failed meter.arm action restore must be reported by control.undo rather
+	//! than claimed as undone while the live tap remains armed.
+	void meterArmUndoReportsQuietWaitFailure()
+	{
+		Engine::audioEngine()->audioDev()->stopProcessing();
+		MasterLoudnessTap* tap = Engine::audioEngine()->masterLoudness();
+		QVERIFY(tap != nullptr);
+		QVERIFY(tap->setEnabled(false));
+
+		const ControlResult armed = run(QStringLiteral("meter.arm"),
+			{{QStringLiteral("enabled"), true}});
+		QVERIFY2(armed.ok, qPrintable(armed.errorMessage));
+		QVERIFY(tap->enabled());
+
+		setMasterLoudnessTapNextQuietWaitResultForTesting(false);
+		const ControlResult undone = run(QStringLiteral("control.undo"));
+		QVERIFY2(!undone.ok, "control.undo claimed the meter.arm action was undone after the tap timed out");
+		QCOMPARE(undone.errorKind, ControlErrorKind::Refused);
+		QVERIFY(tap->enabled());
+
+		setMasterLoudnessTapNextQuietWaitResultForTesting(false);
+		const ControlResult redone = run(QStringLiteral("control.redo"));
+		QVERIFY2(!redone.ok, "control.redo claimed the meter.arm action was reapplied after the tap timed out");
+		QCOMPARE(redone.errorKind, ControlErrorKind::Refused);
+		QVERIFY(tap->enabled());
 	}
 };
 

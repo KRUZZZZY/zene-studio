@@ -31,10 +31,11 @@
 #include <QPointer>
 #include <QTimer>
 
+#include "AudioBusHandle.h"
 #include "AutomatableModel.h"
 #include "DesignTokens.h"
-#include "Engine.h"
-#include "Mixer.h"
+#include "InstrumentTrack.h"
+#include "SampleTrack.h"
 #include "Track.h"
 
 namespace lmms::gui
@@ -61,7 +62,9 @@ LevelBar::LevelBar(std::function<float()> level, const QString& name, QWidget* p
 	setToolTip(name);
 	setAccessibleName(name);
 	connect(m_timer, &QTimer::timeout, this, [this] {
-		m_level = std::max(m_source(), m_level * 0.85f);
+		// A faulty plugin can hand us one non-finite sample; folding it in would pin the bar, since inf * 0.85f is inf.
+		const float sample = m_source();
+		m_level = std::isfinite(sample) ? std::max(sample, m_level * 0.85f) : m_level * 0.85f;
 		update();
 	});
 	m_timer->setInterval(50);  // started while shown (showEvent): a hidden meter wakes nothing
@@ -104,10 +107,12 @@ LevelBar* trackLevelBar(Track* track, QWidget* parent)
 {
 	const QPointer<Track> watched(track);  // the view can outlive its track by an event-loop turn
 	return new LevelBar([watched] {
-		const IntModel* channel = watched.isNull() ? nullptr : watched->mixerChannelModel();
-		if (channel == nullptr || channel->value() < 0 || channel->value() >= Engine::mixer()->numChannels()) { return 0.f; }
-		const MixerChannel* strip = Engine::mixer()->mixerChannel(channel->value());
-		return std::max(strip->m_rmsLeft.get(), strip->m_rmsRight.get());
+		// The track's own output, never its mixer channel's: tracks share channels (every new one feeds Master),
+		// so the channel's level lit every track's meter when one note played (owner, Windows tester 2026-10-29).
+		AudioBusHandle* bus = nullptr;
+		if (auto* instrument = qobject_cast<InstrumentTrack*>(watched.data())) { bus = instrument->audioBusHandle(); }
+		else if (auto* sample = qobject_cast<SampleTrack*>(watched.data())) { bus = sample->audioBusHandle(); }
+		return bus != nullptr ? bus->takePeak() : 0.f;
 	}, QObject::tr("The track's level"), parent);
 }
 

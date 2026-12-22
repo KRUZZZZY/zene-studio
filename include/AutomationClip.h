@@ -111,7 +111,54 @@ public:
 
 	const AutomatableModel * firstObject() const;
 	const objectVector& objects() const;
+	objectVector objectsSnapshot() const;
 	bool hasObjects() const;
+	/*! The clip's first live target, read without m_clipMutex: the render thread
+	 *  asks this every tick and may not block. Every change to m_objects
+	 *  republishes the pointer under the mutex (publishLiveTarget()), and a
+	 *  target's destruction takes the engine change guard before it tells the
+	 *  clip, so a pointer read inside a render period stays alive for it. */
+	const AutomatableModel* liveTarget() const noexcept
+	{
+		return m_liveTarget.load(std::memory_order_acquire);
+	}
+	//! Whether the clip holds a target, derived from the same atomic pointer.
+	bool hasLiveTarget() const noexcept { return liveTarget() != nullptr; }
+
+	/*! The render thread's hold on one clip for one block or tick (cluster
+	 *  new-p12-248). It ASKS for m_clipMutex and never waits: an edit on a
+	 *  control thread holding the lock makes owns() false, and the render
+	 *  leaves the clip out of that block or tick (no ramp is published, so the
+	 *  control keeps its per-tick value). While it owns the lock, the clip's own
+	 *  accessors (objects(), firstObject(), valueAt(), writeBlockRamp()) re-enter
+	 *  the recursive mutex as its owner and do not wait either. */
+	class RenderLock
+	{
+	public:
+		explicit RenderLock(const AutomationClip* clip) noexcept
+			: m_clip(clip), m_owns(clip->m_clipMutex.tryLock()) {}
+		~RenderLock() { if (m_owns) { m_clip->m_clipMutex.unlock(); } }
+		RenderLock(const RenderLock&) = delete;
+		RenderLock& operator=(const RenderLock&) = delete;
+		bool owns() const noexcept { return m_owns; }
+
+	private:
+		const AutomationClip* m_clip;
+		bool m_owns;
+	};
+#ifdef LMMS_TESTING
+	using ObjectsReadProbe = void (*)(const AutomationClip*);
+	static void setObjectsReadProbeForTest(ObjectsReadProbe probe) { s_objectsReadProbe = probe; }
+	inline static ObjectsReadProbe s_objectsReadProbe = nullptr;
+	/*! Test seam: the copy constructor's read of the source's target list
+	 *  (cluster new-p15-272). The report is made on the copying thread, after
+	 *  the list has been copied, and it names the clip that was read - so a
+	 *  test can ask another thread whether that clip's mutex is held at the
+	 *  only moment that matters. Null in product use. */
+	using CopyTargetsProbe = void (*)(const AutomationClip*);
+	static void setCopyTargetsProbeForTest(CopyTargetsProbe probe) { s_copyTargetsProbe = probe; }
+	inline static CopyTargetsProbe s_copyTargetsProbe = nullptr;
+#endif
 
 	// progression-type stuff
 	inline ProgressionType progressionType() const
@@ -265,6 +312,30 @@ public:
 	float valueAt( const TimePos & _time, bool * beforeFirstNode = nullptr ) const;
 	float *valuesAfter( const TimePos & _time, std::int64_t firstOffset, std::size_t count ) const;
 
+	/*! A reading of the curve: what it holds, and the rate it is changing at in curve units per tick
+	 *  (0 wherever the curve is held rather than climbing - a Discrete segment, before the first node,
+	 *  after the last one).
+	 *
+	 *  cluster new-p15-21: a curve point is a tick from its own clip's start, so the two halves of a
+	 *  cleared, cut or re-anchored curve cannot simply keep each other's points. Re-anchoring one at a
+	 *  tick needs BOTH numbers: the value to pin there, and the slope to keep the segment it was cut
+	 *  out of - which is exactly what a cubic Hermite segment needs (its tangents are a slope per tick
+	 *  over the clip's tension, so they do not change when a segment's span does). */
+	struct CurveSample
+	{
+		float value = 0.f;
+		float slope = 0.f;
+	};
+
+	/*! The curve AT clip-relative @a _time, with the rate of the segment that starts there: the value
+	 *  is valueAt()'s (a point's own in-value when it sits on the time), the slope the one that segment
+	 *  is climbing at. */
+	CurveSample sampleAt( const TimePos & _time ) const;
+
+	/*! The curve just BEFORE clip-relative @a _time: the value the segment ENDING there reaches, and
+	 *  the rate it was climbing at. Where no point sits on @a _time it equals sampleAt(). */
+	CurveSample sampleBefore( const TimePos & _time ) const;
+
 	// -----------------------------------------------------------------------
 	// Sample-accurate automation (feature-list row 9,
 	// docs/SAMPLE-ACCURATE-AUTOMATION.md).
@@ -329,11 +400,11 @@ public:
 		double framesPerTick, int frameOffsetInTick,
 		const AutomatableModel * target = nullptr, f_cnt_t * firstNodeFrame = nullptr ) const;
 
-	//! 0.5.0 MX-160: the latency (frames) upstream of the parameter this clip drives, which the
-	//! clip's reading lags by while latency-compensated automation is on (AutomationLatency).
-	//! Derived control-thread data, read through a pinned AutomationLatency snapshot; never saved.
+	//! 0.5.0 MX-160: the latency (frames) upstream of this clip's target, which its reading lags by
+	//! while latency-compensated automation is on. Returns -1 when live targets have incompatible
+	//! upstream latencies and the clip is rejected for automation; derived data, never saved.
 	int latencyFrames() const;
-	//! Read only while holding the matching AutomationLatency::ReadSnapshot.
+	//! Read only while holding the matching AutomationLatency::ReadSnapshot; may be -1 for incompatible targets.
 	int latencyFramesForSnapshot(unsigned bank) const { return m_latencyFrames[bank]; }
 
 	QString name() const;
@@ -353,8 +424,8 @@ public:
 	static AutomationClip * globalAutomationClip( AutomatableModel * _m );
 	static void resolveAllIDs();
 
-	bool isRecording() const { return m_isRecording; }
-	void setRecording( const bool b ) { m_isRecording = b; }
+	bool isRecording() const { return m_isRecording.load(std::memory_order_acquire); }
+	void setRecording( const bool b ) { m_isRecording.store(b, std::memory_order_release); }
 
 	static int quantization() { return s_quantization; }
 	static void setQuantization(int q) { s_quantization = q; }
@@ -364,7 +435,7 @@ public:
 		return new AutomationClip(*this);
 	}
 
-	void clearObjects() { m_objects.clear(); }
+	void clearObjects() { m_objects.clear(); publishLiveTarget(); }
 
 public slots:
 	void clear();
@@ -374,10 +445,15 @@ public slots:
 	void flipX(int start = -1, int end = -1);
 
 public:
+	//! The most points one drawShape may name. A draw over more is refused whole (see drawShape).
+	static constexpr long long DrawShapeMaxPoints = 1 << 16;
+
 	//! 0.5.0 L06 (AutomationClipTransforms.cpp). ED-184: replace the points in [@a start, @a end]
 	//! with @a shape (@a cycles periods, @a low..@a high, a point every @a step ticks and one at @a end;
-	//! @a seed makes Random repeatable).
-	void drawShape(int start, int end, Shape shape, int cycles, float low, float high, int step, unsigned seed = 1);
+	//! @a seed makes Random repeatable). Returns false, leaving the clip unchanged, when the draw is
+	//! refused whole: an empty or inverted range, a non-positive @a step, or more than
+	//! DrawShapeMaxPoints points; true when the shape was drawn.
+	bool drawShape(int start, int end, Shape shape, int cycles, float low, float high, int step, unsigned seed = 1);
 	//! ED-186: the points in [@a start, @a end] rescaled about @a start in time (then shifted by
 	//! @a timeOffset) and about the range's middle in value (then shifted); how many moved.
 	int transformRange(int start, int end, double timeScale, int timeOffset, double valueScale, double valueOffset);
@@ -399,8 +475,23 @@ private:
 	void generateTangents();
 	void generateTangents(timeMap::iterator it, int numToGenerate);
 	float valueAt( timeMap::const_iterator v, std::int64_t offset ) const;
+	//! The value and the slope of the segment that starts at @a v, @a offset ticks in (valueAt()'s body).
+	CurveSample sampleSegment( timeMap::const_iterator v, std::int64_t offset ) const;
+	//! The Discrete / Linear / CubicHermite segment @a v -> @a nv at @a offset (sampleSegment()'s body).
+	CurveSample progressionSample( timeMap::const_iterator v, timeMap::const_iterator nv, std::int64_t offset,
+		std::int64_t tickSpan, ProgressionType type ) const;
+	//! sampleAt() with the lock already held.
+	CurveSample sampleAtLocked( const TimePos & _time ) const;
 	//! ED-185: a Bend segment's value (AutomationClipTransforms.cpp).
 	float bendValueAt( timeMap::const_iterator v, std::int64_t offset ) const;
+	//! ED-185: a Bend segment's slope (AutomationClipTransforms.cpp).
+	float bendSlopeAt( timeMap::const_iterator v, std::int64_t offset ) const;
+
+	/*! The copy constructor's target list: copied while @a source's clip mutex
+	 *  is held, because addObject() and removeObject() change that vector under
+	 *  the same mutex (cluster new-p15-272). A member so it can reach the
+	 *  source's lock and list. */
+	static objectVector targetListForCopy( const AutomationClip & source );
 
 	/*! Q050-037: the value the curve holds before its first node - @a target's
 	 *  authored initial value, inverse-scaled to the domain the time map stores;
@@ -435,6 +526,15 @@ private:
 	AutomationTrack * m_autoTrack;
 	std::vector<jo_id_t> m_idsToResolve;
 	objectVector m_objects;
+	//! The first live target of m_objects, published under m_clipMutex by
+	//! publishLiveTarget() so the render thread can decide whether to record
+	//! without taking the clip lock. Null when the clip has no target.
+	std::atomic<const AutomatableModel*> m_liveTarget{ nullptr };
+	void publishLiveTarget() noexcept
+	{
+		m_liveTarget.store(m_objects.empty() ? nullptr : m_objects.front().data(),
+			std::memory_order_release);
+	}
 	timeMap m_timeMap;	// actual values
 	timeMap m_oldTimeMap;	// old values for storing the values before setDragValue() is called.
 	float m_tension;
@@ -458,7 +558,7 @@ private:
 	float m_dragInTan; // The dragged node's inTangent
 	float m_dragOutTan; // The dragged node's outTangent
 
-	bool m_isRecording;
+	std::atomic<bool> m_isRecording{ false };
 	float m_lastRecordedValue;
 
 	//! The writes the render thread queued for the control thread (cluster

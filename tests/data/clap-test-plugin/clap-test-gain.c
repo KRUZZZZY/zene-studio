@@ -9,12 +9,21 @@
  * SPDX-License-Identifier: MIT
  */
 
+#include <float.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <pthread.h>
+#endif
+
 #include <clap/clap.h>
+
+#include "clap-test-gesture.h"
 
 #define TEST_PLUGIN_ID "org.lmms.test.clap-gain"
 #define TEST_PLUGIN_MAGIC 0x4C4D4741u /* "LMGA" */
@@ -58,6 +67,7 @@ typedef struct gain_plugin
 	clap_plugin_t plugin;
 	uint32_t host_flushes;
 	int in_process;         /* set for the duration of process(), so flush() can tell the two apart */
+	long gesture_seen;      /* clap-test-gesture.h: the last sequence this instance reported */
 	int return_pending;     /* CLAP_TEST_GAIN_REQUEST_FLUSH: the next process() returns the changed value */
 	const clap_host_t* host;
 	const clap_plugin_params_t* params;
@@ -82,13 +92,24 @@ typedef struct gain_plugin
 	clap_id timer_id;
 	bool timer_registered;
 	uint32_t timer_ticks;
-	/* R4.3: an embedded X11 editor - sized 400x300, never smaller than 100x80. */
+	/* R4.3: an embedded editor - sized 400x300, never smaller than 100x80. Q050-490: on X11, win32
+	   or cocoa, the api it was created for in gui_api. */
 	bool gui_created;
+	const char* gui_api;
 	bool gui_visible;
 	uint64_t gui_parent;
 	uint32_t gui_width;
 	uint32_t gui_height;
 	bool gui_scale_finite;
+	/* cluster new-p16-320: CLAP_TEST_GAIN_LATENCY_REPORT makes this instance announce its latency with
+	   clap_host_latency.changed(), once, so a test can prove the host acts on the report. */
+	bool latency_reported;
+	/* cluster new-p15-291: the audio-port counts this instance last announced to the host, so
+	   CLAP_TEST_GAIN_RESTART_ON_ACTIVATE asks for the rescan and the restart ONCE per layout change
+	   and never on every activation (which no real plug-in does, and would loop a host that honours
+	   the request). */
+	uint32_t announced_input_ports;
+	uint32_t announced_output_ports;
 } gain_plugin_t;
 
 static const clap_plugin_descriptor_t s_descriptor = {
@@ -128,6 +149,31 @@ static void gain_param_info(clap_param_info_t* info, clap_id id, const char* nam
 		info->max_value = 0.0;
 		info->default_value = 0.5;
 	}
+	/* CLAP_TEST_GAIN_WIDE_RANGE: Gain reports the two FINITE extremes. Each endpoint is a valid double,
+	   but max - min overflows to +inf; a host that stores them verbatim divides by an infinite range. */
+	if (id == PARAM_GAIN && getenv("CLAP_TEST_GAIN_WIDE_RANGE") != NULL)
+	{
+		info->min_value = -DBL_MAX;
+		info->max_value = DBL_MAX;
+		info->default_value = 0.0;
+	}
+	/* CLAP_TEST_GAIN_HUGE_RANGE: Gain reports 0 .. DBL_MAX, whose span IS finite. A host may keep the
+	   endpoints, but its range must stay finite and normalizing must not divide a finite span by an
+	   infinite one. */
+	if (id == PARAM_GAIN && getenv("CLAP_TEST_GAIN_HUGE_RANGE") != NULL)
+	{
+		info->min_value = 0.0;
+		info->max_value = DBL_MAX;
+		info->default_value = 0.0;
+	}
+	/* cluster new-p9-3: Gain's range CHANGES on a rescan (the default is 0..1), so a host has to refresh the
+	   model of a parameter it keeps - a range the render thread may read while it automates the parameter. */
+	if (id == PARAM_GAIN && getenv("CLAP_TEST_GAIN_GAIN_MAX") != NULL)
+	{
+		const double max = atof(getenv("CLAP_TEST_GAIN_GAIN_MAX"));
+		info->max_value = max;
+		if (info->default_value > max) { info->default_value = max; }
+	}
 }
 
 /* The extended list's entries after Gain (W6). */
@@ -145,6 +191,12 @@ static bool gain_params_get_info(const clap_plugin_t* plugin, uint32_t index, cl
 	if (index == 0)
 	{
 		gain_param_info(info, PARAM_GAIN, self->renamed ? "Level" : "Gain", 1.0, 1.0);
+		/* cluster new-p12-345: once the info rescan is under way (renamed), Gain's DEFAULT changes while its
+		   shape - the range and the flags - stays the same, so the host takes the in-place
+		   refreshParamInfo path and writes the descriptor's default field while the audio thread may be
+		   processing the effect. */
+		const char* rescanDefault = getenv("CLAP_TEST_GAIN_DEFAULT_ON_RESCAN");
+		if (self->renamed && rescanDefault != NULL) { info->default_value = atof(rescanDefault); }
 		return true;
 	}
 	if (self->extended) { return gain_params_get_extended_info(index, info); }
@@ -259,6 +311,11 @@ static const clap_plugin_params_t s_params = {
      sidechain-first   inputs: 0 = side-chain (not main), 1 = main; one stereo output
      unreadable-input  inputs: 0 reports no info (get() fails), 1 = main; one stereo output
      zero-output       one stereo input; outputs: 0 = zero-channel, 1 = main stereo
+     mono-sidechain    inputs: 0 = main stereo, 1 = MONO side-chain (three input channels, an odd count:
+                       ZAM's ZamCompX2); one stereo output (cluster stress-3)
+     no-audio          no audio port at all, the shape of a note-only plug-in (Stochas; cluster stress-3)
+     huge-sidechain    inputs: 0 = main stereo, 1 = side-chain whose channel_count is UINT32_MAX, a value
+                       an int cannot hold (cluster new-p10-557); one stereo output
    Each process() copies the main input to the main output (scaled by the gain), and when the ports do
    not match the expected indices it writes nothing, so a misrouted buffer reads back as silence. */
 static const char* gain_layout(void) { return getenv("CLAP_TEST_GAIN_LAYOUT"); }
@@ -266,7 +323,7 @@ static const char* gain_layout(void) { return getenv("CLAP_TEST_GAIN_LAYOUT"); }
 static uint32_t gain_main_index(bool is_input)
 {
 	const char* layout = gain_layout();
-	if (layout == NULL) { return 0; }
+	if (layout == NULL || strcmp(layout, "mono-sidechain") == 0 || strcmp(layout, "huge-sidechain") == 0) { return 0; }
 	if (strcmp(layout, "zero-output") == 0) { return is_input ? 0 : 1; }
 	return is_input ? 1 : 0;
 }
@@ -276,6 +333,7 @@ static uint32_t gain_audio_ports_count(const clap_plugin_t* plugin, bool is_inpu
 	(void)plugin;
 	const char* layout = gain_layout();
 	if (layout == NULL) { return 1; }
+	if (strcmp(layout, "no-audio") == 0) { return 0; }
 	const bool zero = strcmp(layout, "zero-output") == 0;
 	return is_input ? (zero ? 1 : 2) : (zero ? 2 : 1);
 }
@@ -300,8 +358,10 @@ static bool gain_audio_ports_get(const clap_plugin_t* plugin, uint32_t index, bo
 			: "Output"), sizeof(info->name) - 1);
 	}
 	info->flags = index == gain_main_index(is_input) ? CLAP_AUDIO_PORT_IS_MAIN : 0;
-	info->channel_count = empty ? 0 : 2;
-	info->port_type = empty ? NULL : CLAP_PORT_STEREO;
+	const bool mono = layout != NULL && is_input && index == 1 && strcmp(layout, "mono-sidechain") == 0;
+	const bool huge = layout != NULL && is_input && index == 1 && strcmp(layout, "huge-sidechain") == 0;
+	info->channel_count = huge ? UINT32_MAX : (empty ? 0 : (mono ? 1 : 2));
+	info->port_type = empty ? NULL : (mono ? CLAP_PORT_MONO : CLAP_PORT_STEREO);
 	info->in_place_pair = CLAP_INVALID_ID;
 	return true;
 }
@@ -332,6 +392,15 @@ static bool gain_state_save(const clap_plugin_t* plugin, const clap_ostream_t* s
 	state.bypass = self->bypass;
 	state.frames_processed = self->frames_processed;
 	state.host_flushes = self->host_flushes;
+	/* CLAP_TEST_GAIN_HUGE_STATE: the plug-in asks the host to write more bytes than any blob can hold
+	   (SIZE_MAX - 8) and then IGNORES the answer, reporting success anyway - exactly the plug-in the host
+	   must not believe. A host that casts the uint64 size to a signed qsizetype appends strlen() of the
+	   buffer instead and still returns "success": the saved project gets a truncated blob. */
+	if (getenv("CLAP_TEST_GAIN_HUGE_STATE") != NULL)
+	{
+		(void)stream->write(stream, &state, (uint64_t)-1 - 8);
+		return true;
+	}
 	return stream->write(stream, &state, sizeof(state)) == (int64_t)sizeof(state);
 }
 
@@ -422,16 +491,28 @@ static void gain_on_timer(const clap_plugin_t* plugin, clap_id timer_id)
 
 /* ------------------------------------------------------------------ gui --- */
 
+/* Q050-490: x11, win32 and cocoa, embedded, as a real cross-platform editor offers;
+   CLAP_TEST_GAIN_GUI_API names the only api it takes instead, so the host's refusal can be exercised. */
 static bool gui_is_api_supported(const clap_plugin_t* plugin, const char* api, bool is_floating)
 {
 	(void)plugin;
-	return strcmp(api, CLAP_WINDOW_API_X11) == 0 && !is_floating;
+	if (api == NULL || is_floating) { return false; }
+	const char* only = getenv("CLAP_TEST_GAIN_GUI_API");
+	if (only != NULL) { return strcmp(api, only) == 0; }
+	return strcmp(api, CLAP_WINDOW_API_X11) == 0 || strcmp(api, CLAP_WINDOW_API_WIN32) == 0
+		|| strcmp(api, CLAP_WINDOW_API_COCOA) == 0;
 }
 
 static bool gui_get_preferred_api(const clap_plugin_t* plugin, const char** api, bool* is_floating)
 {
 	(void)plugin;
+#if defined(_WIN32)
+	*api = CLAP_WINDOW_API_WIN32;
+#elif defined(__APPLE__)
+	*api = CLAP_WINDOW_API_COCOA;
+#else
 	*api = CLAP_WINDOW_API_X11;
+#endif
 	*is_floating = false;
 	return true;
 }
@@ -441,6 +522,11 @@ static bool gui_create(const clap_plugin_t* plugin, const char* api, bool is_flo
 	gain_plugin_t* self = (gain_plugin_t*)plugin->plugin_data;
 	if (!gui_is_api_supported(plugin, api, is_floating) || self->gui_created) { return false; }
 	self->gui_created = true;
+	self->gui_api = strcmp(api, CLAP_WINDOW_API_WIN32) == 0 ? CLAP_WINDOW_API_WIN32
+		: strcmp(api, CLAP_WINDOW_API_COCOA) == 0 ? CLAP_WINDOW_API_COCOA : CLAP_WINDOW_API_X11;
+	/* No set_scale is a scale of 1 (a cocoa host never calls it). A test can require the host to
+	   call set_scale with one exact factor before it accepts the parent. */
+	self->gui_scale_finite = getenv("CLAP_TEST_GAIN_EXPECT_SCALE") == NULL;
 	self->gui_width = 400;
 	self->gui_height = 300;
 	return true;
@@ -457,7 +543,15 @@ static void gui_destroy(const clap_plugin_t* plugin)
 static bool gui_set_scale(const clap_plugin_t* plugin, double scale)
 {
 	gain_plugin_t* self = (gain_plugin_t*)plugin->plugin_data;
-	self->gui_scale_finite = isfinite(scale);
+	/* Q050-490: "cocoa uses logical size, don't call set_scale" (clap/ext/gui.h). A host that does
+	   anyway is refused the parent, as a non-finite scale is. */
+	if (self->gui_api == CLAP_WINDOW_API_COCOA)
+	{
+		self->gui_scale_finite = false;
+		return false;
+	}
+	const char* expected = getenv("CLAP_TEST_GAIN_EXPECT_SCALE");
+	self->gui_scale_finite = isfinite(scale) && (expected == NULL || scale == strtod(expected, NULL));
 	return true;
 }
 
@@ -489,21 +583,42 @@ static bool gui_adjust_size(const clap_plugin_t* plugin, uint32_t* width, uint32
 	return true;
 }
 
+/* CLAP_TEST_GAIN_RESIZE_LOG=<file>: one line per resize event ("set_size WxH ok|refused" for the host's
+   set_size, "request WxH 1|0" for the plug-in's own request_resize and what the host answered). The file is
+   opened and closed for each line, so a test can read it whenever it likes. */
+static void resize_log(const char* event, uint32_t width, uint32_t height, const char* result)
+{
+	const char* path = getenv("CLAP_TEST_GAIN_RESIZE_LOG");
+	if (path == NULL) { return; }
+	FILE* file = fopen(path, "a");
+	if (file == NULL) { return; }
+	fprintf(file, "%s %ux%u %s\n", event, (unsigned)width, (unsigned)height, result);
+	fclose(file);
+}
+
 static bool gui_set_size(const clap_plugin_t* plugin, uint32_t width, uint32_t height)
 {
 	gain_plugin_t* self = (gain_plugin_t*)plugin->plugin_data;
-	if (!self->gui_created || width < 100 || height < 80) { return false; }
-	self->gui_width = width;
-	self->gui_height = height;
-	return true;
+	if (!self->gui_created) { return false; }
+	const bool accepted = width >= 100 && height >= 80;
+	resize_log("set_size", width, height, accepted ? "ok" : "refused");
+	if (accepted)
+	{
+		self->gui_width = width;
+		self->gui_height = height;
+	}
+	return accepted;
 }
 
 static bool gui_set_parent(const clap_plugin_t* plugin, const clap_window_t* window)
 {
 	gain_plugin_t* self = (gain_plugin_t*)plugin->plugin_data;
-	if (!self->gui_created || !self->gui_scale_finite || window == NULL ||
-		strcmp(window->api, CLAP_WINDOW_API_X11) != 0) { return false; }
-	self->gui_parent = (uint64_t)window->x11;
+	if (!self->gui_created || !self->gui_scale_finite || window == NULL || window->api == NULL ||
+		strcmp(window->api, self->gui_api) != 0) { return false; }
+	/* The handle is read from the union member of the api the editor was created for. */
+	if (self->gui_api == CLAP_WINDOW_API_WIN32) { self->gui_parent = (uint64_t)(uintptr_t)window->win32; }
+	else if (self->gui_api == CLAP_WINDOW_API_COCOA) { self->gui_parent = (uint64_t)(uintptr_t)window->cocoa; }
+	else { self->gui_parent = (uint64_t)window->x11; }
 	return self->gui_parent != 0;
 }
 
@@ -520,6 +635,9 @@ static bool gui_show(const clap_plugin_t* plugin)
 {
 	gain_plugin_t* self = (gain_plugin_t*)plugin->plugin_data;
 	self->gui_visible = self->gui_created && self->gui_parent != 0;
+	/* CLAP_TEST_GAIN_REQUEST_RESIZE (or _SEQUENCE): once shown, the editor asks for a new size from the main thread. */
+	const bool resizes = getenv("CLAP_TEST_GAIN_REQUEST_RESIZE") != NULL || getenv("CLAP_TEST_GAIN_REQUEST_RESIZE_SEQUENCE") != NULL;
+	if (self->gui_visible && resizes) { self->host->request_callback(self->host); }
 	return self->gui_visible;
 }
 
@@ -551,10 +669,34 @@ static const clap_plugin_timer_support_t s_timer = {
 	.on_timer = gain_on_timer,
 };
 
+/* cluster new-p15-291: CLAP_TEST_GAIN_RESTART_ON_ACTIVATE, with CLAP_TEST_GAIN_LAYOUT naming a different
+   port layout than the one this instance last announced: from ACTIVATE(), announce it the CLAP way - a list
+   rescan and a restart, which only a deactivated plug-in may act on - once per layout. This is the plug-in
+   that reconfigures itself while the host is activating it, the case where a host that clears its pending
+   restart after activate() loses the re-read and keeps the old channel counts. */
+static void gain_announce_layout(gain_plugin_t* self)
+{
+	if (getenv("CLAP_TEST_GAIN_RESTART_ON_ACTIVATE") == NULL) { return; }
+	const uint32_t inputs = gain_audio_ports_count(&self->plugin, true);
+	const uint32_t outputs = gain_audio_ports_count(&self->plugin, false);
+	if (inputs == self->announced_input_ports && outputs == self->announced_output_ports) { return; }
+	self->announced_input_ports = inputs;
+	self->announced_output_ports = outputs;
+	const clap_host_audio_ports_t* host_ports =
+		(const clap_host_audio_ports_t*)self->host->get_extension(self->host, CLAP_EXT_AUDIO_PORTS);
+	if (host_ports != NULL && host_ports->rescan != NULL)
+	{
+		host_ports->rescan(self->host, CLAP_AUDIO_PORTS_RESCAN_LIST);
+	}
+	self->host->request_restart(self->host);
+}
+
 static bool gain_activate(const clap_plugin_t* plugin, double sample_rate, uint32_t min_frames_count,
 	uint32_t max_frames_count)
 {
 	gain_plugin_t* self = (gain_plugin_t*)plugin->plugin_data;
+	/* cluster new-p17-248: CLAP_TEST_GAIN_REFUSE_ACTIVATE makes activate() refuse, so a host's prepare fails after a good load. */
+	if (getenv("CLAP_TEST_GAIN_REFUSE_ACTIVATE") != NULL) { return false; }
 	(void)sample_rate;
 	(void)min_frames_count;
 	/* The host tells the plug-in the largest block it will ever be asked for.
@@ -571,11 +713,13 @@ static bool gain_activate(const clap_plugin_t* plugin, double sample_rate, uint3
 	self->host_flushes = 0;
 	self->in_process = 0;
 	self->return_pending = 0;
+	self->latency_reported = false;
 	if (getenv("CLAP_TEST_GAIN_MAIN_THREAD") != NULL || getenv("CLAP_TEST_GAIN_RESCAN") != NULL
 		|| getenv("CLAP_TEST_GAIN_REQUEST_FLUSH") != NULL || getenv("CLAP_TEST_GAIN_CLOSE_GUI") != NULL)
 	{
 		self->host->request_callback(self->host);
 	}
+	gain_announce_layout(self);
 	return true;
 }
 
@@ -640,6 +784,7 @@ static clap_process_status gain_process(const clap_plugin_t* plugin, const clap_
 
 	/* The host delivers parameter changes through the event list. */
 	self->params->flush(plugin, process->in_events, process->out_events);
+	clap_test_report_gesture(process->out_events, PARAM_GAIN, &self->gain, &self->gesture_seen);
 
 	/* CLAP_TEST_GAIN_REQUEST_FLUSH: the value the plug-in changed on the main thread goes back to the host
 	   through this process() call's output events - the plug-in's own update, not a flush the host makes. */
@@ -700,6 +845,16 @@ static clap_process_status gain_process(const clap_plugin_t* plugin, const clap_
 		self->recorded[self->recorded_count] = frames;
 		self->recorded_count += 1;
 	}
+	/* cluster new-p16-320: the plug-in announces that its latency changed - clap_host_latency.changed(),
+	   the plug-in's own notification - once per activation. Reported from process() so the host's answer
+	   is exercised on a thread that is not the host's control thread. */
+	if (!self->latency_reported && getenv("CLAP_TEST_GAIN_LATENCY_REPORT") != NULL)
+	{
+		const clap_host_latency_t* latency =
+			(const clap_host_latency_t*)self->host->get_extension(self->host, CLAP_EXT_LATENCY);
+		if (latency != NULL && latency->changed != NULL) { latency->changed(self->host); }
+		self->latency_reported = true;
+	}
 	self->in_process = 0;
 	return CLAP_PROCESS_CONTINUE;
 }
@@ -736,9 +891,126 @@ static void gain_request_rescan(gain_plugin_t* self, const char* kind)
 	}
 }
 
+typedef struct resize_call
+{
+	const clap_host_t* host;
+	const clap_host_gui_t* gui;
+	uint32_t width;
+	uint32_t height;
+	bool granted;
+} resize_call_t;
+
+#ifdef _WIN32
+static DWORD WINAPI resize_thread_main(LPVOID arg)
+{
+	resize_call_t* call = (resize_call_t*)arg;
+	call->granted = call->gui->request_resize(call->host, call->width, call->height);
+	return 0;
+}
+
+static bool request_resize_from_thread(const clap_host_t* host, const clap_host_gui_t* gui, uint32_t width, uint32_t height)
+{
+	resize_call_t call = {host, gui, width, height, false};
+	HANDLE thread = CreateThread(NULL, 0, resize_thread_main, &call, 0, NULL);
+	if (thread == NULL) { return false; }
+	WaitForSingleObject(thread, INFINITE);
+	CloseHandle(thread);
+	return call.granted;
+}
+#else
+static void* resize_thread_main(void* arg)
+{
+	resize_call_t* call = (resize_call_t*)arg;
+	call->granted = call->gui->request_resize(call->host, call->width, call->height);
+	return NULL;
+}
+
+static bool request_resize_from_thread(const clap_host_t* host, const clap_host_gui_t* gui, uint32_t width, uint32_t height)
+{
+	resize_call_t call = {host, gui, width, height, false};
+	pthread_t thread;
+	if (pthread_create(&thread, NULL, resize_thread_main, &call) != 0) { return false; }
+	pthread_join(thread, NULL);
+	return call.granted;
+}
+#endif
+
+/* The plug-in's side of a request_resize, from the thread that made it (after the call returned; a request
+   thread is joined first, so nothing races): log what the host answered and, with CLAP_TEST_GAIN_ADOPT_ON_ACK,
+   take the requested size as the plug-in's own when the host said yes - as a real plug-in does. */
+static void gain_resize_answered(gain_plugin_t* self, uint32_t width, uint32_t height, bool granted)
+{
+	resize_log("request", width, height, granted ? "1" : "0");
+	if (granted && getenv("CLAP_TEST_GAIN_ADOPT_ON_ACK") != NULL)
+	{
+		self->gui_width = width;
+		self->gui_height = height;
+	}
+}
+
+static void gain_request_resize(gain_plugin_t* self, const clap_host_gui_t* gui, uint32_t width, uint32_t height,
+	bool from_thread)
+{
+	const bool granted = from_thread ? request_resize_from_thread(self->host, gui, width, height)
+									 : gui->request_resize(self->host, width, height);
+	gain_resize_answered(self, width, height, granted);
+}
+
+/* CLAP_TEST_GAIN_REQUEST_RESIZE="<w>x<h>": one request; CLAP_TEST_GAIN_REQUEST_RESIZE_THREAD makes it from a
+   thread of its own (request_resize is [thread-safe]; the thread is joined before this returns). */
+static void gain_single_resize(gain_plugin_t* self, const char* resize)
+{
+	char* end = NULL;
+	const uint32_t width = (uint32_t)strtoul(resize, &end, 10);
+	const uint32_t height = *end == 'x' ? (uint32_t)strtoul(end + 1, NULL, 10) : 0u;
+	const clap_host_gui_t* gui = (const clap_host_gui_t*)self->host->get_extension(self->host, CLAP_EXT_GUI);
+	if (gui == NULL) { return; }
+	gain_request_resize(self, gui, width, height, getenv("CLAP_TEST_GAIN_REQUEST_RESIZE_THREAD") != NULL);
+}
+
+/* One step of CLAP_TEST_GAIN_REQUEST_RESIZE_SEQUENCE ("T:<w>x<h>" from another thread, "M:<w>x<h>" on the
+   calling one); returns where the next step starts, NULL for a step that is not one. */
+static const char* gain_parse_resize_step(const char* step, bool* from_thread, uint32_t* width, uint32_t* height)
+{
+	if ((step[0] != 'T' && step[0] != 'M') || step[1] != ':') { return NULL; }
+	*from_thread = step[0] == 'T';
+	char* end = NULL;
+	*width = (uint32_t)strtoul(step + 2, &end, 10);
+	*height = *end == 'x' ? (uint32_t)strtoul(end + 1, &end, 10) : 0u;
+	return *end == ',' ? end + 1 : end;
+}
+
+static void gain_resize_sequence(gain_plugin_t* self, const char* sequence)
+{
+	const clap_host_gui_t* gui = (const clap_host_gui_t*)self->host->get_extension(self->host, CLAP_EXT_GUI);
+	const char* cursor = sequence;
+	while (gui != NULL && cursor != NULL && *cursor != '\0')
+	{
+		bool from_thread = false;
+		uint32_t width = 0;
+		uint32_t height = 0;
+		cursor = gain_parse_resize_step(cursor, &from_thread, &width, &height);
+		if (cursor != NULL) { gain_request_resize(self, gui, width, height, from_thread); }
+	}
+}
+
+/* Q050-490: the plug-in resizes its OWN editor (a resize handle in the editor) through clap.gui's
+   request_resize; the host grants it with set_size. The sequence, when set, replaces the single request.
+   True when one of the two is set (and the editor exists): nothing else is done on that call. */
+static bool gain_resize_from_env(gain_plugin_t* self)
+{
+	const char* sequence = getenv("CLAP_TEST_GAIN_REQUEST_RESIZE_SEQUENCE");
+	const char* resize = getenv("CLAP_TEST_GAIN_REQUEST_RESIZE");
+	if ((sequence == NULL && resize == NULL) || !self->gui_created) { return false; }
+	if (sequence != NULL) { gain_resize_sequence(self, sequence); }
+	else { gain_single_resize(self, resize); }
+	return true;
+}
+
 static void gain_on_main_thread(const clap_plugin_t* plugin)
 {
 	gain_plugin_t* self = (gain_plugin_t*)plugin->plugin_data;
+	if (gain_resize_from_env(self)) { return; }
 	/* CLAP_TEST_GAIN_CLOSE_GUI: the plug-in closes its OWN editor from the editor's side, the way a
 	   plug-in with a close button does - "hide" leaves the GUI alive, "destroy" takes it down and says
 	   so with was_destroyed. The host must reopen it correctly afterwards. */
@@ -817,6 +1089,10 @@ static const clap_plugin_t* gain_factory_create_plugin(const clap_plugin_factory
 	self->bypass = 0.0;
 	self->drive = 2.0;
 	self->tone = 0.5;
+	/* cluster new-p15-291: the layout the host is about to read is the one this instance starts with, so
+	   only a layout that CHANGES from here is announced from activate() (gain_announce_layout). */
+	self->announced_input_ports = gain_audio_ports_count(&self->plugin, true);
+	self->announced_output_ports = gain_audio_ports_count(&self->plugin, false);
 	return &self->plugin;
 }
 
@@ -828,10 +1104,36 @@ static const clap_plugin_factory_t s_factory = {
 
 /* ---------------------------------------------------------------- entry --- */
 
+/* cluster 5542: the host hands clap_entry.init() the module path, and CLAP's
+   contract says those bytes are UTF-8. This keeps the bytes of the last init()
+   so a test can assert the ENCODING the host chose -- which is invisible in a
+   path that merely loads, because on POSIX the local encoding and UTF-8 agree
+   for an ordinary name and disagree only on a Windows ANSI code page. A longer
+   path is truncated rather than written past the buffer; no test path is close. */
+#define TEST_PLUGIN_ENTRY_PATH_MAX 1024
+static char s_entry_path[TEST_PLUGIN_ENTRY_PATH_MAX];
+
+CLAP_EXPORT const char* clap_test_entry_path(void);
+
 static bool gain_entry_init(const char* plugin_path)
 {
-	(void)plugin_path;
+	s_entry_path[0] = '\0';
+	if (plugin_path != NULL)
+	{
+		size_t length = strlen(plugin_path);
+		if (length >= TEST_PLUGIN_ENTRY_PATH_MAX) { length = TEST_PLUGIN_ENTRY_PATH_MAX - 1; }
+		memcpy(s_entry_path, plugin_path, length);
+		s_entry_path[length] = '\0';
+	}
 	return true;
+}
+
+/* The bytes of the last init() path (empty before the first one). A test reads it
+   through the module's symbol table: it is the plug-in's own witness of what init()
+   RECEIVED, not the host's record of what it meant to send. */
+const char* clap_test_entry_path(void)
+{
+	return s_entry_path;
 }
 
 static void gain_entry_deinit(void) {}

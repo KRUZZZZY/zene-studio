@@ -27,11 +27,17 @@
  *  leaves no window; an open window is sized to the view plus the host header above it; opening again raises it
  *  instead of attaching twice; closing from the window manager or from the editor detaches exactly once. The host
  *  header's buttons (Bypass, A/B, presets) run plugin.* commands on the device the window shows. Also the "Show
- *  plugin editor" button of a generated control view, and the owner address of a chain. */
+ *  plugin editor" button of a generated control view, and the owner address of a chain. Q050-490: that button against
+ *  the in-tree CLAP effect fixture - its editor opens in this platform's window, or the refusal names the window. */
 
 #include <QtTest>
 
+#include <limits>
+
 #include <QApplication>
+#include <QDir>
+#include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
 #include <QTemporaryDir>
@@ -39,10 +45,12 @@
 
 #include "CommandForm.h"
 #include "CommandListDialog.h"
+#include "ConfigManager.h"
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
 #include "Effect.h"
 #include "EffectChain.h"
+#include "EffectControls.h"
 #include "Engine.h"
 #include "GuiApplication.h"
 #include "GuiTestApplication.h"
@@ -50,6 +58,8 @@
 #include "InstrumentTrack.h"
 #include "Mixer.h"
 #include "PluginNativeEditor.h"
+#include "PluginWindowSystem.h"
+#include "PluginWindowPlatform.h"
 #include "Song.h"
 
 using namespace lmms;
@@ -129,6 +139,46 @@ struct EngineNotReady
 	~EngineNotReady() { ControlRegistry::setReady(true); }
 };
 
+//! An environment variable the fixture plug-in reads, set for one scope and cleared even when a check fails.
+struct FixtureEnv
+{
+	FixtureEnv(const char* name, const char* value) : m_name(name) { qputenv(m_name, value); }
+	~FixtureEnv() { qunsetenv(m_name); }
+	const char* m_name;
+};
+
+//! The height the host header takes above the plug-in's view in an editor window (0 with no header).
+int hostHeaderHeight(const QWidget* window)
+{
+	const auto* header = window->findChild<QWidget*>(QStringLiteral("pluginHostHeader"));
+	return header != nullptr ? header->sizeHint().height() : 0;
+}
+
+//! The product's window.screenshot of the editor window (window=active), else the window's own grab() when this
+//! platform keeps no active window; the PNG goes to @a path (absolute), where the evidence is kept.
+bool captureEditorWindow(QWidget* window, const QString& path)
+{
+	window->activateWindow();
+	QCoreApplication::processEvents();
+	if (QApplication::activeWindow() == window)
+	{
+		const ControlResult taken = run(QStringLiteral("window.screenshot"),
+			{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("active")}});
+		if (taken.ok && QSize(taken.result.value(QStringLiteral("width")).toInt(), taken.result.value(QStringLiteral("height")).toInt()) == window->size())
+		{
+			return true;
+		}
+	}
+	return window->grab().save(path, "PNG");
+}
+
+//! Where the editor window's screenshots go: PLUGIN_EDITOR_SHOT_DIR when set (kept as evidence), else @a fallback.
+QString shotPath(const QString& fallback, const QString& name)
+{
+	const QString dir = qEnvironmentVariable("PLUGIN_EDITOR_SHOT_DIR", fallback);
+	return QDir(dir).absoluteFilePath(name);
+}
+
 } // namespace
 
 class PluginNativeEditorTest : public QObject
@@ -169,6 +219,28 @@ private slots:
 		PluginNativeEditor noHooks;
 		QVERIFY(!noHooks.open({}, QStringLiteral("No hooks"), &error));  // a format that cannot even attach
 		QVERIFY(!noHooks.isOpen());
+	}
+
+	//! Q050-502: on Qt's native wayland platform no format is handed a window id (it is not an X11 window): the
+	//! open refuses with the reason before a window exists, and the real platform's open is untouched.
+	void onNativeWaylandNoViewIsHandedAWindowId()
+	{
+		Calls calls;
+		PluginNativeEditor editor;
+		QString error;
+		pluginwindow::setPlatformForTesting(QStringLiteral("wayland"), pluginwindow::Decision{pluginwindow::Choice::NoXWayland, {}});
+		const bool opened = editor.open(hooksFor(&calls, 100, 100), QStringLiteral("Wayland"), &error);
+		const bool windowShown = editorWindow(QStringLiteral("Wayland")) != nullptr;
+		pluginwindow::setPlatformForTesting({}, {});
+		QVERIFY(!opened);
+		QVERIFY2(error.contains(QStringLiteral("no XWayland")), qPrintable(error));
+		QVERIFY(calls.parent == nullptr);  // the plug-in was never handed the id
+		QVERIFY(!windowShown);
+		QVERIFY(!editor.isOpen());
+
+		QVERIFY2(editor.open(hooksFor(&calls, 100, 100), QStringLiteral("Wayland"), &error), qPrintable(error));
+		QCOMPARE(calls.attached, 1);
+		editor.close();
 	}
 
 	void anOpenWindowIsSizedToTheViewAndOpeningAgainRaisesIt()
@@ -374,6 +446,98 @@ private slots:
 		delete instrumentBox;
 	}
 
+	/*! Q050-490 through the GUI, against the real CLAP host and fixture: clicking "Show plugin editor" opens the
+	 *  fixture's editor in this platform's window (x11 here, win32 / cocoa on those jobs); restricted to another
+	 *  platform's window API, the same click is refused and the line under the button names this platform and its
+	 *  CLAP window API, with no editor and no window left. */
+	void theShowEditorButtonOpensOnThisPlatformOrNamesTheWindow()
+	{
+		Effect* effect = clapFixtureEffect();
+		if (effect == nullptr) { QSKIP("this build has no CLAP effect fixture, or no clapeffect module to host it"); }
+		const bool headless = ControlRegistry::instance()->isHeadless();
+		ControlRegistry::instance()->setHeadless(false);  // the offscreen platform is a display
+		const EditorClick native = clickShowEditor(effect);
+
+		const PluginWindowSystem system = currentPluginWindowSystem();
+		const char* api = system == PluginWindowSystem::Win32 ? "win32" : system == PluginWindowSystem::Cocoa ? "cocoa" : "x11";
+		qputenv("CLAP_TEST_GAIN_GUI_API", system == PluginWindowSystem::Win32 ? "x11" : "win32");
+		const EditorClick elsewhere = clickShowEditor(effect);
+		qunsetenv("CLAP_TEST_GAIN_GUI_API");
+		ControlRegistry::instance()->setHeadless(headless);
+
+		QVERIFY2(native.opened && native.windowShown, qPrintable(QStringLiteral("refused: %1").arg(native.reason)));
+		QVERIFY2(!elsewhere.opened && !elsewhere.windowShown, "an editor that cannot embed here opened or left a window");
+		const QString expected = QStringLiteral("cannot embed on %1 (CLAP window API %2)").arg(pluginWindowSystemName(system),
+			QLatin1String(api));
+		QVERIFY2(elsewhere.reasonShown && elsewhere.reason.contains(expected), qPrintable(elsewhere.reason));
+	}
+
+	/*! Cluster 5540: the plug-in asks (clap.gui request_resize, from its main-thread callback) for 800x600. The host
+	 *  window that embeds the editor follows - before, only the plug-in's own set_size ran and the window stayed at
+	 *  its old size and clipped the editor. The fixture's main-thread call is driven through the controls' own poll(). */
+	void aPluginsResizeRequestResizesTheEditorWindow()
+	{
+		Effect* effect = clapFixtureEffect();
+		QVERIFY2(effect != nullptr, "the CLAP effect fixture is not built or not hosted by this build");
+		const FixtureEnv request("CLAP_TEST_GAIN_REQUEST_RESIZE", "800x600");
+		QString error;
+		QVERIFY2(effect->openNativeEditor(&error), qPrintable(error));
+		QWidget* window = editorWindow(effect->displayName());
+		QVERIFY(window != nullptr);
+		QVERIFY(window->width() < 800);
+		QVERIFY(window->height() < 600 + hostHeaderHeight(window));
+		QVERIFY(captureEditorWindow(window, shotPath(m_home.path(), QStringLiteral("editor-before-resize.png"))));
+
+		QVERIFY(QMetaObject::invokeMethod(effect->controls(), "poll", Qt::DirectConnection));
+
+		QCOMPARE(window->width(), 800);
+		QCOMPARE(window->height(), 600 + hostHeaderHeight(window));
+		QVERIFY(captureEditorWindow(window, shotPath(m_home.path(), QStringLiteral("editor-after-resize.png"))));
+		effect->closeNativeEditor();
+	}
+
+	/*! Cluster 5540: a request the window cannot hold - its view plus the host header above it - is refused with the
+	 *  window and the plug-in left as they were. 16777215 is the tallest a widget can be: the view alone fits, the
+	 *  view and the header do not. The refusal reaches the plug-in as a revert (the host puts its size back). */
+	void aPluginsResizeRequestTheWindowCannotHoldIsRefused()
+	{
+		Effect* effect = clapFixtureEffect();
+		QVERIFY2(effect != nullptr, "the CLAP effect fixture is not built or not hosted by this build");
+		const FixtureEnv request("CLAP_TEST_GAIN_REQUEST_RESIZE", "800x16777215");
+		QString error;
+		QVERIFY2(effect->openNativeEditor(&error), qPrintable(error));
+		QWidget* window = editorWindow(effect->displayName());
+		QVERIFY(window != nullptr && hostHeaderHeight(window) > 0);
+		const QSize before = window->size();
+
+		QVERIFY(QMetaObject::invokeMethod(effect->controls(), "poll", Qt::DirectConnection));
+
+		QCOMPARE(window->size(), before);
+		effect->closeNativeEditor();
+	}
+
+	/*! Cluster 5540: clap.gui sizes are physical pixels on X11 and Windows and logical points on Cocoa, while a
+	 *  widget's are device-independent: 800x600 at a device pixel ratio of 2 is a 400x300 view, not a 1600x1200 one. */
+	void aResizeRequestIsConvertedFromPhysicalPixels()
+	{
+		Calls calls;
+		PluginNativeEditor editor;
+		QString error;
+		QVERIFY(editor.open(hooksFor(&calls, 320, 200), QStringLiteral("Scaled editor"), &error));
+		QWidget* window = editorWindow(QStringLiteral("Scaled editor"));
+		QVERIFY(window != nullptr && editor.resizeViewAt(800, 600, 2.0));
+#ifdef Q_OS_MACOS
+		QCOMPARE(window->size(), QSize(800, 600));
+#else
+		QCOMPARE(window->size(), QSize(400, 300));
+#endif
+		QVERIFY(!editor.resizeViewAt(16777216, 600, 1.0));  // not a width a widget can have
+		editor.close();
+		QCOMPARE(PluginNativeEditor::logicalLength(801, 1.5, false), 534);
+		QCOMPARE(PluginNativeEditor::logicalLength(800, 2.0, true), 800);  // cocoa: already logical
+		QCOMPARE(PluginNativeEditor::logicalLength(std::numeric_limits<int>::max(), 0.5, false), 0);
+	}
+
 	void aChainIsAddressedByTheTrackOrChannelThatOwnsIt()
 	{
 		QCOMPARE(targetIdOfChain(&Engine::mixer()->mixerChannel(1)->m_fxChain), control::channelIdOf(Engine::mixer()->mixerChannel(1)));
@@ -384,6 +548,56 @@ private slots:
 	}
 
 private:
+	//! What one click of an effect's "Show plugin editor" did; the editor is closed again afterwards.
+	struct EditorClick
+	{
+		bool opened = false;
+		bool windowShown = false;
+		bool reasonShown = false;
+		QString reason;
+	};
+
+	EditorClick clickShowEditor(Effect* effect)
+	{
+		QWidget* box = makeNativeEditorButton(effect, nullptr);
+		box->show();
+		box->findChild<QToolButton*>()->click();
+		EditorClick click;
+		click.opened = effect->nativeEditorOpen();
+		const QWidget* window = editorWindow(effect->displayName());
+		click.windowShown = window != nullptr && window->isVisible();
+		const QLabel* reason = box->findChild<QLabel*>();
+		click.reasonShown = reason->isVisible();
+		click.reason = reason->text();
+		effect->closeNativeEditor();
+		delete box;
+		return click;
+	}
+
+	//! Q050-490: the in-tree CLAP gain fixture, found by plugin.list and loaded by plugin.load onto a new track.
+	Effect* clapFixtureEffect()
+	{
+#ifdef CLAP_TEST_EFFECT_DIR
+		if (!QFileInfo::exists(QStringLiteral(CLAP_TEST_EFFECT_DIR))) { return nullptr; }
+		ConfigManager::inst()->setVSTDir(QStringLiteral(CLAP_TEST_EFFECT_DIR));
+		const ControlResult listed = run(QStringLiteral("plugin.list"), {{QStringLiteral("format"), QStringLiteral("clap")}});
+		const QString name = QStringLiteral("LMMS CLAP Test Gain");
+		for (const QJsonValue& value : listed.result.value(QStringLiteral("devices")).toArray())
+		{
+			const QJsonObject entry = value.toObject();
+			if (entry.value(QStringLiteral("name")).toString() != name && entry.value(QStringLiteral("display_name")).toString() != name)
+			{
+				continue;
+			}
+			auto* track = dynamic_cast<InstrumentTrack*>(newTrack());
+			const ControlResult loaded = run(QStringLiteral("plugin.load"), {{QStringLiteral("target"), control::trackIdOf(track)},
+				{QStringLiteral("device"), entry.value(QStringLiteral("id")).toString()}});
+			return loaded.ok ? track->audioBusHandle()->effects()->effects().back() : nullptr;
+		}
+#endif
+		return nullptr;
+	}
+
 	Effect* amplifier()
 	{
 		EffectChain& chain = Engine::mixer()->mixerChannel(1)->m_fxChain;

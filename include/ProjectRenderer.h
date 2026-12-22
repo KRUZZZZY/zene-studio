@@ -84,6 +84,13 @@ public:
 	//! Puts the counter back to zero, so a caller can bracket one measurement.
 	static void resetRenderCount();
 
+	//! Renders started by THIS instance: run() increments it once, on the
+	//! render thread, alongside the process-wide counter above. Read after
+	//! finished(); 0 when run() never ran (a renderer that was not ready).
+	//! This is the per-instance attribution the process-wide counter cannot
+	//! give: which renders belonged to one caller, not to the process.
+	int runCount() const { return m_renderRunCount.load(std::memory_order_relaxed); }
+
 	bool isReady() const
 	{
 		return m_fileDev != nullptr;
@@ -157,16 +164,21 @@ private:
 	std::atomic<bool> m_abort;  //!< set by abortProcessing() on another thread; volatile is not a synchronisation
 	//! Set in run() when a write or the finalisation failed; read via hasWriteError() after finished().
 	std::atomic<bool> m_writeFailed{false};
+	//! Incremented once in run(), on the render thread, next to the process-wide
+	//! counter; read via runCount() after finished(). Plain relaxed atomic: no
+	//! allocation, lock or logging is added to the render path.
+	std::atomic<int> m_renderRunCount{0};
 
-	/*! The selection that was in force before this renderer published its own
-	 *  (see ProjectRenderer.cpp): restored by ~ProjectRenderer(), so a render's
-	 *  dither/SRC choice never leaks into the next one - including when the
-	 *  render aborts or the file device could not be created. Declared after
-	 *  m_progress/m_abort so the initialiser order in the constructor matches
-	 *  the declaration order (-Werror=reorder).
+	/*! This render's publication of its dither/SRC choice (cluster 5239):
+	 *  retired by ~ProjectRenderer(), which puts the newest renderer that is
+	 *  still alive back in force - or, when this was the last one, the selection
+	 *  that was in force before the first renderer published. So a render's
+	 *  choice never leaks into the next one, and an older renderer's destruction
+	 *  cannot overwrite a newer one's. Declared after m_progress/m_abort so the
+	 *  initialiser order in the constructor matches the declaration order
+	 *  (-Werror=reorder).
 	 */
-	DitherMode m_previousDither;
-	SrcQuality m_previousSrcQuality;
+	ExportRenderSettings::RenderSelection m_renderSelection;
 
 	//! 0.5.0 F7 (MX-060): the surround export. Default-initialised, so the initialiser list is unchanged.
 	QString m_refusal;

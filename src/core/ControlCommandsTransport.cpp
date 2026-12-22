@@ -25,16 +25,22 @@
 #include <QJsonObject>
 
 #include "ControlEdit.h"
+#include <algorithm>
+
 #include "ControlRegistry.h"
+#include "ControlTransportFrame.h"
 
 #include "ControlReversibility.h"
+#include "ControlTrackRole.h"
 #include "ControlVocabulary.h"
 #include "Engine.h"
 #include "SampleTrack.h"
 #include "InputMonitor.h"
+#include "MidiTakeRecorder.h"
 #include "Song.h"
 #include "Track.h"
 #include "TrackFolder.h"
+#include "EditLocks.h"
 
 namespace lmms
 {
@@ -57,20 +63,7 @@ void setTransportPosition(Song* song, tick_t ticks)
 
 QString trackTypeName(Track::Type type)
 {
-	switch (type)
-	{
-		case Track::Type::Instrument: return QStringLiteral("instrument");
-		case Track::Type::Pattern: return QStringLiteral("pattern");
-		case Track::Type::Sample: return QStringLiteral("sample");
-		case Track::Type::Event: return QStringLiteral("event");
-		case Track::Type::Video: return QStringLiteral("video");
-		case Track::Type::Automation: return QStringLiteral("automation");
-		case Track::Type::HiddenAutomation: return QStringLiteral("hidden_automation");
-		// A folder track (owner items 3+20+21).
-		case Track::Type::Folder: return QStringLiteral("folder");
-		case Track::Type::Count: break;
-	}
-	return QStringLiteral("unknown");
+	return control::trackTypeNameOf(type);
 }
 
 QJsonObject trackState(Track* track, int index)
@@ -82,6 +75,8 @@ QJsonObject trackState(Track* track, int index)
 	entry.insert(QStringLiteral("type"), trackTypeName(track->type()));
 	entry.insert(QStringLiteral("muted"), track->isMuted());
 	entry.insert(QStringLiteral("soloed"), track->isSolo());
+	control::insertSoloFields(&entry, track);  // Q050-521: solo reported apart from the mute
+	entry.insert(QStringLiteral("locked"), EditLocks::instance().trackLocked(track->id()));  // Rune W2 (track.set_locked)
 	// R2.1: the monitor mode, and - for an audio track that monitors - the frames its gate
 	// has passed, the engine's own reading of whether the input is being heard.
 	entry.insert(QStringLiteral("monitor"), monitorModeName(track->monitorMode()));
@@ -128,10 +123,35 @@ QJsonObject trackState(Track* track, int index)
 		entry.insert(QStringLiteral("collapsed"), folder->isCollapsed());
 		entry.insert(QStringLiteral("pinned"), folder->isPinned());
 	}
+	control::insertTrackRoleFields(&entry, track);  // Q050-283.2: role, and a neutral row's kept roles
 	return entry;
 }
 
 } // namespace
+
+double controlSubTickPosition(qint64 ticks, double frameOffset, double framesPerTick)
+{
+	if (!(framesPerTick > 0.0) || !(frameOffset > 0.0)) { return static_cast<double>(ticks); }
+	// Strictly below one tick: 1 - 2^-20 of a tick is far finer than any display.
+	constexpr double MaxFraction = 1.0 - 1.0 / 1048576.0;
+	return static_cast<double>(ticks) + std::min(frameOffset / framesPerTick, MaxFraction);
+}
+
+QJsonObject controlTransportFrame()
+{
+	Song* song = Engine::getSong();
+	// One published pair, not two fields read one after the other (Timeline::playHead).
+	const Timeline::PlayHead head = song->getTimeline().playHead();
+	const qint64 ticks = head.ticks;
+	QJsonObject frame;
+	frame.insert(QStringLiteral("playing"), song->isPlaying());
+	frame.insert(QStringLiteral("paused"), song->isPaused());
+	frame.insert(QStringLiteral("position_ticks"), ticks);
+	frame.insert(QStringLiteral("position"), controlSubTickPosition(ticks, head.frameOffset,
+		Engine::framesPerTick()));
+	frame.insert(QStringLiteral("tempo"), song->getTempo());
+	return frame;
+}
 
 void registerTransportCommands(ControlRegistry& registry)
 {
@@ -171,12 +191,16 @@ void registerTransportCommands(ControlRegistry& registry)
 			"armed for recording write, while it plays (Song::playAndRecord). Starting from a "
 			"stopped transport only: while the song is already playing the record mode cannot be "
 			"switched on mid-run, so this is refused, typed - stop first. transport.stop ends it. "
-			"Audio capture on a record route is armed per track (track.set_arm) and runs on its own.");
+			"Audio capture on a record route is armed per track (track.set_arm) and runs on its own. "
+			"Instrument tracks armed with track.set_midi_arm record the MIDI played into them alongside "
+			"(Q050-054.1): 'midi_tracks' lists them, and Stop leaves their takes in the arrangement through "
+			"record.midi_capture_commit - one MIDI clip per plain pass, a take lane per loop pass.");
 		cmd.requiresDecl = QStringList{QStringLiteral("device")};
 		cmd.argsSchema = objectSchema({});
 		cmd.resultSchema = objectSchema({
 			{QStringLiteral("playing"), booleanProperty()},
 			{QStringLiteral("recording"), booleanProperty()},
+			{QStringLiteral("midi_tracks"), arrayProperty()},
 		});
 		cmd.handler = [](const QJsonObject&) {
 			Song* song = Engine::getSong();
@@ -187,7 +211,8 @@ void registerTransportCommands(ControlRegistry& registry)
 			}
 			song->playAndRecord();
 			return ControlResult::success(QJsonObject{{QStringLiteral("playing"), song->isPlaying()},
-				{QStringLiteral("recording"), song->isRecording()}});
+				{QStringLiteral("recording"), song->isRecording()},
+				{QStringLiteral("midi_tracks"), MidiTakeRecorder::instance()->sessionTracks()}});
 		};
 		registry.registerCommand(cmd);
 	}
@@ -254,16 +279,25 @@ void registerTransportCommands(ControlRegistry& registry)
 			result.insert(QStringLiteral("position_ticks"), static_cast<qint64>(song->getPlayPos().getTicks()));
 			QJsonObject before;
 			before.insert(QStringLiteral("position_ticks"), previous);
-			QJsonObject inverse;
-			inverse.insert(QStringLiteral("op"), QStringLiteral("transport.seek"));
-			inverse.insert(QStringLiteral("args"), QJsonObject{{QStringLiteral("ticks"), previous}});
+			before.insert(QStringLiteral("song_position_ticks"), previousSong);
+			before.insert(QStringLiteral("stopped_position_ticks"), previousStopped);
 			QJsonObject transaction;
 			transaction.insert(QStringLiteral("before"), before);
-			transaction.insert(QStringLiteral("inverse"), inverse);
+			// A stopped seek moves BOTH the stopped timeline and the Song timeline
+			// (setTransportPosition above), so no single transport.seek replay can
+			// restore both prior positions when they differ: it sets both to the
+			// one tick it carries. The recorded action step restores each one
+			// separately, so the reported inverse is control.undo - the same
+			// shape ControlCommandsViewMemory.cpp reports for its list edits.
+			transaction.insert(QStringLiteral("inverse"),
+				QJsonObject{{QStringLiteral("op"), QStringLiteral("control.undo")},
+					{QStringLiteral("args"), QJsonObject()}});
 			transaction.insert(QStringLiteral("reversible"), true);
 			transaction.insert(QStringLiteral("mechanism"),
 				QStringLiteral("action checkpoint: the play head is not a JournallingObject, so the "
-					"recorded undo step calls Song::setPlayPos with the previous tick"));
+					"recorded undo step calls Song::setPlayPos with each previous tick (the stopped "
+					"and Song positions a stopped seek moved, or the position of the play mode the "
+					"seek ran in)"));
 			result.insert(QStringLiteral("__transaction"), transaction);
 			return ControlResult::success(result);
 		};
@@ -317,17 +351,14 @@ void registerTransportCommands(ControlRegistry& registry)
 			{QStringLiteral("playing"), QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")}}},
 			{QStringLiteral("paused"), QJsonObject{{QStringLiteral("type"), QStringLiteral("boolean")}}},
 			{QStringLiteral("position_ticks"), QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")}}},
+			// Q050-519: the play head between ticks - position_ticks plus the fraction of the tick played so far.
+			{QStringLiteral("position"), numberProperty()},
 			{QStringLiteral("tempo"), QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")}}},
 			{QStringLiteral("master_volume"), numberProperty()},
 		});
 		cmd.handler = [](const QJsonObject&) {
-			Song* song = Engine::getSong();
-			QJsonObject result;
-			result.insert(QStringLiteral("playing"), song->isPlaying());
-			result.insert(QStringLiteral("paused"), song->isPaused());
-			result.insert(QStringLiteral("position_ticks"), static_cast<qint64>(song->getPlayPos().getTicks()));
-			result.insert(QStringLiteral("tempo"), song->getTempo());
-			result.insert(QStringLiteral("master_volume"), song->masterVolume());
+			QJsonObject result = controlTransportFrame();
+			result.insert(QStringLiteral("master_volume"), Engine::getSong()->masterVolume());
 			return ControlResult::success(result);
 		};
 		registry.registerCommand(cmd);
@@ -369,14 +400,16 @@ void registerTransportCommands(ControlRegistry& registry)
 		cmd.verb = QStringLiteral("get_state");
 		cmd.description = QStringLiteral("One track addressed by its trk-<n> id: the number the track "
 			"was given at creation, which it keeps until it is deleted. A malformed id is "
-			"invalid_args; a well-formed id naming no live track is not_found. Addressing is scoped "
-			"to the SONG container, so a track inside a nested container is not reachable by id.");
+			"invalid_args; a well-formed id naming no live track is not_found. The id names a song track "
+			"or one of the Pattern Editor's own tracks (pattern.get_state lists those); `container` says "
+			"which ('song' or 'pattern_editor') and `index` is the row in that container.");
 		cmd.argsSchema = objectSchema(
 			{{QStringLiteral("track"), stringProperty()}}, {QStringLiteral("track")});
 		cmd.resultSchema = objectSchema({
 			{QStringLiteral("id"), stringProperty()},
 			{QStringLiteral("name"), stringProperty()},
 			{QStringLiteral("type"), stringProperty()},
+			{QStringLiteral("container"), enumProperty({QStringLiteral("song"), QStringLiteral("pattern_editor")})},
 			{QStringLiteral("frozen"), booleanProperty()},
 			{QStringLiteral("frozen_audio"), stringProperty()},
 			{QStringLiteral("frozen_audio_ready"), booleanProperty()},
@@ -391,11 +424,16 @@ void registerTransportCommands(ControlRegistry& registry)
 			{QStringLiteral("folder_mode"), stringProperty()},
 			{QStringLiteral("index"), numberProperty()},
 			{QStringLiteral("muted"), booleanProperty()},
+			{QStringLiteral("muted_by_solo"), booleanProperty()},
+			{QStringLiteral("muted_own"), booleanProperty()},
 			{QStringLiteral("monitor"), enumProperty({QStringLiteral("off"), QStringLiteral("auto"), QStringLiteral("in")})},
 			{QStringLiteral("monitor_frames"), numberProperty()},
 			{QStringLiteral("pinned"), booleanProperty()},
 			{QStringLiteral("soloed"), booleanProperty()},
 			{QStringLiteral("visible"), booleanProperty()},
+			{QStringLiteral("locked"), booleanProperty()},
+			{QStringLiteral("role"), stringProperty()},
+			{QStringLiteral("kept_roles"), arrayProperty()},
 		});
 		cmd.handler = [](const QJsonObject& args) {
 			const QString id = args.value(QStringLiteral("track")).toString();
@@ -403,14 +441,20 @@ void registerTransportCommands(ControlRegistry& registry)
 			// invalid_args and a well-formed id that names no live track is
 			// typed not_found, never a positional guess (SPEC-stable-ids.md).
 			ControlResult error;
-			Track* track = control::resolveTrack(id, &error);
+			// Rune W3: a Pattern Editor track too (pattern.get_state lists its id); `container` says which, and
+			// `index` is the track's row in that container.
+			bool inPatternEditor = false;
+			Track* track = control::resolveSongOrPatternTrack(id, &error, &inPatternEditor);
 			if (track == nullptr) { return error; }
-			const TrackContainer::TrackList& list = Engine::getSong()->tracks();
+			const TrackContainer::TrackList& list = track->trackContainer()->tracks();
+			int index = -1;
 			for (int i = 0; i < static_cast<int>(list.size()); ++i)
 			{
-				if (list[i] == track) { return ControlResult::success(trackState(track, i)); }
+				if (list[i] == track) { index = i; }
 			}
-			return ControlResult::success(trackState(track, -1));
+			QJsonObject state = trackState(track, index);
+			state.insert(QStringLiteral("container"), inPatternEditor ? QStringLiteral("pattern_editor") : QStringLiteral("song"));
+			return ControlResult::success(state);
 		};
 		registry.registerCommand(cmd);
 	}

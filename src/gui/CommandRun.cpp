@@ -31,6 +31,8 @@
 #include <QAction>
 #include <QJsonArray>
 #include <QMenu>
+#include <QtGlobal>
+#include <QMenuBar>
 
 #include "CommandMetadata.h"
 #include "ControlVocabulary.h"
@@ -50,6 +52,25 @@ QWidget* hostOf(QWidget* widget)
 {
 	while (qobject_cast<QMenu*>(widget) != nullptr) { widget = widget->parentWidget(); }
 	return widget;
+}
+
+//! An unattended session has nobody to read a floating message, but a refusal (app.help declares
+//! requires: display) must not vanish: log it, as the other menus' refusals are.
+void logHeadlessRefusal(const CommandCall& call, const ControlResult& result)
+{
+	if (!result.ok && ControlRegistry::instance()->isHeadless())
+	{
+		qWarning("%s refused: %s", qPrintable(call.id), qPrintable(result.errorMessage));
+	}
+}
+
+//! Tick the entry of @a sub whose value is the one @a current reads, and no other. A choice submenu is
+//! built once with the window (WorkspaceMenus, MenuBarExtras, LibraryCommandMenus), so what it says has
+//! to be read when it is opened - the way the announcements menu marks its level.
+void markCurrentChoice(QMenu* sub, const std::function<QJsonValue()>& current)
+{
+	const QJsonValue now = current();
+	for (QAction* action : sub->actions()) { action->setChecked(action->data().toJsonValue() == now); }
 }
 
 } // namespace
@@ -86,14 +107,23 @@ QJsonObject selectionContext(const QString& id)
 
 void announce(QWidget* parent, const CommandCall& call, const ControlResult& result)
 {
-	// No interface to float a message over (a tool embedding the registry): nothing to show.
-	if (ControlRegistry::instance()->isHeadless() || getGUI() == nullptr || (result.ok && !call.showResult)) { return; }
+	logHeadlessRefusal(call, result);
+	// A notice is read, never answered, so it asks for a display - not for the person isHeadless() also asks
+	// about: an agent instance with a visible window (--control-socket) floats its refusals too (gui-1201).
+	// No display to float it on (a tool embedding the registry, an offscreen run): nothing to show.
+	if (!ControlRegistry::instance()->isDisplayAvailable() || getGUI() == nullptr || (result.ok && !call.showResult))
+	{
+		return;
+	}
 	constexpr int MaxChars = 400;
 	constexpr int MaxLines = 8;
 	QString text = result.ok ? resultSummary(result.result, MaxLines) : result.errorMessage;
 	if (text.size() > MaxChars) { text = text.left(MaxChars - 1) + QStringLiteral("…"); }
+	// gui-1105: a message floats beside the widget it was asked from - but a menu bar spans its window, so beside it
+	// is past the window's right edge (often off-screen); a main-menu entry's message goes over the main window.
+	QWidget* beside = qobject_cast<QMenuBar*>(parent) != nullptr ? nullptr : parent;
 	TextFloat::displayMessage(call.title.isEmpty() ? commandName(call.id) : call.title, text, QPixmap(),
-		result.ok ? 8000 : 4000, parent);
+		result.ok ? 8000 : 4000, beside);
 }
 
 ControlResult runCommand(QWidget* parent, const CommandCall& call, CommandForm** form)
@@ -131,7 +161,7 @@ QAction* addCommandAction(QMenu* menu, const QString& label, const QString& id, 
 }
 
 QMenu* addCommandChoices(QMenu* menu, const QString& label, const QString& id, const QString& key,
-	std::function<CommandCall()> make)
+	std::function<CommandCall()> make, std::function<QJsonValue()> current)
 {
 	QMenu* sub = menu->addMenu(label);
 	const QJsonObject spec = commandProperties(id).value(key).toObject();
@@ -140,15 +170,24 @@ QMenu* addCommandChoices(QMenu* menu, const QString& label, const QString& id, c
 	sub->setEnabled(!values.isEmpty());
 	for (const QJsonValue& value : values)
 	{
-		const QString text = flag ? (value.toBool() ? QObject::tr("On") : QObject::tr("Off")) : valueText(value);
-		QAction* action = sub->addAction(text);
+		// The words a person reads - On/Off, "Pre fader" - the same ones the form's choice box shows
+		// (CommandFormFields.cpp:189), never the raw wire value a schema names (gui-1129).
+		QAction* action = sub->addAction(choiceLabel(value));
 		action->setProperty("controlCommand", id);
-		QObject::connect(action, &QAction::triggered, sub, [sub, key, value, make] {
+		action->setData(value);  // what this entry chooses, so the tick can follow the value in force
+		action->setCheckable(current != nullptr);
+		QObject::connect(action, &QAction::triggered, sub, [sub, key, value, make, current] {
 			CommandCall call = make();
 			call.fixed.insert(key, value);
 			call.ask = false;
 			runCommand(hostOf(sub), call);
+			if (current != nullptr) { markCurrentChoice(sub, current); }  // a refused choice leaves the tick in force
 		});
+	}
+	if (current != nullptr)
+	{
+		QObject::connect(sub, &QMenu::aboutToShow, sub, [sub, current] { markCurrentChoice(sub, current); });
+		markCurrentChoice(sub, current);
 	}
 	return sub;
 }

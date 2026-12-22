@@ -37,6 +37,7 @@
 #include <QDomElement>
 #include <QDomNode>
 #include <QLatin1String>
+#include <QScopeGuard>
 
 #include <limits>
 
@@ -166,72 +167,6 @@ int newestTakeLane(int groupId, const std::vector<Clip*>& clips)
 }
 
 
-bool isTakeGroupElement(const QDomElement& element)
-{
-	return element.tagName() == QLatin1String("z:takegroup")
-		|| element.tagName() == QLatin1String("takegroup");
-}
-
-int nextLaneAfter(int laneIndex)
-{
-	return laneIndex == std::numeric_limits<int>::max() ? laneIndex : laneIndex + 1;
-}
-
-int nextLaneIndexOf(const QDomElement& element)
-{
-	bool ok = false;
-	const int nextLane = element.attribute(QStringLiteral("nextlane")).toInt(&ok);
-	return ok && nextLane >= 0 ? nextLane : 0;
-}
-
-TakeLane laneFromElement(const QDomElement& element)
-{
-	TakeLane lane;
-	lane.index = std::max(0, element.attribute(QStringLiteral("index"), QStringLiteral("0")).toInt());
-	lane.name = element.attribute(QStringLiteral("name"));
-	// The ENTITY id rides the clip-id rule (SPEC-ARCH-4 1.5 R4/R3): take the
-	// document's value and raise the counter above it, or allocate one and
-	// count it as assigned when the document carries no id (a pre-S7 payload).
-	bool ok = false;
-	const int id = element.attribute(QStringLiteral("id")).toInt(&ok);
-	if (ok && id >= 0)
-	{
-		lane.id = id;
-		ProjectIds::observe(id);
-	}
-	else
-	{
-		lane.id = ProjectIds::allocate();
-		ProjectIds::noteLoadAssignment(lane.id);
-	}
-	return lane;
-}
-
-bool readNonNegativeInt(const QDomElement& element, const QString& name, int* value,
-	bool optional = false)
-{
-	if (!element.hasAttribute(name))
-	{
-		if (!optional) { return false; }
-		*value = 0;
-		return true;
-	}
-	bool ok = false;
-	const int parsed = element.attribute(name).toInt(&ok);
-	if (!ok || parsed < 0) { return false; }
-	*value = parsed;
-	return true;
-}
-
-bool segmentFromElement(const QDomElement& element, TakeLaneSegment* segment)
-{
-	// 0.5.0 E2: the slip is `slip`. A pre-0.5.0 `srcpos` is ignored on purpose - it held the old, contradictory
-	// reading and no playback path ever applied it, so dropping it keeps an old project sounding as it did.
-	return readNonNegativeInt(element, QStringLiteral("begin"), &segment->beginTick)
-		&& readNonNegativeInt(element, QStringLiteral("end"), &segment->endTick)
-		&& readNonNegativeInt(element, QStringLiteral("lane"), &segment->laneIndex)
-		&& readNonNegativeInt(element, QStringLiteral("slip"), &segment->sourceOffset, true);
-}
 
 } // namespace
 
@@ -279,7 +214,7 @@ void TakeLaneModel::publishTakeGroup(int groupId, int activeLane, const std::vec
 }
 
 
-bool TakeLaneModel::recordTake(int groupId, int laneIndex, const std::vector<Clip*>& clips)
+bool TakeLaneModel::recordTake(int groupId, int laneIndex, const std::vector<Clip*>& clips, bool overrideChoice)
 {
 	const auto changeLock = changeLockForEdit();
 	if (groupId < 0 || laneIndex < 0 || !containsTake(groupId, laneIndex, clips)) { return false; }
@@ -290,9 +225,10 @@ bool TakeLaneModel::recordTake(int groupId, int laneIndex, const std::vector<Cli
 	{
 		it = m_takeGroups.insert(it, TakeGroupSelection{groupId, laneIndex, false});
 	}
-	else if (!it->userChosen)
+	else if (!it->userChosen || overrideChoice)
 	{
 		it->activeLane = laneIndex;
+		it->userChosen = false;
 	}
 	publishTakeGroup(groupId, it->activeLane, clips);
 	return true;
@@ -333,8 +269,20 @@ void TakeLaneModel::removeTakeClip(int groupId, int laneIndex, const std::vector
 }
 
 
-void TakeLaneModel::synchronizeTakePlayback(const std::vector<Clip*>& clips) const
+void TakeLaneModel::synchronizeTakePlayback(const std::vector<Clip*>& clips)
 {
+	const auto changeLock = changeLockForEdit();
+	// A loaded selection can name a lane none of its group's clips is on (a hand-edited or
+	// damaged file); published as-is it would gate every clip of the group silent. Fall back
+	// to the group's newest take, as removeTakeClip does. A group with no clips is left alone.
+	for (TakeGroupSelection& selection : m_takeGroups)
+	{
+		if (containsTake(selection.groupId, selection.activeLane, clips)) { continue; }
+		const int newestLane = newestTakeLane(selection.groupId, clips);
+		if (newestLane < 0) { continue; }
+		selection.activeLane = newestLane;
+		selection.userChosen = false;
+	}
 	for (Clip* clip : clips)
 	{
 		if (clip == nullptr) { continue; }
@@ -369,6 +317,14 @@ int TakeLaneModel::addLane(const QString& name)
 }
 
 
+bool TakeLaneModel::canAddLanes(int count) const
+{
+	// addLane() succeeds while the mark is below the limit, so 'count' more fit exactly when the
+	// mark is at most 'count' below it. The mark is never negative, so the subtraction cannot overflow.
+	return count >= 0 && count <= std::numeric_limits<int>::max() - m_nextLaneIndex;
+}
+
+
 int TakeLaneModel::baseLane() const
 {
 	return m_lanes.empty() ? -1 : m_lanes.front().index;
@@ -394,6 +350,7 @@ bool TakeLaneModel::removeLane(int index)
 	if (!withinPlaybackSpanBudget(remapped)) { return false; }
 	m_lanes.erase(pos);
 	m_segments.swap(remapped);
+	reindexSegments();
 	return true;
 }
 
@@ -469,6 +426,7 @@ bool TakeLaneModel::selectSegment(int beginTick, int endTick, int laneIndex, int
 	m_segments.swap(painted);
 	sortSegments();
 	mergeSegments();
+	reindexSegments();
 	return true;
 }
 
@@ -514,6 +472,11 @@ int TakeLaneModel::fillGaps(int spanBegin, int spanEnd)
 		gap.endTick = spanEnd;
 		filled.push_back(gap);
 	}
+	// A gap is filled with the base lane at slip 0, and the segment on either side of it
+	// may be the base lane at slip 0 too. Those are one continuous read (the same lane and
+	// slip, contiguous), so merge them into one span: the play handle ramps at span edges,
+	// and an unmerged pair would fade out and back in although the lane never changed.
+	mergeAdjacentSegments(&filled);
 	m_segments.swap(filled);
 	return static_cast<int>(m_segments.size());
 }
@@ -522,6 +485,8 @@ int TakeLaneModel::fillGaps(int spanBegin, int spanEnd)
 int TakeLaneModel::rebuild(int spanBegin, int spanEnd)
 {
 	const auto changeLock = changeLockForEdit();
+	// Every exit, including the restore of `original`, leaves the lookup index matching m_segments.
+	const auto reindex = qScopeGuard([this] { reindexSegments(); });
 	const std::vector<TakeLaneSegment> original = m_segments;
 	sortSegments();
 	mergeSegments();
@@ -574,15 +539,12 @@ bool TakeLaneModel::span(int* beginTick, int* endTick) const
 
 bool TakeLaneModel::resolve(int tick, int* laneIndex, int* sourceOffset) const
 {
-	for (const TakeLaneSegment& seg : m_segments)
-	{
-		if (tick < seg.beginTick) { break; }
-		if (tick >= seg.endTick) { continue; }
-		if (laneIndex != nullptr) { *laneIndex = seg.laneIndex; }
-		if (sourceOffset != nullptr) { *sourceOffset = seg.sourceOffset; }
-		return true;
-	}
-	return false;
+	const int index = segmentIndexAt(tick);
+	if (index < 0) { return false; }
+	const TakeLaneSegment& seg = m_segments[static_cast<std::size_t>(index)];
+	if (laneIndex != nullptr) { *laneIndex = seg.laneIndex; }
+	if (sourceOffset != nullptr) { *sourceOffset = seg.sourceOffset; }
+	return true;
 }
 
 
@@ -625,6 +587,8 @@ void TakeLaneModel::clear()
 	const auto changeLock = changeLockForEdit();
 	m_lanes.clear();
 	m_segments.clear();
+	m_coverEnd.clear();
+	m_lanesInComposite.clear();
 	m_takeGroups.clear();
 	m_nextLaneIndex = 0;
 	m_playAllTakes.store(false, std::memory_order_relaxed);
@@ -632,104 +596,5 @@ void TakeLaneModel::clear()
 }
 
 
-void TakeLaneModel::saveSettings(QDomDocument& doc, QDomElement& element) const
-{
-	if (m_nextLaneIndex > 0) { element.setAttribute(QStringLiteral("nextlane"), m_nextLaneIndex); }
-	if (playAllTakes()) { element.setAttribute(QStringLiteral("playall"), 1); }
-	for (const TakeLane& lane : m_lanes)
-	{
-		// The ARCH-4 S7 vocabulary: the ENTITY spelling, one for both contexts
-		// (top-level <z:lanes> section, or a checkpoint payload's <takelanes>).
-		QDomElement laneElement = doc.createElement(QStringLiteral("z:lane"));
-		laneElement.setAttribute(QStringLiteral("id"), lane.id);
-		laneElement.setAttribute(QStringLiteral("index"), lane.index);
-		if (!lane.name.isEmpty()) { laneElement.setAttribute(QStringLiteral("name"), lane.name); }
-		element.appendChild(laneElement);
-	}
-	for (const TakeGroupSelection& group : m_takeGroups)
-	{
-		QDomElement groupElement = doc.createElement(QStringLiteral("z:takegroup"));
-		groupElement.setAttribute(QStringLiteral("group"), group.groupId);
-		groupElement.setAttribute(QStringLiteral("active"), group.activeLane);
-		if (group.userChosen) { groupElement.setAttribute(QStringLiteral("user"), 1); }
-		element.appendChild(groupElement);
-	}
-	for (const TakeLaneSegment& seg : m_segments)
-	{
-		QDomElement segElement = doc.createElement(QStringLiteral("z:segment"));
-		segElement.setAttribute(QStringLiteral("begin"), seg.beginTick);
-		segElement.setAttribute(QStringLiteral("end"), seg.endTick);
-		segElement.setAttribute(QStringLiteral("lane"), seg.laneIndex);
-		// Additive (I9): a comp with no slip writes no slip attribute (0.5.0 E2: `slip`, not the old `srcpos`).
-		if (seg.sourceOffset != 0) { segElement.setAttribute(QStringLiteral("slip"), seg.sourceOffset); }
-		element.appendChild(segElement);
-	}
-}
-
-
-void TakeLaneModel::loadSettings(const QDomElement& element)
-{
-	const auto changeLock = changeLockForEdit();
-	// Reset FIRST. A track element that carries no <takelanes> child (or an old
-	// build's file) must leave an empty model, not the previous one: a journal
-	// checkpoint restores by re-loading, so a field that survives its own
-	// absence could never be undone.
-	clear();
-	m_nextLaneIndex = nextLaneIndexOf(element);
-	m_playAllTakes.store(element.attribute(QStringLiteral("playall"), QStringLiteral("0")).toInt() != 0,
-		std::memory_order_relaxed);
-	for (QDomNode node = element.firstChild(); !node.isNull(); node = node.nextSibling())
-	{
-		loadSettingsChild(node.toElement());
-	}
-	sortSegments();
-	mergeSegments();
-}
-
-
-void TakeLaneModel::loadSettingsChild(const QDomElement& child)
-{
-	if (child.isNull()) { return; }
-	// Read-both spellings (S1's rule, ARCH-4 S7): the `z:`-prefixed one this
-	// build writes in either context, and the bare pre-S7 one a payload or a
-	// hand-written file may still carry.
-	if (child.tagName() == QLatin1String("z:lane") || child.tagName() == QLatin1String("lane"))
-	{
-		const TakeLane lane = laneFromElement(child);
-		m_nextLaneIndex = std::max(m_nextLaneIndex, nextLaneAfter(lane.index));
-		const auto pos = std::lower_bound(m_lanes.begin(), m_lanes.end(), lane.index,
-			laneLessThan);
-		m_lanes.insert(pos, lane);
-		return;
-	}
-	if (isTakeGroupElement(child))
-	{
-		loadTakeGroup(child);
-		return;
-	}
-	if (child.tagName() == QLatin1String("z:segment")
-		|| child.tagName() == QLatin1String("segment"))
-	{
-		TakeLaneSegment seg;
-		if (segmentFromElement(child, &seg) && seg.endTick > seg.beginTick
-			&& hasLane(seg.laneIndex)) { m_segments.push_back(seg); }
-	}
-}
-
-
-void TakeLaneModel::loadTakeGroup(const QDomElement& element)
-{
-	bool groupOk = false;
-	bool activeOk = false;
-	const int groupId = element.attribute(QStringLiteral("group")).toInt(&groupOk);
-	const int activeLane = element.attribute(QStringLiteral("active")).toInt(&activeOk);
-	if (!groupOk || !activeOk || groupId < 0 || activeLane < 0) { return; }
-	TakeGroupSelection group{groupId, activeLane,
-		element.attribute(QStringLiteral("user"), QStringLiteral("0")).toInt() != 0};
-	auto pos = std::lower_bound(m_takeGroups.begin(), m_takeGroups.end(), groupId,
-		[](const TakeGroupSelection& existing, int id) { return existing.groupId < id; });
-	if (pos != m_takeGroups.end() && pos->groupId == groupId) { *pos = group; }
-	else { m_takeGroups.insert(pos, group); }
-}
 
 } // namespace lmms

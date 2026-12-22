@@ -166,8 +166,12 @@ public:
 	void setLegato( bool legato ) { m_legato = legato; }
 
 	//! Loop region in ticks, relative to the clip (SPEC §4.1 per-clip loop).
+	//! A loop start above MaxLoopStartTicks is clamped down to it by the setter and by restoreState():
+	//! playback adds the start to a running position, and a start near INT_MAX would wrap it. Negative
+	//! values are kept as before (this is a ceiling, not a range check).
+	static constexpr int MaxLoopStartTicks = 1 << 30;
 	int loopStart() const { return m_loopStart; }
-	void setLoopStart( int ticks ) { m_loopStart = ticks; }
+	void setLoopStart( int ticks ) { m_loopStart = ticks > MaxLoopStartTicks ? MaxLoopStartTicks : ticks; }
 	int loopLength() const { return m_loopLength; }
 	void setLoopLength( int ticks ) { m_loopLength = ticks; }
 
@@ -290,6 +294,14 @@ public:
 	}
 };
 
+//! Q050-489: one grid cell as it was, at its coordinates (what a pattern deletion's undo puts back).
+struct SessionCellCopy
+{
+	int track = 0;
+	int scene = 0;
+	ClipSlot slot;
+};
+
 class LMMS_EXPORT SessionModel
 {
 public:
@@ -344,6 +356,21 @@ public:
 
 	void clear();
 
+	// ---- pattern references (Q050-489; bodies in SessionTransitions.cpp) ----
+
+	/*! Pattern @a removed was deleted and every pattern numbered after it moved down one (PatternTrack's
+	 *  registry renumbers them). A MIDI cell naming the deleted pattern is emptied - its notes went with the
+	 *  pattern, as the pattern's arrangement clips did - and a cell naming a later pattern follows it down, so
+	 *  every remaining cell still names the pattern it named. Returns the cells changed. */
+	int patternRemoved( int removed );
+	//! Patterns @a first and @a second swapped numbers (a pattern track moved): the cells follow their patterns.
+	int patternsSwapped( int first, int second );
+	//! The MIDI cells that play pattern @a pattern - what patternRemoved() would empty - as copies.
+	std::vector<SessionCellCopy> cellsOfPattern( int pattern ) const;
+	/*! Puts @a cells back where they were, each playing pattern @a pattern (a deleted pattern comes back under a
+	 *  new number). A cell the grid no longer reaches is skipped. Returns the cells put back. */
+	int restoreCells( const std::vector<SessionCellCopy>& cells, int pattern );
+
 	// ---- persistence ---------------------------------------------------
 
 	//! Appends <session version="1" ...> to `parent` and returns it: the
@@ -380,8 +407,8 @@ public:
 	bool restoreScenesSection( const QDomElement& section );
 
 	//! Loads a <session> element. Returns false when the block was not
-	//! understood (unknown/future version); such a block is preserved verbatim
-	//! so a re-save through this build does not drop it.
+	//! understood (unknown, future or unreadable version); such a block is
+	//! preserved verbatim so a re-save through this build does not drop it.
 	bool restoreState( const QDomElement& element );
 
 	//! Raw XML of a <session> block written by a newer build; empty otherwise.

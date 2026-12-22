@@ -26,6 +26,14 @@
 
 #ifdef LMMS_HAVE_WINMM
 
+#include <cstdint>
+#include <utility>
+#include <vector>
+
+#include "MidiWinMMDeviceRefresh.h"
+#include "MidiWinMMOutput.h"
+#include "MidiWinMMShortMessage.h"
+
 
 namespace lmms
 {
@@ -33,12 +41,21 @@ namespace lmms
 
 MidiWinMM::MidiWinMM() :
 	MidiClient(),
+	m_outputSink(),
+	m_output( m_outputSink, true ),
+	m_deviceWatch( [this] { return probeDeviceNames(); }, [this] { updateDeviceList(); } ),
 	m_inputDevices(),
 	m_outputDevices(),
-	m_inputSubs(),
-	m_outputSubs()
+	m_inputSubs()
 {
 	openDevices();
+	startInputDevices();
+
+	// Cluster new-p14-180: nothing used to call updateDeviceList(), so a device change was
+	// never noticed. The list just opened is the baseline; a later difference refreshes.
+	m_deviceWatch.prime();
+	connect( &m_deviceTimer, &QTimer::timeout, this, [this] { m_deviceWatch.poll(); } );
+	m_deviceTimer.start( DeviceWatchIntervalMs );
 }
 
 
@@ -46,6 +63,7 @@ MidiWinMM::MidiWinMM() :
 
 MidiWinMM::~MidiWinMM()
 {
+	m_deviceTimer.stop();
 	closeDevices();
 }
 
@@ -54,30 +72,17 @@ MidiWinMM::~MidiWinMM()
 
 void MidiWinMM::processOutEvent( const MidiEvent& event, const TimePos& time, const MidiPort* port )
 {
-	const DWORD shortMsg = ( event.type() + event.channel() ) +
-				( ( event.param( 0 ) & 0xff ) << 8 ) +
-				( ( event.param( 1 ) & 0xff ) << 16 );
+	const DWORD shortMsg = static_cast<DWORD>( winmmShortMessage( event ) );
 
-	QStringList outDevs;
-	for( SubMap::ConstIterator it = m_outputSubs.begin(); it != m_outputSubs.end(); ++it )
-	{
-		for( MidiPortList::ConstIterator jt = it.value().begin(); jt != it.value().end(); ++jt )
-		{
-			if( *jt == port )
-			{
-				outDevs += it.key();
-				break;
-			}
-		}
-	}
-
-	for( QMap<HMIDIOUT, QString>::Iterator it = m_outputDevices.begin(); it != m_outputDevices.end(); ++it )
-	{
-		if( outDevs.contains( *it ) )
-		{
-			midiOutShortMsg( it.key(), shortMsg );
-		}
-	}
+	// Cluster new-p9-276: one atomic load, a scan of the published POD routing and a bounded
+	// push. The driver call - which Microsoft documents can wait for the device - happens on
+	// MidiWinMMOutput's worker, never here on the audio thread.
+	// Cluster new-p15-126: a SysEx event has no short-message form (WinMM carries it with
+	// midiOutLongMsg() and a MIDIHDR, which this output does not provide), so the word packed
+	// above is refused and counted there instead of reaching midiOutShortMsg() as a truncated
+	// 0xF0 start. Nothing about an event that does have a short form changes.
+	m_output.processOutEvent( port, static_cast<std::uint32_t>( shortMsg ) );
+	(void) time;
 }
 
 
@@ -97,10 +102,7 @@ void MidiWinMM::applyPortMode( MidiPort* port )
 
 	if( !port->isOutputEnabled() )
 	{
-		for( SubMap::Iterator it = m_outputSubs.begin(); it != m_outputSubs.end(); ++it )
-		{
-			it.value().removeAll( port );
-		}
+		m_output.applyPortMode( port, false );
 	}
 }
 
@@ -114,10 +116,7 @@ void MidiWinMM::removePort( MidiPort* port )
 		it.value().removeAll( port );
 	}
 
-	for( SubMap::Iterator it = m_outputSubs.begin(); it != m_outputSubs.end(); ++it )
-	{
-		it.value().removeAll( port );
-	}
+	m_output.removePort( port );
 
 	MidiClient::removePort( port );
 }
@@ -164,11 +163,7 @@ void MidiWinMM::subscribeWritablePort( MidiPort* port, const QString& dest, bool
 		return;
 	}
 
-	m_outputSubs[dest].removeAll( port );
-	if( subscribe )
-	{
-		m_outputSubs[dest].push_back( port );
-	}
+	m_output.subscribeWritablePort( port, dest, subscribe );
 }
 
 
@@ -178,7 +173,9 @@ void WINAPI CALLBACK MidiWinMM::inputCallback( HMIDIIN hm, UINT msg, DWORD_PTR i
 {
 	if( msg == MIM_DATA )
 	{
-		( (MidiWinMM *) inst )->handleInputEvent( hm, param1 );
+		auto client = (MidiWinMM *) inst;
+		const MidiInputGate::Scope dispatch( client->m_inputGate );
+		if( dispatch ) { client->handleInputEvent( hm, param1 ); }
 	}
 }
 
@@ -231,22 +228,48 @@ void MidiWinMM::handleInputEvent( HMIDIIN hm, DWORD ev )
 
 
 
+QStringList MidiWinMM::probeDeviceNames() const
+{
+	QStringList names;
+	for( unsigned int i = 0; i < midiInGetNumDevs(); ++i )
+	{
+		MIDIINCAPSW c = {};
+		const bool ok = midiInGetDevCapsW( i, &c, sizeof( c ) ) == MMSYSERR_NOERROR;
+		names << QStringLiteral( "in:" ) + ( ok ? QString::fromWCharArray( c.szPname ) : QString::number( i ) );
+	}
+	for( unsigned int i = 0; i < midiOutGetNumDevs(); ++i )
+	{
+		MIDIOUTCAPSW c = {};
+		const bool ok = midiOutGetDevCapsW( i, &c, sizeof( c ) ) == MMSYSERR_NOERROR;
+		names << QStringLiteral( "out:" ) + ( ok ? QString::fromWCharArray( c.szPname ) : QString::number( i ) );
+	}
+	return names;
+}
+
+
+
+
 void MidiWinMM::updateDeviceList()
 {
 	closeDevices();
 	openDevices();
 
-	emit readablePortsChanged();
-	emit writablePortsChanged();
+	// Cluster new-p14-180: the subscriptions, the port lists and the reconnect memory follow
+	// the reopened devices before any reopened input is started.
+	MidiWinMMDeviceRefresh::apply( *this, m_inputSubs, [this]
+	{
+		emit readablePortsChanged();
+		emit writablePortsChanged();
+	} );
+	startInputDevices();
 }
 
 
 
 void MidiWinMM::closeDevices()
 {
-	m_inputSubs.clear();
-	m_outputSubs.clear();
-
+	// m_inputSubs is keyed by device name and holds the ports' selections: a refresh keeps it so
+	// the reopened handles are served again (cluster new-p14-180).
 	QMapIterator<HMIDIIN, QString> i( m_inputDevices );
 
 	HMIDIIN hInDev;
@@ -256,6 +279,10 @@ void MidiWinMM::closeDevices()
 		midiInReset( hInDev );
 		midiInClose( hInDev );
 	}
+
+	// Refuse new output, discard queued commands and wait out an in-flight driver call before
+	// any handle is closed (cluster new-p9-276).
+	m_output.clearDevices();
 
 	QMapIterator<HMIDIOUT, QString> o( m_outputDevices );
 	while( o.hasNext() )
@@ -284,7 +311,6 @@ void MidiWinMM::openDevices()
 		if( res == MMSYSERR_NOERROR )
 		{
 			m_inputDevices[hm] = QString::fromWCharArray(c.szPname);
-			midiInStart( hm );
 		}
 	}
 
@@ -299,6 +325,28 @@ void MidiWinMM::openDevices()
 		{
 			m_outputDevices[hm] = QString::fromWCharArray(c.szPname);
 		}
+	}
+
+	// QMap order is the order the old name search sent in, so keep it.
+	std::vector<std::pair<QString, std::uintptr_t>> outputs;
+	outputs.reserve( static_cast<std::size_t>( m_outputDevices.size() ) );
+	for( QMap<HMIDIOUT, QString>::ConstIterator it = m_outputDevices.begin(); it != m_outputDevices.end(); ++it )
+	{
+		outputs.emplace_back( it.value(), reinterpret_cast<std::uintptr_t>( it.key() ) );
+	}
+	m_output.setDevices( std::move( outputs ) );
+}
+
+
+
+
+void MidiWinMM::startInputDevices()
+{
+	// Started only once the map and the subscriptions are final: a callback reads both from the
+	// WinMM thread (cluster new-p14-180).
+	for( QMap<HMIDIIN, QString>::ConstIterator it = m_inputDevices.begin(); it != m_inputDevices.end(); ++it )
+	{
+		midiInStart( it.key() );
 	}
 }
 

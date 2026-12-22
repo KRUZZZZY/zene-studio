@@ -71,6 +71,8 @@
  */
 
 #include "CollabCommands.h"
+#include "OscCommands.h"
+#include "ControllerScript.h"
 #include "ControlReversibility.h"
 
 #include <vector>
@@ -133,6 +135,8 @@ LMMS_EXPORT const ReversibilityRow* reversibilityW3DevicesRowTable(int* rowCount
 LMMS_EXPORT const ReversibilityRow* reversibilityW3EngineRowTable(int* rowCount);
 LMMS_EXPORT const ReversibilityRow* reversibilityVideoRowTable(int* rowCount);
 LMMS_EXPORT const ReversibilityRow* reversibilityTaskRowTable(int* rowCount);
+// Q050-521 (Rune E5): transport.loop_*, clip.get_state, clip.rename - ControlReversibilityTableRuneLink.cpp.
+LMMS_EXPORT const ReversibilityRow* reversibilityRuneLinkRowTable(int* rowCount);
 
 /*! The true_inverse block, in its SIX files JOINED: the LIVE-checkpoint rows
  *  (ControlReversibilityTableLive.cpp, this train's move - see that file's own
@@ -170,7 +174,8 @@ const ReversibilityRow* reversibilityRowTable(int* rowCount)
 				reversibilityCustomisationRowTable, reversibilityArrangerRowTable, reversibilityMixingRowTable,
 				reversibilityDeviceRowTable, reversibilityW3CustomRowTable, reversibilityW3LibraryRowTable,
 				reversibilityW3DevicesRowTable, reversibilityW3EngineRowTable, reversibilityVideoRowTable, reversibilityCollabRowTable,
-				reversibilityTaskRowTable})
+				reversibilityOscRowTable, reversibilityControllerScriptRowTable,
+				reversibilityTaskRowTable, reversibilityRuneLinkRowTable})
 		{
 			int count = 0;
 			const ReversibilityRow* rows = rowsFor(&count);

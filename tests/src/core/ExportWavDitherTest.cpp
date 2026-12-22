@@ -70,10 +70,12 @@
 #include "AudioFileDevice.h"
 #include "AudioFileFlac.h"
 #include "AudioFileWave.h"
+#include "AudioResampler.h"
 #include "Engine.h"
 #include "ExportDither.h"
 #include "ExportRenderSettings.h"
 #include "OutputSettings.h"
+#include "ProjectRenderer.h"
 #include "SampleFrame.h"
 
 using namespace lmms;
@@ -103,6 +105,26 @@ std::vector<float> lowLevelSine(std::size_t count, double cycles, double amplitu
 	{
 		signal[i] = static_cast<float>(amplitude
 			* std::sin(2.0 * kPi * cycles * static_cast<double>(i) / static_cast<double>(count)));
+	}
+	return signal;
+}
+
+//! Deterministic, nontrivial stereo-friendly material: two partials plus a
+//! fixed-seed LCG noise floor, so a FLAC encoder has real prediction work to
+//! do and different compression settings pack it differently. No libc rand(),
+//! no clock: the same samples on every run and every platform.
+std::vector<float> richSignal(std::size_t count)
+{
+	constexpr double kPi = 3.14159265358979323846;
+	std::vector<float> signal(count);
+	std::uint32_t state = 12345u;
+	for (std::size_t i = 0; i < count; ++i)
+	{
+		state = state * 1664525u + 1013904223u;
+		const double noise = static_cast<double>(state >> 8) / 8388608.0 - 1.0; // [-1, 1)
+		const double t = static_cast<double>(i) / 44100.0;
+		signal[i] = static_cast<float>(0.5 * std::sin(2.0 * kPi * 440.0 * t)
+			+ 0.25 * std::sin(2.0 * kPi * 3137.0 * t) + 0.1 * noise);
 	}
 	return signal;
 }
@@ -235,6 +257,8 @@ private slots:
 		evidence("default export == undithered quantisation", 1.0);
 	}
 
+	void theInterleavedWriterKeepsTheDitherAtSilenceAndSubLsbLevels();
+
 	void maxSampleDeltaDoesNotWrapAtSignedBoundary()
 	{
 		const std::vector<std::int16_t> expected{-32768};
@@ -366,6 +390,39 @@ private slots:
 		evidence("32-bit float off == on", 1.0);
 	}
 
+	//! Cluster new-p15-258: the FLAC compression level must reach the encoder.
+	//! The same deterministic audio written at the two ends of the scale must
+	//! pack differently when libsndfile exposes its compression-level command
+	//! (before the fix both used the default), and both must decode to identical
+	//! samples. Builds without that optional command retain the default output.
+	void aFlacCompressionLevelReachesTheEncoder()
+	{
+		const std::vector<float> signal = richSignal(22050);
+		const QString fastest = writeFlac(signal, 0.0, "flac-level-0.flac");
+		const QString best = writeFlac(signal, 1.0, "flac-level-1.flac");
+		QVERIFY2(!fastest.isEmpty(), "the FLAC device at level 0.0 did not open");
+		QVERIFY2(!best.isEmpty(), "the FLAC device at level 1.0 did not open");
+
+		const QByteArray fastBytes = readBytes(fastest);
+		const QByteArray bestBytes = readBytes(best);
+		evidence("flac bytes: level 0.0 vs level 1.0", static_cast<double>(fastBytes.size()),
+			static_cast<double>(bestBytes.size()));
+	#ifdef LMMS_HAVE_SF_COMPLEVEL
+		QVERIFY2(fastBytes != bestBytes,
+			"FLAC at compression level 0.0 and 1.0 encoded to the same bytes: the level "
+			"never reached the encoder");
+	#else
+		QVERIFY2(fastBytes == bestBytes,
+			"FLAC output changed even though this build lacks compression-level support");
+	#endif
+
+		const std::vector<std::int16_t> fastSamples = readWavS16(fastest);
+		const std::vector<std::int16_t> bestSamples = readWavS16(best);
+		QCOMPARE(fastSamples.size(), signal.size() * 2);
+		QVERIFY2(fastSamples == bestSamples,
+			"the two compression levels decoded to different samples: the encoding is not lossless");
+	}
+
 	//! Owner decision 13: 'noise_shaped' at 16-bit is reproducible, is NOT the TPDF file,
 	//! stays within a few counts of the undithered quantisation, and at 24-bit falls back
 	//! to plain TPDF byte for byte (libsndfile quantises 24-bit, so nothing can be shaped).
@@ -436,7 +493,90 @@ private slots:
 	}
 #endif
 
+	// -----------------------------------------------------------------------
+	// 6. THE LIFECYCLE: a render's selection belongs to THAT render (cluster 5239).
+	// -----------------------------------------------------------------------
+
+	/*! A renderer publishes its dither/SRC choice process-wide when it is built
+	 *  and, before cluster 5239, put its OWN snapshot back when it was destroyed.
+	 *  A snapshot is only correct when renderers die in reverse order of their
+	 *  construction: with two alive at once - which the class permits, and which a
+	 *  nested export does - the older one's destruction put the pre-render choice
+	 *  back UNDER the newer one while it was still to render.
+	 *
+	 *  The published value IS the behaviour here, not an internal: a playback state
+	 *  built on the render thread takes its converter mode from it
+	 *  (`Sample::PlaybackState`'s default argument, include/Sample.h:51, through
+	 *  `AudioResampler::modeForCurrentSrcQuality`), so a publication that was
+	 *  overwritten means the survivor resamples with a converter it did not ask for.
+	 */
+	void aLiveRenderersSelectionSurvivesAnotherRenderersDestruction()
+	{
+		ExportRenderSettings::reset();
+		const OutputSettings settings = renderSelectionSettings();
+
+		auto first = std::make_unique<ProjectRenderer>(settings,
+			ProjectRenderer::ExportFileFormat::Wave, wavPath(QStringLiteral("selection-first.wav")));
+		QVERIFY2(first->isReady(), "the first renderer did not open its file");
+		QCOMPARE(ExportRenderSettings::srcQuality(), SrcQuality::SincBest);
+		QCOMPARE(AudioResampler::modeForCurrentSrcQuality(), AudioResampler::Mode::SincBest);
+
+		// Built while the first is still alive: the overlap the finding names.
+		auto second = std::make_unique<ProjectRenderer>(settings,
+			ProjectRenderer::ExportFileFormat::Wave, wavPath(QStringLiteral("selection-second.wav")));
+		QVERIFY2(second->isReady(), "the second renderer did not open its file");
+
+		// The FIRST renderer ends first. That used to put the pre-render selection
+		// (Linear, dither off) back under the second one, which has still to render.
+		first.reset();
+		QCOMPARE(ExportRenderSettings::srcQuality(), SrcQuality::SincBest);
+		QCOMPARE(AudioResampler::modeForCurrentSrcQuality(), AudioResampler::Mode::SincBest);
+		QCOMPARE(ExportRenderSettings::ditherMode(), DitherMode::Tpdf);
+
+		// The last renderer puts back exactly what it found: nothing leaks.
+		second.reset();
+		QCOMPARE(ExportRenderSettings::srcQuality(), SrcQuality::Linear);
+		QCOMPARE(ExportRenderSettings::ditherMode(), DitherMode::Off);
+	}
+
+	/*! The other order - nested renderers, the newer one destroyed first - was
+	 *  correct before the fix and must stay correct: the survivor's own choice is
+	 *  what is in force again, and nothing of either renderer is left behind. */
+	void aNestedRenderersDestructionRestoresTheSelection()
+	{
+		ExportRenderSettings::reset();
+		const OutputSettings settings = renderSelectionSettings();
+
+		auto outer = std::make_unique<ProjectRenderer>(settings,
+			ProjectRenderer::ExportFileFormat::Wave, wavPath(QStringLiteral("nested-outer.wav")));
+		auto inner = std::make_unique<ProjectRenderer>(settings,
+			ProjectRenderer::ExportFileFormat::Wave, wavPath(QStringLiteral("nested-inner.wav")));
+		QVERIFY2(outer->isReady(), "the outer renderer did not open its file");
+		QVERIFY2(inner->isReady(), "the inner renderer did not open its file");
+
+		inner.reset();
+		QCOMPARE(ExportRenderSettings::srcQuality(), SrcQuality::SincBest);
+		QCOMPARE(ExportRenderSettings::ditherMode(), DitherMode::Tpdf);
+
+		outer.reset();
+		QCOMPARE(ExportRenderSettings::srcQuality(), SrcQuality::Linear);
+		QCOMPARE(ExportRenderSettings::ditherMode(), DitherMode::Off);
+	}
+
 private:
+
+	//! What the two lifecycle tests publish: a non-default dither AND a non-default
+	//! converter, so a lost publication shows in both halves of the selection.
+	OutputSettings renderSelectionSettings() const
+	{
+		OutputSettings settings(44100, 160, OutputSettings::BitDepth::Depth16Bit,
+			OutputSettings::StereoMode::Stereo);
+		settings.setDitherMode(DitherMode::Tpdf);
+		settings.setSrcQuality(SrcQuality::SincBest);
+		return settings;
+	}
+
+	QString wavPath(const QString& name) const { return QDir(m_dir.path()).filePath(name); }
 
 	QString writeWavMode(const std::vector<float>& signal, DitherMode mode,
 		OutputSettings::BitDepth depth, const QString& name)
@@ -454,6 +594,32 @@ private:
 		device->writeBuffer(frames.data(), static_cast<f_cnt_t>(frames.size()));
 		return out;
 	}
+
+	//! Writes \p signal through the real FLAC export path at 16-bit and the given
+	//! compression level, and returns the file path ("" if the device would not open).
+	QString writeFlac(const std::vector<float>& signal, double level, const QString& name)
+	{
+		OutputSettings settings(44100, 160, OutputSettings::BitDepth::Depth16Bit,
+			OutputSettings::StereoMode::Stereo);
+		settings.setCompressionLevel(level);
+
+		const QString path = QDir(m_dir.path()).filePath(name);
+		bool successful = false;
+		std::unique_ptr<AudioFileDevice> device(
+			AudioFileFlac::getInst(path, settings, DEFAULT_CHANNELS, Engine::audioEngine(),
+				successful));
+		if (device == nullptr || !successful) { return QString(); }
+
+		std::vector<SampleFrame> frames(signal.size());
+		for (std::size_t i = 0; i < signal.size(); ++i)
+		{
+			frames[i] = SampleFrame(signal[i], signal[i]);
+		}
+		device->writeBuffer(frames.data(), static_cast<f_cnt_t>(frames.size()));
+		return path;   // device closes the file in its destructor
+	}
+
+	std::vector<std::int16_t> writeInterleavedDithered(const std::vector<float>& signal, const QString& name);
 
 	QByteArray readBytes(const QString& path)
 	{
@@ -533,6 +699,8 @@ private:
 
 	QTemporaryDir m_dir;
 };
+
+#include "ExportWavDitherInterleavedTest.h"
 
 QTEST_GUILESS_MAIN(ExportWavDitherTest)
 #include "ExportWavDitherTest.moc"

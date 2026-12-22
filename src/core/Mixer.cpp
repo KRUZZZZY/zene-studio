@@ -23,6 +23,7 @@
  */
 
 #include "Mixer.h"
+#include "RealtimeExport.h"
 #include "RecorderTaps.h"
 
 #include <algorithm>
@@ -36,6 +37,7 @@
 
 #include "AudioBusHandle.h"
 #include "AudioEngine.h"
+#include "AudioPortsModel.h"
 #include "AudioEngineWorkerThread.h"
 #include "AudioEngineWorkerThread.h"
 #include "AutomatableModel.h"
@@ -50,9 +52,11 @@
 #include "LocaleHelper.h"
 #include "MixHelpers.h"
 #include "MixerListen.h"
+#include "PreviewOutput.h"
 #include "MixerGroups.h"
 #include "MixerSendPan.h"
 #include "MixerStrip.h"
+#include "StripMeters.h"
 #include "PatternStore.h"
 #include "ProjectIds.h"
 #include "SampleTrack.h"
@@ -111,7 +115,9 @@ int countDescribedChannels( const QDomElement & _this )
 	return indices.size();
 }
 
-//! True when the index is one the project file backs up: 0..describedChannels.
+//! True when the index is one the project file backs up: 0..describedChannels-1.
+//! describedChannels is a COUNT of distinct indices, so the first index past
+//! them (index == describedChannels) names a channel the file does not hold.
 //! The bound is the FILE's own distinct channel indices, not a fixed number, so a
 //! project the application created and saved loads however many channels it
 //! has - while an index the file does not describe (which is what a hostile
@@ -119,7 +125,7 @@ int countDescribedChannels( const QDomElement & _this )
 //! how much memory the load takes.
 bool isSupportedProjectMixerIndex(int index, int describedChannels)
 {
-	return index >= 0 && index <= describedChannels;
+	return index >= 0 && index < describedChannels;
 }
 
 //! Read a project-supplied channel index. The value is converted as a WIDE
@@ -137,7 +143,7 @@ ProjectIndex parseProjectChannelIndex(const QString& text, int describedChannels
 		index = 0;
 		return looksLikeDecimalInteger(text) ? ProjectIndex::OutOfRange : ProjectIndex::NotANumber;
 	}
-	if (value < 0 || value > describedChannels)
+	if (value < 0 || value >= describedChannels)
 	{
 		index = 0;
 		return ProjectIndex::OutOfRange;
@@ -146,15 +152,58 @@ ProjectIndex parseProjectChannelIndex(const QString& text, int describedChannels
 	return ProjectIndex::Ok;
 }
 
+//! Read the tap point a <sidechain-send> states. A value the file states must
+//! be one of the four modes: toInt() without a success check returns 0 for a
+//! value it could not convert, and 0 IS a mode (PostFader), so a malformed
+//! element silently moved the route's tap point. Everything stated that is not
+//! a mode - a word, a number with trailing junk, a number outside the enum -
+//! takes the fallback an out-of-range number already took: PreFader. An
+//! element that states no mode keeps the value it has always loaded
+//! (PostFader, the enum's first value and createSidechainSend()'s default), so
+//! a project written before the attribute existed loads exactly as before.
+SidechainTapPoint parseSidechainTapPoint(const QDomElement& element)
+{
+	if (!element.hasAttribute(QStringLiteral("mode")))
+	{
+		return SidechainTapPoint::PostFader;
+	}
+	bool ok = false;
+	const int mode = element.attribute(QStringLiteral("mode")).toInt(&ok);
+	if (!ok || mode < 0 || mode > 3)
+	{
+		return SidechainTapPoint::PreFader;
+	}
+	return static_cast<SidechainTapPoint>(mode);
+}
+
+//! Read a project-supplied stable track id. The value is converted as a WIDE
+//! integer first for the same reason as an index: QString::toInt() answers 0
+//! for a missing, empty, non-numeric or overflowing value, and 0 is a REAL
+//! stable track id (ProjectIds hands it out first), so a conversion failure
+//! must never name the project's first track. A negative value names no track
+//! either - Track::id() comes from ProjectIds, which never hands one out.
+bool parseProjectTrackId(const QString& text, int& trackId)
+{
+	trackId = -1;
+	bool ok = false;
+	const qlonglong value = text.toLongLong(&ok);
+	if (!ok || value < 0 || value > std::numeric_limits<int>::max())
+	{
+		return false;
+	}
+	trackId = static_cast<int>(value);
+	return true;
+}
+
 //! True when @a element carries @a name as a float attribute whose value is not finite.
 //! loadSettings() would otherwise feed it straight into the model (NaN, +/-inf), so the
 //! loader skips that one setting and keeps the default it already reset to.
 bool hasNonFiniteFloatAttribute(const QDomElement& element, const QString& name)
 {
 	if (!element.hasAttribute(name)) { return false; }
-	// The converted value is checked regardless of the conversion flag: an overflowing
-	// literal ("1e999") converts to infinity with the flag cleared.
-	const float value = LocaleHelper::toFloat(element.attribute(name));
+	// toFloat rejects non-finite values with 0.0f, so this guard reads the double parse; a saved
+	// nan, inf or overflowing literal (1e999) is still detected and the mixer keeps its default.
+	const double value = LocaleHelper::toDouble(element.attribute(name));
 	return !std::isfinite(value);
 }
 
@@ -219,9 +268,15 @@ void loadFiniteMixerSetting(FloatModel& model, const QDomElement& element, const
 } // namespace
 
 
+bool MixerRoute::soloSilenced() const
+{
+	return m_from->m_detectorOnly.load(std::memory_order_relaxed)
+		&& !m_to->m_detectorOnly.load(std::memory_order_relaxed);
+}
+
 bool MixerRoute::delivers(bool compensate) const
 {
-	return enabled() && (m_from->m_hasInput || m_from->m_stillRunning || compensate
+	return enabled() && !soloSilenced() && (m_from->m_hasInput || m_from->m_stillRunning || compensate
 		|| (feedback() && !feedbackCommittedQuiet()));
 }
 
@@ -270,10 +325,12 @@ void MixerRoute::setFeedback( bool on )
 	m_feedbackCommitted.assign( frames, SampleFrame{} );
 	m_feedbackQuiet = true;
 	m_feedbackCommittedQuiet = true;
+	m_feedbackBaked = false;
+	m_feedbackCommittedBaked = false;
 }
 
 
-void MixerRoute::writeFeedback( const SampleFrame* in, f_cnt_t frames )
+void MixerRoute::writeFeedback( const SampleFrame* in, f_cnt_t frames, bool baked )
 {
 	if( m_feedbackIntermediate.size() < frames )
 	{
@@ -286,6 +343,7 @@ void MixerRoute::writeFeedback( const SampleFrame* in, f_cnt_t frames )
 		quiet = in[f][0] == 0.0f && in[f][1] == 0.0f;
 	}
 	m_feedbackQuiet = quiet;
+	m_feedbackBaked = baked;
 }
 
 
@@ -293,6 +351,7 @@ void MixerRoute::clearFeedback()
 {
 	for( auto& frame : m_feedbackIntermediate ) { frame = SampleFrame{}; }
 	m_feedbackQuiet = true;
+	m_feedbackBaked = false;
 }
 
 
@@ -308,6 +367,7 @@ void MixerRoute::commitFeedback()
 			m_feedbackCommitted.begin() );
 	}
 	m_feedbackCommittedQuiet = m_feedbackQuiet;
+	m_feedbackCommittedBaked = m_feedbackBaked;
 }
 
 
@@ -434,6 +494,7 @@ MixerChannel::MixerChannel( int idx, Model * _parent ) :
 
 MixerChannel::~MixerChannel()
 {
+	// m_loudnessOwner (Q050-108) goes with the channel: a channel is deleted while no period is processed.
 	delete[] m_buffer;
 }
 
@@ -475,7 +536,7 @@ inline void MixerChannel::processed()
 		{
 			continue;
 		}
-		if( receiverRoute->receiver()->m_muted.load(std::memory_order_relaxed) == false )
+		if( ! receiverRoute->receiver()->skipsProcessing() )
 		{
 			receiverRoute->receiver()->incrementDeps();
 		}
@@ -491,7 +552,7 @@ inline void MixerChannel::processed()
 		{
 			continue;
 		}
-		if( receiverRoute->receiver()->m_muted.load(std::memory_order_relaxed) == false )
+		if( ! receiverRoute->receiver()->skipsProcessing() )
 		{
 			receiverRoute->receiver()->incrementDeps();
 		}
@@ -560,6 +621,14 @@ void MixerChannel::unmuteForSolo()
 			receiverRoute->sender()->unmuteReceiverForSolo(senderVisited, receiverVisited);
 		}
 	}
+}
+
+void MixerChannel::keepForSoloDetector()
+{
+	if (!m_muteModel.value() || m_muteBeforeSolo || m_soloDetector.load()) { return; }
+	m_soloDetector.store(true);
+	for (const MixerRoute* route : m_receives) { route->sender()->keepForSoloDetector(); }
+	for (const MixerSidechainRoute* route : m_sidechainReceives) { route->sender()->keepForSoloDetector(); }
 }
 
 void MixerChannel::unmuteSenderForSolo()
@@ -770,11 +839,126 @@ void MixerChannel::writeSidechainTaps(const SidechainTapPoint point,
 
 
 
+void MixerChannel::processInserts(const f_cnt_t fpp)
+{
+	// #599: a channel with a rack (two or more chains) renders this period
+	// through the rack's RoutingGraph; with no rack configured the
+	// channel's own chain is the whole signal path, exactly as before.
+	if( m_rack.canProcessThroughRack( m_bus ) )
+	{
+		m_stillRunning = m_sidechainReceives.empty()
+			? m_rack.processAudioBuffer( m_bus )
+			: m_rack.processAudioBuffer( m_bus, &m_sidechainBuffer );
+	}
+	else if( surround::insertsTakeWideBus( *this, fpp ) )
+	{
+		// Q050-155.2 / Q050-296.1: any surround layout wider than the pair - discrete or named 5.1/7.1/... -
+		// sees all its channels, by index, through the devices' pins.
+		m_stillRunning = surround::processWideInserts( *this, fpp,
+			m_sidechainReceives.empty() ? nullptr : &m_sidechainBuffer );
+	}
+	else
+	{
+		m_stillRunning = m_sidechainReceives.empty()
+			? m_fxChain.processAudioBuffer(m_bus)
+			: m_fxChain.processAudioBuffer(m_bus, &m_sidechainBuffer);
+	}
+
+	// 0.5.0 F1 (MX-061): the hardware insert, after the devices and before the fader (a no-op while off).
+	hardwareio::processInsert( *this, fpp );
+
+	// VCA / mix group (#622). The group gain is applied here, as one extra
+	// factor on the post-FX buffer, and nowhere else: m_buffer is what the
+	// fader snapshot, the peak meter, the post-/pre-fader sidechain taps
+	// and every receiving channel all read, so a single multiply scales the
+	// whole of the member's output while the member's own volume model is
+	// never written. That is what makes "move the VCA back" restore the
+	// members bit-exactly.
+	//
+	// The guard is not only an optimisation: with gain == 1.0f (no group, or
+	// a group at unity) a channel takes the pre-#622 arithmetic path
+	// unchanged, so an ungrouped project renders byte-identically.
+	const float vcaGain = m_vcaGain.load(std::memory_order_relaxed);
+	if (vcaGain != 1.0f)
+	{
+		for (f_cnt_t f = 0; f < fpp; ++f)
+		{
+			m_buffer[f][0] *= vcaGain;
+			m_buffer[f][1] *= vcaGain;
+		}
+		// Deliberately no quiet-flag update: the bus flags are an
+		// optimisation the DSP trusts, and claiming silence we do not have
+		// loses audio, while claiming audio we do not have only wastes
+		// work. A silent group is silent either way.
+	}
+
+	// Channel pan (m_panModel, a balance law). Applied HERE for the reason the
+	// VCA gain is: m_buffer is what the fader snapshot, the meter, the taps
+	// and every receiver read, so one multiply pans the channel's whole
+	// output, and pre-fader sends carry it too (pan is part of the channel's
+	// insert stage, not of the fader). Centred and unautomated - every
+	// channel in every project written before this - skips the stage, so the
+	// arithmetic is the pre-pan arithmetic, bit for bit. No allocation, no
+	// lock: the model's value and its sample-exact buffer are the same reads
+	// the volume fader makes on this thread.
+	// 0.5.0 L08: polarity and mono, then the pan in its mode (balance falls through to the stage below).
+	mixerstrip::applyOutput( *this, fpp );
+	const bool panned = mixerstrip::applyPanMode( *this, fpp );
+	const ValueBuffer* panBuf = m_panModel.valueBuffer();
+	const float pan = m_panModel.value();
+	if (!panned && (panBuf != nullptr || pan != 0.0f))
+	{
+		for (f_cnt_t f = 0; f < fpp; ++f)
+		{
+			const float p = panBuf != nullptr ? panBuf->values()[f] : pan;
+			m_buffer[f][0] *= std::min(1.0f, 1.0f - p);
+			m_buffer[f][1] *= std::min(1.0f, 1.0f + p);
+		}
+	}
+
+	// 0.5.0 F7 (MX-060): the side channels' trim, VCA gain and balance (a no-op for stereo).
+	surround::processChannel( *this, fpp );
+}
+
+
+
+
+namespace
+{
+
+//! A detector-only channel (a soloed channel's sidechain source, kept processing
+//! for the detector) is inaudible: no record route may tap it.
+void recordTap(MixerChannel& channel, SidechainTapPoint point, f_cnt_t frames)
+{
+	if( channel.m_detectorOnly.load(std::memory_order_relaxed) ) { return; }
+	recordertaps::channelAt(channel, point, frames);
+}
+
+//! The strip meters after this period's post-fader inserts. A detector-only
+//! channel is inaudible, so its meters read silence.
+void updateChannelMeters(MixerChannel& channel, float meterGain, f_cnt_t frames)
+{
+	if( channel.m_detectorOnly.load(std::memory_order_relaxed) )
+	{
+		mixerstrip::silenceMeters( channel );
+		return;
+	}
+	SampleFrame peakSamples = getAbsPeakValues(channel.m_buffer, frames);
+	channel.m_peakLeft = std::max(channel.m_peakLeft, peakSamples[0] * meterGain);
+	channel.m_peakRight = std::max(channel.m_peakRight, peakSamples[1] * meterGain);
+	channel.m_speechPeakLeft.set(peakSamples[0] * meterGain);
+	channel.m_speechPeakRight.set(peakSamples[1] * meterGain);
+	mixerstrip::updateMeters( channel, channel.m_buffer, meterGain, frames );  // 0.5.0 L08
+}
+
+} // namespace
+
 void MixerChannel::doProcessing()
 {
 	const f_cnt_t fpp = Engine::audioEngine()->framesPerPeriod();
 
-	if( m_muted.load(std::memory_order_relaxed) == false )
+	// A solo detector source (m_detectorOnly) is processed although muted.
+	if( ! skipsProcessing() )
 	{
 		for( MixerRoute * senderRoute : m_receives )
 		{
@@ -878,21 +1062,27 @@ void MixerChannel::doProcessing()
 				}
 				m_hasInput = true;
 			}
-			else if( compensate && ! senderRoute->enabled() )
+			else if( compensate )
 			{
-				// 0.5.0 L08 (review W3-batchA #3): a switched-off send's delay line keeps time, so switching it
+				// delivers() is false for a compensated route only when the send is switched off or
+				// solo-silenced (a detector-only sender into an audible receiver).
+				// 0.5.0 L08 (review W3-batchA #3): such a send's delay line keeps time, so switching it
 				// back on does not replay what it held when it went off - as a muted receiver's lines do.
 				senderRoute->advanceSilence( fpp );
 			}
 		}
 
+		// Q050-124: a frozen bus plays its take in place of the inputs summed above and of every stage up to its
+		// fader (the take carries them); the fader, the sends, the taps and the meters below run on the take.
+		const bool frozen = busfreeze::substitute( *this, fpp );
+
 		// 0.5.0 L08: the strip's trim, before the inserts (MixerStrip.cpp).
-		mixerstrip::applyInput( *this, fpp );
+		if( ! frozen ) { mixerstrip::applyInput( *this, fpp ); }
 
 		// Phase D: pre-FX sidechain tap, taken from the raw channel buffer
 		// before the FX chain runs (spec 4.3).
 		writeSidechainTaps(SidechainTapPoint::PreFx, fpp);
-		recordertaps::channelAt(*this, SidechainTapPoint::PreFx, fpp);  // 0.5.0 WF-086: a record route tapping here
+		recordTap(*this, SidechainTapPoint::PreFx, fpp);  // 0.5.0 WF-086: a record route tapping here
 
 		// Phase D: fold the per-sender sidechain intermediates of this period
 		// into m_sidechainBuffer before our own FX chain reads it.
@@ -902,92 +1092,11 @@ void MixerChannel::doProcessing()
 		// this block (two clock reads and one relaxed store; DspLoadProbe.h).
 		const DspLoadProbe dspLoad( m_dspLoad, fpp, Engine::audioEngine()->baseSampleRate() );
 
-		// #599: a channel with a rack (two or more chains) renders this period
-		// through the rack's RoutingGraph; with no rack configured the
-		// channel's own chain is the whole signal path, exactly as before.
-		if( m_rack.canProcessThroughRack( m_bus ) )
-		{
-			m_stillRunning = m_sidechainReceives.empty()
-				? m_rack.processAudioBuffer( m_bus )
-				: m_rack.processAudioBuffer( m_bus, &m_sidechainBuffer );
-		}
-		else
-		{
-			m_stillRunning = m_sidechainReceives.empty()
-				? m_fxChain.processAudioBuffer(m_bus)
-				: m_fxChain.processAudioBuffer(m_bus, &m_sidechainBuffer);
-		}
-
-		// 0.5.0 F1 (MX-061): the hardware insert, after the devices and before the fader (a no-op while off).
-		hardwareio::processInsert( *this, fpp );
-
-		// VCA / mix group (#622). The group gain is applied here, as one extra
-		// factor on the post-FX buffer, and nowhere else: m_buffer is what the
-		// fader snapshot, the peak meter, the post-/pre-fader sidechain taps
-		// and every receiving channel all read, so a single multiply scales the
-		// whole of the member's output while the member's own volume model is
-		// never written. That is what makes "move the VCA back" restore the
-		// members bit-exactly.
-		//
-		// The guard is not only an optimisation: with gain == 1.0f (no group, or
-		// a group at unity) a channel takes the pre-#622 arithmetic path
-		// unchanged, so an ungrouped project renders byte-identically.
-		const float vcaGain = m_vcaGain.load(std::memory_order_relaxed);
-		if (vcaGain != 1.0f)
-		{
-			for (f_cnt_t f = 0; f < fpp; ++f)
-			{
-				m_buffer[f][0] *= vcaGain;
-				m_buffer[f][1] *= vcaGain;
-			}
-			// Deliberately no quiet-flag update: the bus flags are an
-			// optimisation the DSP trusts, and claiming silence we do not have
-			// loses audio, while claiming audio we do not have only wastes
-			// work. A silent group is silent either way.
-		}
-
-		// Channel pan (m_panModel, a balance law). Applied HERE for the reason the
-		// VCA gain is: m_buffer is what the fader snapshot, the meter, the taps
-		// and every receiver read, so one multiply pans the channel's whole
-		// output, and pre-fader sends carry it too (pan is part of the channel's
-		// insert stage, not of the fader). Centred and unautomated - every
-		// channel in every project written before this - skips the stage, so the
-		// arithmetic is the pre-pan arithmetic, bit for bit. No allocation, no
-		// lock: the model's value and its sample-exact buffer are the same reads
-		// the volume fader makes on this thread.
-		// 0.5.0 L08: polarity and mono, then the pan in its mode (balance falls through to the stage below).
-		mixerstrip::applyOutput( *this, fpp );
-		const bool panned = mixerstrip::applyPanMode( *this, fpp );
-		const ValueBuffer* panBuf = m_panModel.valueBuffer();
-		const float pan = m_panModel.value();
-		if (!panned && (panBuf != nullptr || pan != 0.0f))
-		{
-			for (f_cnt_t f = 0; f < fpp; ++f)
-			{
-				const float p = panBuf != nullptr ? panBuf->values()[f] : pan;
-				m_buffer[f][0] *= std::min(1.0f, 1.0f - p);
-				m_buffer[f][1] *= std::min(1.0f, 1.0f + p);
-			}
-		}
-
-		// 0.5.0 F7 (MX-060): the side channels' trim, VCA gain and balance (a no-op for stereo).
-		surround::processChannel( *this, fpp );
+		if( ! frozen ) { processInserts( fpp ); }
+		busfreeze::capture( *this, fpp );  // a render child capturing this bus only (Q050-124)
 
 		// D1: the volume multiply happens after the send loop, producing the
 		// post-fader snapshot used by post-fader sidechain taps.
-		// board card #709: publish this period's block to every outgoing
-		// cycle-permitted send. The receiver reads only the copy
-		// prepareMasterMix() commits before the NEXT period starts, so the
-		// two workers never touch this buffer (the sidechain-intermediate
-		// rule, applied to feedback).
-		for( MixerRoute * senderRoute : m_sends )
-		{
-			if( senderRoute->feedback() )
-			{
-				senderRoute->writeFeedback( m_buffer, fpp );
-			}
-		}
-
 		const float v = m_volumeModel.value();
 		updatePostFaderBuffer(v, fpp);
 
@@ -995,28 +1104,49 @@ void MixerChannel::doProcessing()
 		// post-fader = post-volume).
 		writeSidechainTaps(SidechainTapPoint::PreFader, fpp);
 		writeSidechainTaps(SidechainTapPoint::PostFader, fpp);
-		recordertaps::channelAt(*this, SidechainTapPoint::PreFader, fpp);  // 0.5.0 WF-086
-		recordertaps::channelAt(*this, SidechainTapPoint::PostFader, fpp);
+		recordTap(*this, SidechainTapPoint::PreFader, fpp);  // 0.5.0 WF-086
+		recordTap(*this, SidechainTapPoint::PostFader, fpp);
 		writeSidechainTaps(SidechainTapPoint::PostFaderNoGain, fpp);
 
 		// 0.5.0 MX-082: the post-fader inserts (skipped while empty: the meters then apply v as before).
 		const float meterGain = m_postInserts.process( *this, v, fpp );
+		// board card #709: publish this period's block to every outgoing cycle-permitted send, after the
+		// post-fader inserts so the loop carries what an ordinary send of the same kind carries.
+		postinserts::writeFeedback( *this, fpp );
 
-		SampleFrame peakSamples = getAbsPeakValues(m_buffer, fpp);
-		m_peakLeft = std::max(m_peakLeft, peakSamples[0] * meterGain);
-		m_peakRight = std::max(m_peakRight, peakSamples[1] * meterGain);
-		mixerstrip::updateMeters( *this, m_buffer, meterGain, fpp );  // 0.5.0 L08
+		updateChannelMeters( *this, meterGain, fpp );
 	}
-	// A muted channel never reaches this function: Mixer::masterMix handles
-	// muted channels directly (dependency bookkeeping plus the incoming delay
-	// lines' silence advance, #605 audit C7). The guard above stays as the
-	// invariant; the silence branch that used to live here was unreachable.
+	// A muted channel that is not a solo detector source never reaches this
+	// function: Mixer::masterMix handles it directly (dependency bookkeeping plus
+	// the incoming delay lines' silence advance, #605 audit C7). The guard above
+	// stays as the invariant; the silence branch that used to live here was unreachable.
 
 	// increment dependency counter of all receivers
 	processed();
 }
 
+#ifdef LMMS_TESTING
+namespace
+{
 
+//! Test seam (cluster new-p14-29): the mixerChannel() lookups that named no channel.
+int refusedLookups = 0;
+
+} // namespace
+
+MixerChannel* Mixer::refusedLookupForTesting()
+{
+	++refusedLookups;
+	return nullptr;
+}
+
+int Mixer::takeRefusedLookupsForTesting()
+{
+	const int count = refusedLookups;
+	refusedLookups = 0;
+	return count;
+}
+#endif
 
 Mixer::Mixer() :
 	Model( nullptr ),
@@ -1026,6 +1156,28 @@ Mixer::Mixer() :
 {
 	// create master channel
 	createChannel();
+	// Q050-306: a device install or a rate change replaces the loop a hardware insert's ping is
+	// measuring, and a replacement that keeps the sample rate cannot be inferred from the rate. The
+	// engine emits this from initDevices(), setAudioDevice() and restoreAudioDevice() - after the
+	// device has been stopped and before it is started again - so the pings are called off before
+	// any period runs on the new device.
+	if (AudioEngine* const engine = Engine::audioEngine())
+	{
+		connect(engine, &AudioEngine::sampleRateChanged, this, &Mixer::cancelPendingHardwareInsertPings,
+			Qt::DirectConnection);
+	}
+}
+
+
+void Mixer::cancelPendingHardwareInsertPings()
+{
+	// The cancel is the ping's own compare-and-swap (HardwareInsert::cancelPing), so it allocates
+	// nothing, takes no lock and waits for nothing. The measured figure is kept: a measurement is
+	// bound to the rate and the route, which the replacement may well have left alone.
+	for (MixerChannel* const channel : m_mixerChannels)
+	{
+		if (channel != nullptr) { channel->m_hardwareIo.insert.cancelPing(); }
+	}
 }
 
 
@@ -1094,6 +1246,7 @@ int Mixer::createChannel()
 
 void Mixer::activateSolo()
 {
+	for (MixerChannel* channel : m_mixerChannels) { channel->m_soloDetector.store(false); }
 	for (auto i = std::size_t{1}; i < m_mixerChannels.size(); ++i)
 	{
 		m_mixerChannels[i]->m_muteBeforeSolo = m_mixerChannels[i]->m_muteModel.value();
@@ -1104,9 +1257,22 @@ void Mixer::activateSolo()
 
 void Mixer::deactivateSolo()
 {
+	for (MixerChannel* channel : m_mixerChannels) { channel->m_soloDetector.store(false); }
 	for (auto i = std::size_t{1}; i < m_mixerChannels.size(); ++i)
 	{
 		m_mixerChannels[i]->m_muteModel.setValue( m_mixerChannels[i]->m_muteBeforeSolo );
+	}
+}
+
+void Mixer::keepSidechainSourcesForSolo()
+{
+	for (MixerChannel* channel : m_mixerChannels)
+	{
+		if (channel->m_muteModel.value()) { continue; }
+		for (MixerSidechainRoute* route : channel->m_sidechainReceives)
+		{
+			route->sender()->keepForSoloDetector();
+		}
 	}
 }
 
@@ -1115,7 +1281,16 @@ void Mixer::toggledSolo()
 	int soloedChan = -1;
 	bool resetSolo = m_lastSoloed != -1;
 	// Luna cluster 1523: a channel solo now owns the mute state.
-	m_soloingGroup = nullptr;
+	// cluster new-p15-130: end (and restore) the group solo first. Clearing
+	// the pointer alone left activateSolo() below to overwrite
+	// m_muteBeforeSolo with the group-solo-muted state, so clearing this
+	// channel solo kept the channels the group solo had muted muted (and a
+	// force-unmuted member unmuted) with no solo left to restore them.
+	if (m_soloingGroup != nullptr)
+	{
+		m_soloingGroup = nullptr;
+		deactivateSolo();
+	}
 	// 0.5.0 L08 (MX-029): additive solo keeps the earlier solos (MixerStrip.cpp).
 	if (mixerstrip::additiveSolo()) { applyAdditiveSolo(); return; }
 	//untoggle if lastsoloed is entered
@@ -1142,8 +1317,10 @@ void Mixer::toggledSolo()
 		// unmute the soloed chan and every channel it sends to/receives from
 		// #622: soloing a member soloes its whole VCA group, so the group is
 		// audible as a unit (the member -> group half of the solo link).
+		// Link contract (as applyGroupSolo): a group with its solo link off, or
+		// suspended, does not solo its members, so only a linked, live group expands.
 		VcaGroup* group = vcaGroupForChannel( static_cast<mix_ch_t>(soloedChan) );
-		if (group != nullptr)
+		if (group != nullptr && group->linksSolo() && !group->isSuspended())
 		{
 			for (mix_ch_t member : group->members())
 			{
@@ -1157,6 +1334,7 @@ void Mixer::toggledSolo()
 		{
 			m_mixerChannels[soloedChan]->unmuteForSolo();
 		}
+		keepSidechainSourcesForSolo();
 	} else {
 		deactivateSolo();
 	}
@@ -1171,11 +1349,16 @@ VcaGroup* Mixer::createVcaGroup(const QString& name, int id)
 {
 	if (id < 0)
 	{
-		// Lowest unused id, so ids stay small and a round trip through the
-		// project file re-creates the same ones.
-		id = 0;
+		// The next never-reused id (new-p21-82): the lowest-unused scan
+		// handed a removed group's id to the next new group, so undoing
+		// that remove afterwards re-created nothing - the id was taken.
+		// Explicit ids (a load, an undo restore) still work as before and
+		// advance the counter past themselves; the counter restarts only
+		// with the group set in clearVcaGroups().
+		id = m_nextVcaGroupId;
 		while (vcaGroup(id) != nullptr)
 		{
+			if (id == std::numeric_limits<int>::max()) { return nullptr; }
 			++id;
 		}
 	}
@@ -1186,6 +1369,10 @@ VcaGroup* Mixer::createVcaGroup(const QString& name, int id)
 
 	auto group = new VcaGroup(this, id, name.isEmpty() ? tr("VCA %1").arg(id) : name);
 	m_vcaGroups.push_back(group);
+	if (id >= m_nextVcaGroupId && id != std::numeric_limits<int>::max())
+	{
+		m_nextVcaGroupId = id + 1;
+	}
 	return group;
 }
 
@@ -1248,6 +1435,10 @@ void Mixer::clearVcaGroups()
 		delete group;
 	}
 	m_vcaGroups.clear();
+	// A fresh group set is a fresh id space - the boundary a project load
+	// crosses through clear(), where no undo snapshot of the old set is
+	// live any more. Within a set, ids are never reused (see above).
+	m_nextVcaGroupId = 0;
 	refreshGroups();
 }
 
@@ -1316,6 +1507,17 @@ void Mixer::applyGroupSolo(VcaGroup* group, bool soloed)
 		}
 	}
 
+	// cluster new-p15-130 (the reverse switch): a channel solo owns the mute
+	// state here, and activateSolo() would overwrite its saved pre-solo
+	// mutes with the channel-solo-muted state. Restore first, exactly as a
+	// channel solo taking over from a group solo does in toggledSolo(). The
+	// same-group re-entry case (m_soloingGroup == group) is restored too.
+	if (m_lastSoloed != -1 || m_soloingGroup == group)
+	{
+		deactivateSolo();
+		m_lastSoloed = -1;
+	}
+
 	activateSolo();
 	for (mix_ch_t member : group->members())
 	{
@@ -1324,6 +1526,7 @@ void Mixer::applyGroupSolo(VcaGroup* group, bool soloed)
 			m_mixerChannels[member]->unmuteForSolo();
 		}
 	}
+	keepSidechainSourcesForSolo();
 	// No channel's own solo flag drove this, so toggledSolo() has nothing to
 	// untoggle later.
 	m_lastSoloed = -1;
@@ -1338,6 +1541,8 @@ void Mixer::deleteChannel( int index )
 	// channel deletion is performed between mixer rounds
 	Engine::audioEngine()->requestChangeInModel();
 	mixerlisten::clear();  // 0.5.0 L09: the indices move, so no listen flag survives
+	// The preview destination is a saved index too (cluster new-p17-131); a project load keeps it as saved.
+	if (!m_clearing) { previewoutput::channelDeleted(index); }
 
 	// VCA groups (#622): drop the deleted channel and shift the members whose
 	// index moves down, the same bookkeeping the tracks below get. Done before
@@ -1403,6 +1608,12 @@ void Mixer::deleteChannel( int index )
 	}
 
 	MixerChannel * ch = m_mixerChannels[index];
+	// A record route tapping this channel would stay skipped by the input path with nothing left to push
+	// into it (cluster new-p17-140): put it back on the input, and say so.
+	if (const int reset = recordertaps::channelDeleted(ch->id()); reset > 0)
+	{
+		qWarning("Mixer: deleting channel %d put %d record route(s) tapping it back on the input", index, reset);
+	}
 
 	// delete all of this channel's sends and receives
 	while (!ch->m_sends.empty())
@@ -1577,6 +1788,7 @@ void Mixer::moveChannelLeft( int index )
 	const bool listenedA = mixerlisten::listening( a );
 	mixerlisten::setListening( a, mixerlisten::listening( b ) );
 	mixerlisten::setListening( b, listenedA );
+	previewoutput::channelsSwapped( a, b );  // cluster new-p17-131: the preview destination follows too
 
 	Engine::audioEngine()->doneChangeInModel();
 }
@@ -2025,7 +2237,9 @@ void Mixer::mixToChannel(const AudioBus& bus, mix_ch_t channel)
 	{
 		return;
 	}
-	if (mixerChannel->m_muteModel.value() != false)
+	// A channel the solo muted that still feeds an audible detector keeps its
+	// input: it is processed (inaudibly) so the detector gets its signal.
+	if (mixerChannel->m_muteModel.value() && !mixerChannel->m_soloDetector.load(std::memory_order_relaxed))
 	{
 		return;
 	}
@@ -2242,7 +2456,8 @@ int Mixer::resolveLatency(std::size_t index)
 	m_latencyOutputScratch[index] =
 		input + std::max(0, channel->m_fxChain.latencyFrames())
 		+ std::max(0, channel->m_postInserts.chain().latencyFrames())  // 0.5.0 MX-082 (0 while empty)
-		+ hardwareio::insertLatency( *channel );  // 0.5.0 F1 (MX-061): 0 while off or bypassed
+		+ hardwareio::insertLatency( *channel )  // 0.5.0 F1 (MX-061): 0 while off or bypassed
+		- channel->offsetFrames();  // Q050-339: a channel delay moves every path out of the channel (0 by default)
 	m_latencyVisitScratch[index] = 2;
 	return m_latencyOutputScratch[index];
 }
@@ -2272,6 +2487,9 @@ int Mixer::sidechainTapLatency(const MixerSidechainRoute& route) const
 
 void Mixer::updateLatencyCompensation()
 {
+#ifdef LMMS_TESTING
+	if (s_latencyUpdateProbe != nullptr) { s_latencyUpdateProbe(this); }
+#endif
 	const std::size_t count = m_mixerChannels.size();
 	if (count == 0 || m_latencyInputScratch.size() < count)
 	{
@@ -2295,9 +2513,10 @@ void Mixer::updateLatencyCompensation()
 			// so a handle pointing at a bus contributes nothing.
 			if (channel < count && !m_mixerChannels[channel]->isBus())
 			{
+				// Q050-339: less the track's manual offset (a negative offset raises the alignment point).
 				m_directSourceLatencyScratch[channel] =
 					std::max(m_directSourceLatencyScratch[channel],
-						std::max(0, handle->latencyFrames()));
+						std::max(0, handle->alignedLatencyFrames()));
 			}
 		}
 	}
@@ -2356,11 +2575,12 @@ void Mixer::updateLatencyCompensation()
 		for (const AudioBusHandle* handle : Engine::audioEngine()->audioBusHandles())
 		{
 			const mix_ch_t channel = handle->nextMixerChannel();
-			if (channel < count && !m_mixerChannels[channel]->isBus())
+			// Q050-174: a handle monitored unaligned applies no delay, so it cannot be clamped.
+			if (channel < count && !m_mixerChannels[channel]->isBus() && !handle->monitorUnaligned())
 			{
 				clamped = clamped
 					|| (m_latencyInputScratch[channel]
-						- std::max(0, handle->latencyFrames())) > cap;
+						- handle->alignedLatencyFrames()) > cap;
 			}
 		}
 	}
@@ -2372,15 +2592,19 @@ void Mixer::updateLatencyCompensation()
 		+ std::max(0, m_mixerChannels[0]->m_postInserts.chain().latencyFrames())  // 0.5.0 MX-082
 		+ hardwareio::insertLatency( *m_mixerChannels[0] );
 	const int alignment = m_latencyInputScratch[0];
-	// The alignment point is realised by delaying the earlier paths; no path
-	// can be delayed by more than the ring capacity, so a clamped alignment
-	// cannot be honoured. Publish what the graph can actually apply, keeping
-	// the master chain's own (always applied) latency on top. At or below the
-	// cap this is the exact requested value.
+	// The alignment point is realised by DELAYING the earlier paths; the path
+	// that is already that late needs no delay, so no clamp can move it. A
+	// clamped edge therefore arrives EARLY (its own latency plus the applied
+	// cap, short of the alignment) and shortens no path: the graph's latency
+	// is the LAST path to arrive, which is the alignment point itself,
+	// keeping the master chain's own (always applied) latency on top.
+	// Publishing min(alignment, cap) understated that by the clamped-away
+	// remainder - a path that reports more than the cap really arrives at its
+	// own figure while the report said only the cap - and the number is what a
+	// null test's shift and a render's skip are set from. `clamped` stays the
+	// mixer's own verdict on the delays the graph could not apply.
 	m_latencyCompensationClamped.store(clamped, std::memory_order_relaxed);
-	m_totalLatencyFrames.store(
-		(clamped ? std::min(alignment, cap) : alignment) + masterChain,
-		std::memory_order_relaxed);
+	m_totalLatencyFrames.store(alignment + masterChain, std::memory_order_relaxed);
 }
 
 
@@ -2388,6 +2612,10 @@ void Mixer::updateLatencyCompensation()
 void Mixer::masterMix( SampleFrame* _buf )
 {
 	const int fpp = Engine::audioEngine()->framesPerPeriod();
+
+	// 0.5.0 WF-072/086: publish pending record-tap changes once per period, before any worker (channel
+	// taps) or this thread's master tap reads them, so a route has one source for the whole period.
+	recordertaps::beginPeriod();
 
 	// cluster new-p10-249: fold render-thread input partials into the channel
 	// buses at the period barrier, before any channel is processed.
@@ -2416,12 +2644,17 @@ void Mixer::masterMix( SampleFrame* _buf )
 		// Relaxed: this period's value reaches a worker through the job
 		// queue's release/acquire pair (ThreadableJob::queue() / process()),
 		// which orders every store made here before the job becomes visible.
-		ch->m_muted.store( ch->m_muteModel.value(), std::memory_order_relaxed );
+		// m_detectorOnly is the solo detector latch (m_soloDetector, written by
+		// the control thread): muted audibly, but still processed.
+		const bool muted = ch->m_muteModel.value();
+		ch->m_detectorOnly.store( muted && ch->m_soloDetector.load(std::memory_order_relaxed),
+			std::memory_order_relaxed );
+		ch->m_muted.store( muted, std::memory_order_relaxed );
 	}
 
 	for( MixerChannel * ch : m_mixerChannels )
 	{
-		if( ch->m_muted.load(std::memory_order_relaxed) ) // instantly "process" muted channels
+		if( ch->skipsProcessing() ) // instantly "process" muted channels (not solo detector sources)
 		{
 			// PDC (#605 audit C7): a muted channel never runs doProcessing(),
 			// so the incoming delay lines would freeze for the whole mute and
@@ -2503,9 +2736,12 @@ void Mixer::masterMix( SampleFrame* _buf )
 		const float v = postinserts::faderValue( *m_mixerChannels[0], nullptr );
 		MixHelpers::addMultiplied( _buf, m_mixerChannels[0]->m_buffer, v, fpp );
 	}
+	// Q050-124: a bus-freeze render child writes the captured bus instead of the master (a no-op everywhere else).
+	busfreeze::replaceOutput( _buf, fpp );
 	// 0.5.0 F7 (MX-060): a surround master's other speakers - onto the outputs, or folded into the mix.
 	surround::masterOutput( *this, _buf, fpp );
 	recordertaps::master( _buf, fpp );  // 0.5.0 WF-072: a record route resampling the master
+	realtimeexport::master( _buf, fpp );  // Q050-089.2: render.realtime keeps the master (one load while idle)
 	// 0.5.0 F1 (MX-040, MX-036, MX-061): direct outs, cue mixes and insert sends onto the hardware outputs.
 	hardwareio::mixOutputs( *this, _buf, fpp );
 	// 0.5.0 L09 (MX-037): a channel listened to (AFL / PFL) replaces the mix on the output - unless the
@@ -2564,6 +2800,7 @@ void Mixer::clearChannel(mix_ch_t index)
 	ch->m_postInserts.clear();  // 0.5.0 MX-082
 	ch->m_hardwareIo.clear();  // 0.5.0 F1
 	ch->m_surround.reset();  // 0.5.0 F7
+	if( ch->m_freeze.isFrozen() ) { busfreeze::clear( *ch ); }  // Q050-124
 	ch->m_volumeModel.setValue( 1.0f );
 	ch->m_panModel.setValue( 0.0f );
 	ch->m_muteModel.setValue( false );
@@ -2648,6 +2885,7 @@ void Mixer::saveSettings( QDomDocument & _doc, QDomElement & _this )
 		ch->m_muteModel.saveSettings( _doc, mixch, "muted" );
 		ch->m_soloModel.saveSettings( _doc, mixch, "soloed" );
 		mixerstrip::save( *ch, mixch );  // 0.5.0 L08: only what differs from the defaults
+		busfreeze::save( *ch, mixch );  // Q050-124: only while the bus is frozen
 		mixch.setAttribute("num", static_cast<qulonglong>(i));
 		// SPEC-stable-ids.md 3.1/3.2, slice 2: the channel's stable id as an
 		// ATTRIBUTE on the channel's own element, BESIDE `num` - which keeps
@@ -2824,7 +3062,9 @@ void Mixer::loadSettings( const QDomElement & _this )
 		{
 			song->collectError(QObject::tr(
 				"Project mixer %1 index '%2' is outside the range this project describes (0-%3); item ignored.")
-				.arg(item, value, QString::number(describedChannels)));
+				// The highest VALID index is describedChannels-1 (a count, not a
+				// max); clamped so a file describing no channels still prints 0-0.
+				.arg(item, value, QString::number(qMax(describedChannels - 1, 0))));
 		}
 	};
 
@@ -2938,8 +3178,13 @@ void Mixer::loadSettings( const QDomElement & _this )
 			m_mixerChannels[num]->setColor(QColor{mixch.attribute("color")});
 		}
 
-		m_mixerChannels[num]->m_fxChain.restoreState( mixch.firstChildElement(
-			m_mixerChannels[num]->m_fxChain.nodeName() ) );
+		{
+			// Q050-155.2: a discrete-N channel's devices load with N track channels, so their pins past the
+			// stereo pair are read back (the <surround> element itself is applied below, as before).
+			const AudioPortsModel::HostBusScope hostBus( surround::savedDiscreteChannels( mixch ) );
+			m_mixerChannels[num]->m_fxChain.restoreState( mixch.firstChildElement(
+				m_mixerChannels[num]->m_fxChain.nodeName() ) );
+		}
 
 		// #599: the channel's rack, if the project has one. A project with no
 		// <rack> element loads an empty rack, which is off the signal path.
@@ -2947,6 +3192,7 @@ void Mixer::loadSettings( const QDomElement & _this )
 		m_mixerChannels[num]->m_postInserts.load( mixch );  // 0.5.0 MX-082: absent empties it
 		m_mixerChannels[num]->m_hardwareIo.load( mixch, Engine::audioEngine()->framesPerPeriod() );  // 0.5.0 F1
 		m_mixerChannels[num]->m_surround.load( mixch );  // 0.5.0 F7: absent is stereo, panner off
+		busfreeze::load( *m_mixerChannels[num], mixch );  // Q050-124: absent is unfrozen
 
 		// mixer sends
 		QDomNodeList chData = mixch.childNodes();
@@ -3017,11 +3263,7 @@ void Mixer::loadSettings( const QDomElement & _this )
 					continue;
 				}
 				allocateChannelsTo( sendTo, describedChannels );
-				const int mode = chDataItem.attribute( "mode" ).toInt();
-				const SidechainTapPoint tap =
-					( mode >= 0 && mode <= 3 )
-						? static_cast<SidechainTapPoint>( mode )
-						: SidechainTapPoint::PreFader;
+				const SidechainTapPoint tap = parseSidechainTapPoint( chDataItem );
 				MixerSidechainRoute * mxr =
 					createSidechainSend( num, sendTo, 1.0f, tap );
 				// Luna cluster 4277: a file that states the route is deferred
@@ -3054,7 +3296,8 @@ void Mixer::loadSettings( const QDomElement & _this )
 		}
 
 		// An id the file recorded is preserved (so a group keeps its identity
-		// across a round trip); a file without one gets the lowest free id.
+		// across a round trip); a file without one (or with a duplicate)
+		// gets a fresh, never-reused id.
 		const QString idAttr = groupDom.attribute( "id" );
 		const QString name = groupDom.attribute( "name" );
 		const int requestedId = idAttr.isEmpty() ? -1 : idAttr.toInt();
@@ -3074,7 +3317,16 @@ void Mixer::loadSettings( const QDomElement & _this )
 		// with a default of 1, so a <vcagroup> written before the edit half
 		// existed loads as the locked group it was.
 		group->setPhaseLocked( groupDom.attribute( "locked", "1" ) != QString( "0" ) );
-		group->setParentId( groupDom.attribute( "parent", QString::number( VcaGroup::NoParent ) ).toInt() );
+		// Luna cluster new-p18-59: `parent` is read only when it PARSES. toInt()
+		// answers 0 for a value it cannot convert, and 0 is a group id (the
+		// first one), so a present but non-numeric attribute used to nest the
+		// group under group 0 and scale its members by group 0's fader. The
+		// application only ever writes a parent the model held, so an
+		// unparseable value names no group; an absent one keeps its default.
+		bool parentParsed = false;
+		const int parentId = groupDom.attribute( "parent",
+			QString::number( VcaGroup::NoParent ) ).toInt( &parentParsed );
+		group->setParentId( parentParsed ? parentId : VcaGroup::NoParent );
 		const QString links = groupDom.attribute( "links", "gms" );
 		group->setLinks( links.contains( 'g' ), links.contains( 'm' ), links.contains( 's' ) );
 		group->setSuspended( groupDom.attribute( "suspended", "0" ).toInt() != 0 );
@@ -3091,7 +3343,18 @@ void Mixer::loadSettings( const QDomElement & _this )
 			// `missing` instead.
 			if( memberDom.nodeName() == QString( "edittrack" ) )
 			{
-				group->addEditTrack( memberDom.attribute( "track" ).toInt() );
+				// The attribute is converted by a CHECKED read: toInt() answers
+				// 0 for a missing, empty, non-numeric or overflowing value, and
+				// 0 is a real stable track id, so an unchecked conversion added
+				// the project's first track to an edit set that never named it.
+				// An element that names no track id is dropped; the application
+				// writes a plain non-negative id here, so no saved membership
+				// is lost.
+				int editTrack = -1;
+				if( parseProjectTrackId( memberDom.attribute( "track" ), editTrack ) )
+				{
+					group->addEditTrack( editTrack );
+				}
 				continue;
 			}
 			if( memberDom.nodeName() != QString( "member" ) )

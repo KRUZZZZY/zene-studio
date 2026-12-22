@@ -141,6 +141,10 @@ LMMS_EXPORT void registerLinkAudioCommands(ControlRegistry& registry);
  *  reach it - there is no interface for freeze in this release. */
 LMMS_EXPORT void registerFreezeCommands(ControlRegistry& registry);
 
+/*! Q050-124: freeze.bus and freeze.unfreeze_bus - a mixer bus's output rendered and played in place of its live
+ *  inputs (include/MixerBusFreeze.h); the mixer strip's context menu runs the same two ids. */
+LMMS_EXPORT void registerBusFreezeCommands(ControlRegistry& registry);
+
 /*! The folder half of the track.* group (owner items 3+20+21): track.set_folder,
  *  track.folder_set_collapsed, track.set_routing, track.set_pinned and
  *  track.folder_get_state, plus the four named-visibility-set verbs in their own
@@ -283,9 +287,10 @@ LMMS_EXPORT void registerRoutingCommands(ControlRegistry& registry);
  * own, so this group is only the topology.
  */
 LMMS_EXPORT void registerBusCommands(ControlRegistry& registry);
-/*! port.get_state / port.set_pin - the audio-ports pin matrix (feature row 29):
+/*! port.get_state / port.set_pin / port.set_pins - the audio-ports pin matrix (feature row 29):
  * the device's AudioPortsModel, its in/out matrices and the pin write the
- * PinConnector view performs (AudioPortsModel::Matrix::setPin).
+ * PinConnector view performs (AudioPortsModel::Matrix::setPin); port.set_pins
+ * (Q050-155.2) is a whole routing as one edit and one undo step.
  */
 LMMS_EXPORT void registerPortCommands(ControlRegistry& registry);
 /*! The five groups above, registered as ONE call from ControlRegistry.cpp's
@@ -409,6 +414,13 @@ LMMS_EXPORT void registerMasteringCommands(ControlRegistry& registry);
  * the choice is the user's (docs/AUTO-MASTERING.md section 8).
  */
 LMMS_EXPORT void registerMasteringRunCommands(ControlRegistry& registry);
+/*! 0.5.0 L12 (Q050-317.1): the mastering release sequence - the ordered songs of a release, each
+ *  with its own processing, fade-in/fade-out and the silence that follows it. The reads
+ *  (mastering.sequence_list) and the four edits (song_add / song_set / song_move / song_remove)
+ *  live in ControlCommandsMasteringSequence.cpp; each edit is one undo step that puts the whole
+ *  previous list back, and the state is saved as the project's <mastering-sequence> section.
+ *  Rendering the songs and the whole release is the next stage, not this one. */
+LMMS_EXPORT void registerMasteringSequenceCommands(ControlRegistry& registry);
 /*! The `detect.*` group (feature row 34 of docs/FEATURE-LIST-0.3.0.md): transient /
  *  BPM / key detection for an imported audio file, over the control surface -
  *  detect.analyze (the SUGGESTION: one file in, tempo + first transient + key out,
@@ -502,6 +514,8 @@ LMMS_EXPORT void registerDeviceCommands(ControlRegistry& registry);
  *  `export.set_loudness_report` in src/core/ControlCommandsExport.cpp.
  */
 LMMS_EXPORT void registerMeterCommands(ControlRegistry& registry);
+//! Q050-100: meter.speak and meter.set_peak_watch, the speech half of the meter group.
+LMMS_EXPORT void registerMeterSpeechCommands(ControlRegistry& registry);
 /*! clip.link_create / clip.link_remove / clip.link_get_state / clip.link_sync -
  *  the linked / smart clip relation (feature-list row 6, board task #645): two
  *  clips that share one source, so an edit to one is seen by all of them, with
@@ -530,8 +544,9 @@ LMMS_EXPORT void registerClipLinkStateCommands(ControlRegistry& registry);
  *  group (amplify / normalize / reverse / fade) are declared next. Declared here
  *  rather than in include/ControlRegistry.h because that header sits at the
  *  file-length ratchet's limit; registered by
- *  src/core/ControlRegistryRegistrations.cpp. Socket-only this release: no
- *  interface reaches these ids (docs/KNOWN-LIMITATIONS.md). */
+ *  src/core/ControlRegistryRegistrations.cpp. Offered in the interface as a
+ *  sample track's More > Insert Test Signal... as well as on the control socket
+ *  and through MCP (docs/KNOWN-LIMITATIONS.md). */
 LMMS_EXPORT void registerSampleCommands(ControlRegistry& registry);
 /*! sample.amplify / sample.normalize / sample.reverse / sample.fade - the
  *  group's four BAKERS, in their own translation unit (the clip group's
@@ -676,6 +691,12 @@ LMMS_EXPORT void registerChordWriteCommands(ControlRegistry& registry);
  * given. Named in docs/KNOWN-LIMITATIONS.md and the release notes.
  */
 LMMS_EXPORT void registerProjectArchiveCommands(ControlRegistry& registry);
+/*! project.media_usage / project.media_cleanup - the Project Media completion (Q050-121):
+ *  per-file reference counts from the saved project document, the unused files in the managed
+ *  `media` folder, and the rechecked removal of a selected set of those unused files.
+ *  The engine half is include/ControlProjectMedia.h. The cleanup is IRREVERSIBLE: a deleted
+ *  media file is not restorable by project undo. */
+LMMS_EXPORT void registerProjectMediaCommands(ControlRegistry& registry);
 /*! The mmpz-git depth group (feature row 42, task #612): project.merge,
  *  project.diff, project.conflicts, project.audible_diff, over
  *  tools/mmpz-git/mmpz_git.py.  No compile-time switch: shipped everywhere.
@@ -706,11 +727,14 @@ LMMS_EXPORT void registerUndoHistoryCommands(ControlRegistry& registry);
  *  It builds ON the landed MIDI-learn path (src/core/MidiLearn.cpp, the
  *  midi.learn_toggle / midi.device_list ids): a control bound by learn, by a
  *  project load or by controller.template_apply all answer to the same
- *  address, the model's fullDisplayName().
+ *  address, the model's fullDisplayName(). Every verb also takes a place that no
+ *  other parameter shares: track + parameter, track + param (a track's own knob or
+ *  a channel's fader), or index + param (an LFO controller's own knob).
  *
- *  OSC IS OUT (Bar 3): this group is MIDI controller surfaces only. There is no
- *  interface for any of it in this release - the group is the only way to reach
- *  it. Named in docs/KNOWN-LIMITATIONS.md and the release notes. */
+ *  This group is MIDI controller surfaces only; OSC is the separate, opt-in
+ *  osc.* server (Q050-205, include/OscCommands.h). Its interface is Customise >
+ *  MIDI Mappings... and Mapping Templates...; Lua control-surface scripts are
+ *  controller.script_* (Q050-081, include/ControllerScript.h). */
 LMMS_EXPORT void registerControllerSurfaceCommands(ControlRegistry& registry);
 /*! controller.template_save / template_list / template_apply / template_delete -
  *  the four FILE verbs of the same group, in their own translation unit
@@ -771,6 +795,8 @@ LMMS_EXPORT void registerRangeCommands(ControlRegistry& registry);
 LMMS_EXPORT void registerClipEnvelopeCommands(ControlRegistry& registry);
 //! 0.5.0 L07 (ED-130): clip.controllers_get / set (ControlCommandsClipControllers.cpp).
 LMMS_EXPORT void registerClipControllerCommands(ControlRegistry& registry);
+//! Q050-291.1: clip.controllers_to_automation / controllers_from_automation (ControlCommandsControllerConvert.cpp).
+LMMS_EXPORT void registerClipControllerConvertCommands(ControlRegistry& registry);
 //! 0.5.0 L07 (ED-145/113): track.input_transform_get / set (ControlCommandsInputTransform.cpp).
 LMMS_EXPORT void registerInputTransformCommands(ControlRegistry& registry);
 //! 0.5.0 L07 (ED-137): warp.quantize - quantise audio (ControlCommandsWarpQuantize.cpp).
@@ -789,6 +815,12 @@ LMMS_EXPORT void registerMixerListenCommands(ControlRegistry& registry);
 LMMS_EXPORT void registerVcaNestCommands(ControlRegistry& registry);
 //! 0.5.0 L08: mixer.set_many and the strip settings (ControlCommandsMixerStrip.cpp).
 LMMS_EXPORT void registerMixerStripCommands(ControlRegistry& registry);
+//! Q050-088: mixer.console_strip - one channel's Console section (ControlCommandsConsoleStrip.cpp).
+LMMS_EXPORT void registerConsoleStripCommand(ControlRegistry& registry);
+//! Q050-339: pdc.set_offset - a track's or a channel's manual delay (ControlCommandsTrackOffset.cpp).
+LMMS_EXPORT void registerTrackOffsetCommand(ControlRegistry& registry);
+//! Q050-340: meter.inputs - every capture channel's level and the armed tracks' inputs (ControlCommandsInputMeters.cpp).
+LMMS_EXPORT void registerInputMetersCommand(ControlRegistry& registry);
 LMMS_EXPORT void registerMixerRenameCommands(ControlRegistry& registry);  //!< 0.5.0 theme 13: mixer.rename_channel (ControlCommandsMixerRename.cpp)
 //! 0.5.0 L10 (MX-076/092): plugin.copy, chain.copy, plugin.ab (ControlCommandsDeviceCopy.cpp).
 LMMS_EXPORT void registerDeviceCopyCommands(ControlRegistry& registry);
@@ -804,6 +836,9 @@ LMMS_EXPORT void registerRemoteCommands(ControlRegistry& registry);
 LMMS_EXPORT void registerDrumRackCommand(ControlRegistry& registry);
 //! 0.5.0 L03 (WF-080 / WF-082 / ED-168): transport.record_options, comp.cycle (ControlCommandsRecordingPass.cpp).
 LMMS_EXPORT void registerRecordingPassCommands(ControlRegistry& registry);
+//! Q050-054.1: track.set_midi_arm, record.midi_capture_status / midi_capture_commit - MIDI takes recorded on armed
+//! instrument tracks by transport.record (ControlCommandsMidiTakes.cpp).
+LMMS_EXPORT void registerMidiTakeCommands(ControlRegistry& registry);
 //! 0.5.0 L02 (WF-069): session.bindings_connect / bind / bind_learn / unbind / bindings (ControlCommandsLaunchBindings.cpp).
 LMMS_EXPORT void registerLaunchBindingCommands(ControlRegistry& registry);
 //! 0.5.0 L02 (WF-055): session.capture_to_slot (ControlCommandsSessionCapture.cpp).
@@ -811,6 +846,13 @@ LMMS_EXPORT void registerSessionCaptureCommand(ControlRegistry& registry);
 //! 0.5.0 L02 (WF-055): session.record_slot / record_slot_status / record_slot_land - audio into a launcher cell
 //! (ControlCommandsSessionAudioRecord.cpp).
 LMMS_EXPORT void registerSessionAudioRecordCommands(ControlRegistry& registry);
+//! 0.5.0 L10 (Q050-156): record.sampler_capture / sampler_capture_stop / sampler_capture_status /
+//! sampler_capture_land - an input take recorded straight into a sampler instrument
+//! (ControlCommandsSamplerTake.cpp).
+LMMS_EXPORT void registerSamplerTakeCommands(ControlRegistry& registry);
+//! 0.5.0 L10 (Q050-263): plugin.slice_get / slice_set - the per-slice SlicerT controls
+//! (ControlCommandsSlicerSlices.cpp).
+LMMS_EXPORT void registerSlicerSliceCommands(ControlRegistry& registry);
 //! 0.5.0 L01 (MX-159): transport.low_latency (ControlCommandsLowLatency.cpp).
 LMMS_EXPORT void registerLowLatencyCommand(ControlRegistry& registry);
 //! 0.5.0 L11 (WF-006): browser.collection_save / remove / collections / collection_run.
@@ -828,6 +870,8 @@ LMMS_EXPORT void registerClipArrangeCommands(ControlRegistry& registry);
 //! 0.5.0 L06: automation.lane_add / add_trim / draw_shape / transform / thin / set_curve /
 //! last_touched (ControlCommandsAutomationLanes.cpp).
 LMMS_EXPORT void registerAutomationLaneCommands(ControlRegistry& registry);
+//! 0.5.0 L04 (Q050-283.2): track.set_role - a neutral row given an instrument, and back (ControlCommandsTrackRole.cpp).
+LMMS_EXPORT void registerTrackRoleCommands(ControlRegistry& registry);
 //! 0.5.0 L07: note.scale / ratchet / list / transform_where (ControlCommandsNoteShape.cpp) and
 //! key_names.* (ControlCommandsKeyNames.cpp).
 LMMS_EXPORT void registerNoteShapeCommands(ControlRegistry& registry);
@@ -835,6 +879,26 @@ LMMS_EXPORT void registerKeyNameCommands(ControlRegistry& registry);
 //! 0.5.0 L07 (W3): note.invert / arpeggiate / flam / transpose_in_key / repeat / generate
 //! (ControlCommandsNoteTools.cpp).
 LMMS_EXPORT void registerNoteToolCommands(ControlRegistry& registry);
+//! 0.5.0 Q050-221.1 (L07): note.generate_melody, a seeded melodic contour in the active scale
+//! (ControlCommandsNoteMelody.cpp).
+LMMS_EXPORT void registerNoteMelodyCommands(ControlRegistry& registry);
+//! 0.5.0 Q050-294.3: note.step_fill, a seeded shape or random fill of a clip's step columns in the active scale
+//! (ControlCommandsNoteStepFill.cpp).
+LMMS_EXPORT void registerNoteStepFillCommands(ControlRegistry& registry);
+/*! Q050-211 (0.5.0 L07): note.step_input - one step of step entry: a note (or a chord) lands at the
+ *  clip's step cursor (include/ControlStepInput.h) and the cursor moves on by the grid step, one
+ *  MidiClip journal checkpoint per step. The note editor's Step input mode calls it for a MIDI key
+ *  and for a computer key alike, and an agent on the socket makes the same call
+ *  (ControlCommandsNoteStepInput.cpp).
+ */
+LMMS_EXPORT void registerNoteStepInputCommands(ControlRegistry& registry);
+/*! Q050-211 (0.5.0 L07): note.record_on / note.record_off / note.record_end - live recording's two
+ *  MIDI edges and the end of a take: a note is opened where the playhead is and closed where the key
+ *  comes up, and ONE MidiClip journal checkpoint covers the whole take (include/ControlNoteRecord.h).
+ *  The note editor's Record button sends the same commands for every MIDI key it hears
+ *  (ControlCommandsNoteRecord.cpp).
+ */
+LMMS_EXPORT void registerNoteRecordCommands(ControlRegistry& registry);
 //! 0.5.0 L07 (W3): note.move_to_track / split_by_pitch, scale.detect, transport.panic
 //! (ControlCommandsNoteMoves.cpp).
 LMMS_EXPORT void registerNoteMoveCommands(ControlRegistry& registry);
@@ -844,8 +908,10 @@ LMMS_EXPORT void registerNoteHarmonyCommands(ControlRegistry& registry);
 //! midi_options (ControlCommandsNotePlayback.cpp).
 LMMS_EXPORT void registerNotePlaybackCommands(ControlRegistry& registry);
 //! 0.5.0 L08 (W3): mixer.options / send_enable / create_return / find / adjust / order_by_tracks,
-//! vca.color_members, chain.bypass_all / clean (ControlCommandsMixerTools.cpp).
+//! vca.color_members (ControlCommandsMixerTools.cpp).
 LMMS_EXPORT void registerMixerToolCommands(ControlRegistry& registry);
+//! chain.bypass_all and chain.clean (ControlCommandsChainTools.cpp).
+LMMS_EXPORT void registerChainToolCommands(ControlRegistry& registry);
 //! 0.5.0 L02 (W3): session.release_slot / jump_slot / capture_scene / set_playlist / launch_group /
 //! setlist / setlist_go (ControlCommandsSessionPerform.cpp).
 LMMS_EXPORT void registerSessionPerformCommands(ControlRegistry& registry);
@@ -860,6 +926,7 @@ LMMS_EXPORT void registerRecordToolCommands(ControlRegistry& registry);
 //! section.* (ControlCommandsSections.cpp).
 LMMS_EXPORT void registerArrangeToolCommands(ControlRegistry& registry);
 LMMS_EXPORT void registerSectionCommands(ControlRegistry& registry);
+LMMS_EXPORT void registerFolderSpanCommands(ControlRegistry& registry);
 //! 0.5.0 L05/L06 (W3): sample.crop / make_unique, clip.fade_curve (ControlCommandsSampleTools.cpp); automation.switches /
 //! trim_get / trim_set / move_point (ControlCommandsAutomationTools.cpp).
 LMMS_EXPORT void registerSampleToolCommands(ControlRegistry& registry);
@@ -870,11 +937,22 @@ LMMS_EXPORT void registerAudioAnalysisCommands(ControlRegistry& registry);
 LMMS_EXPORT void registerClipImportFileCommands(ControlRegistry& registry);
 //! 0.5.0 L05 (ED-156): sample.edit_range (ControlCommandsSampleRange.cpp).
 LMMS_EXPORT void registerSampleRangeCommands(ControlRegistry& registry);
+//! 0.5.0 L05 (Q050-106): sample.split_stereo, the stereo source as two mono WAV files
+//! (ControlCommandsSampleStereo.cpp).
+LMMS_EXPORT void registerSampleStereoCommands(ControlRegistry& registry);
+//! Q050-523 (Rune E7): sample.peaks / read / release, ranged peaks and samples with binary transport
+//! (ControlCommandsSampleWaveform.cpp).
+LMMS_EXPORT void registerSampleWaveformCommands(ControlRegistry& registry);
 //! 0.5.0 L09 (MX-053, MX-140, MX-042): mixer.send_meters, mixer.eq_compare, browser.preview_output, monitor.control_room
 //! (ControlCommandsMixerMeters.cpp).
 LMMS_EXPORT void registerMixerMeterCommands(ControlRegistry& registry);
+//! 0.5.0 L08 (Q050-231.1): mixer.masking_report, read-only cross-channel masking clashes and cut proposals
+//! (ControlCommandsMixerMasking.cpp).
+LMMS_EXPORT void registerMixerMaskingCommands(ControlRegistry& registry);
 //! 0.5.0 L09 (MX-062): track.midi_out (ControlCommandsTrackMidiOut.cpp).
 LMMS_EXPORT void registerTrackMidiOutCommands(ControlRegistry& registry);
+//! 0.5.0 L09 (Q050-252.1, MX-062): device.external_* - an instrument track's External MIDI device (ControlCommandsExternalDevice.cpp).
+LMMS_EXPORT void registerExternalDeviceCommands(ControlRegistry& registry);
 //! 0.5.0 L04 (ED-049): track.version_list / save / switch / remove (ControlCommandsTrackVersions.cpp).
 LMMS_EXPORT void registerTrackVersionCommands(ControlRegistry& registry);
 //! 0.5.0 L07 (ED-086): clip.export_musicxml (ControlCommandsScoreExport.cpp).
@@ -888,6 +966,10 @@ LMMS_EXPORT void registerTrackLookCommands(ControlRegistry& registry);
 //! notes are on screen: this version's notes count as shown.
 LMMS_EXPORT void registerAssistantCommands(ControlRegistry& registry);
 LMMS_EXPORT void markWhatsNewSeen();
+//! Q050-501: app.update_check_get / _set / _run and window.update_check / update_download_page. Defined and registered
+//! only with ZENE_UPDATE_CHECK_ENABLED, and registering nothing where something else updates the program.
+LMMS_EXPORT void registerUpdateCheckCommands(ControlRegistry& registry);
+LMMS_EXPORT void registerUpdateCheckWindowCommands(ControlRegistry& registry);
 //! window.stay_on_top / tidy / large_clock / tuner / ask / whats_new / focus_panel / accessibility_report and
 //! view.crosshair (src/gui/ControlCommandsWorkspace.cpp).
 LMMS_EXPORT void registerWorkspaceCommands(ControlRegistry& registry);
@@ -904,12 +986,16 @@ LMMS_EXPORT void registerTunerCommands(ControlRegistry& registry);
 //! metadata / locks, track.set_locked, clip.set_locked (ControlCommandsProjectInfo.cpp).
 LMMS_EXPORT void registerMixerSnapshotCommands(ControlRegistry& registry);
 LMMS_EXPORT void registerProjectInfoCommands(ControlRegistry& registry);
-//! 0.5.0 L11 (W3): browser.save_clip (ControlCommandsLibraryClips.cpp); browser.reindex / index_status / index_query /
+//! 0.5.0 L11 (W3): browser.save_clip (ControlCommandsLibraryClips.cpp) - an arrangement clip or, since
+//! Q050-273.1, a populated audio launcher cell addressed by track + scene (LibraryCellAudio.cpp);
+//! browser.reindex / index_status / index_query /
 //! similar (ControlCommandsBrowserIndex.cpp); browser.thumbnail / preview / preview_stop (ControlCommandsBrowserMedia.cpp);
 //! browser.browse / history / history_go / sources / remember_source (ControlCommandsBrowserNavigation.cpp).
 LMMS_EXPORT void registerLibraryClipCommands(ControlRegistry& registry);
 LMMS_EXPORT void registerBrowserIndexCommands(ControlRegistry& registry);
 LMMS_EXPORT void registerBrowserMediaCommands(ControlRegistry& registry);
+//! Q050-183.1: audio.test_tone / audio.test_tone_stop (ControlCommandsAudioTestTone.cpp).
+LMMS_EXPORT void registerAudioTestToneCommands(ControlRegistry& registry);
 LMMS_EXPORT void registerBrowserNavigationCommands(ControlRegistry& registry);
 //! 0.5.0 L12 (W3): render.queue_add / convert / queue_list / queue_cancel / queue_clear / queue_report, app.tasks /
 //! task_cancel (ControlCommandsRenderQueue.cpp); track.flatten (ControlCommandsTrackFlatten.cpp).
@@ -936,6 +1022,48 @@ LMMS_EXPORT void registerW3EngineCommands(ControlRegistry& registry);
 //! command too, so GUI and agents share one implementation (ControlCommandsClipMute.cpp;
 //! its own unit because the clip group's file ratchet is not moved for a new feature).
 LMMS_EXPORT void registerClipMuteCommands(ControlRegistry& registry);
+//! events.subscribe / unsubscribe / get_state: ordered, bounded project-change events (Q050-334.1).
+LMMS_EXPORT void registerEventsCommands(ControlRegistry& registry);
+//! Q050-521 (Rune E5): transport.loop_get / loop_set - the arrangement loop (ControlCommandsTransportLoop.cpp).
+LMMS_EXPORT void registerTransportLoopCommands(ControlRegistry& registry);
+//! Q050-521 (Rune E5): clip.get_state / clip.rename, and clip.move's move to another track
+//! (ControlCommandsClipState.cpp).
+LMMS_EXPORT void registerClipStateCommands(ControlRegistry& registry);
+//! Rune engine gaps (2026-12-02): project.notes_get / notes_set - the project notes, also without the interface
+//! (ControlCommandsProjectNotes.cpp).
+LMMS_EXPORT void registerProjectNotesCommands(ControlRegistry& registry);
+//! Rune engine gaps (2026-12-02): note.audition_start / audition_stop - one note, as a key of the track's keyboard
+//! (ControlCommandsNoteAudition.cpp).
+LMMS_EXPORT void registerNoteAuditionCommands(ControlRegistry& registry);
+//! Rune engine gaps (2026-12-02): pattern.get_state / track_add / track_remove - the Pattern Editor's own tracks
+//! (ControlCommandsPattern.cpp).
+LMMS_EXPORT void registerPatternCommands(ControlRegistry& registry);
+//! Rune engine gaps (2026-12-03): track.param_list / param_get / param_set - a track's own knobs
+//! (ControlCommandsTrackParams.cpp).
+LMMS_EXPORT void registerTrackParamCommands(ControlRegistry& registry);
+//! Rune engine gaps (2026-12-03): songcontroller.list / add / remove / param_set / connect / disconnect - the song's
+//! LFO and peak controllers (ControlCommandsSongController.cpp).
+LMMS_EXPORT void registerSongControllerCommands(ControlRegistry& registry);
+//! Rune engine lane 3 (2026-12-21): meter.scope, one channel's stereo frames (ControlCommandsMeterScope.cpp), and
+//! browser.favorites_list / _add / _remove (ControlCommandsBrowserFavorites.cpp).
+LMMS_EXPORT void registerMeterScopeCommand(ControlRegistry& registry);
+//! Rune engine lane 3 (D6): midi.test_inject / midi.test_sent, the two ends of the test MIDI client (include/MidiTest.h).
+LMMS_EXPORT void registerMidiTestCommands(ControlRegistry& registry);
+//! Rune engine lane 3 (D7, D8): midi.learn_start / _cancel / _get_state and note.step_input_set / _get.
+LMMS_EXPORT void registerMidiEntryCommands(ControlRegistry& registry);
+//! Rune engine lane 3: songcontroller.wave_set and track.lfo_wave_set, an LFO's own wave file (ControlCommandsLfoWave.cpp).
+LMMS_EXPORT void registerLfoWaveCommands(ControlRegistry& registry);
+//! The parameter controller.map's arguments name: track + param (a track's own knob, or a mixer channel's volume or pan),
+//! track + parameter (as automation.* address it), else 'target' by name; null with \a error, when given, filled.
+class AutomatableModel;
+struct ControlResult;
+AutomatableModel* controllerMapParameter(const QJsonObject& args, ControlResult* error);
+//! The arguments of @a args that name the parameter, for an undo step to find it again.
+QJsonObject controllerMapAddress(const QJsonObject& args);
+//! Those arguments for @a model: track + param (a track's own knob, a mixer channel's volume or pan) or track + parameter
+//! (a device's); empty for a model that has neither.
+QJsonObject controllerAddressOf(const AutomatableModel* model);
+LMMS_EXPORT void registerBrowserFavoriteCommands(ControlRegistry& registry);
 } // namespace lmms
 
 #endif // LMMS_CONTROL_REGISTRY_GROUPS_H

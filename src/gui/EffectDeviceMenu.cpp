@@ -128,17 +128,18 @@ void addParameterEntries(QMenu* menu, const QPointer<QWidget>& parent, const Eff
 	entry(parameters, QObject::tr("Randomise by..."), "plugin.randomise", [parent, self] {
 		runCommand(parent.data(), deviceCall("plugin.randomise", self, true, {{QStringLiteral("amount"), 0.25}}));
 	});
+	// Fold and delta are toggles, not sets: the text and check state describe the device as it is when
+	// the menu is built, but the action must flip whatever the device holds when it runs - a control
+	// command may have changed it while the menu was open, and sending the inverse of the captured
+	// value would then re-assert the now-current one (a no-op success). plugin.fold / plugin.delta
+	// both toggle when their flag is left out (ControlCommandsDeviceParams.cpp).
 	const bool folded = effect->deviceOptions().folded;
-	entry(menu, folded ? QObject::tr("Unfold") : QObject::tr("Fold"), "plugin.fold", [parent, self, folded] {
-		QJsonObject args = self;
-		args.insert(QStringLiteral("folded"), !folded);
-		runCommand(parent.data(), deviceCall("plugin.fold", args, false));
+	entry(menu, folded ? QObject::tr("Unfold") : QObject::tr("Fold"), "plugin.fold", [parent, self] {
+		runCommand(parent.data(), deviceCall("plugin.fold", self, false));
 	});
 	const bool listening = effect->deltaTap().enabled();
-	QAction* delta = entry(menu, QObject::tr("Hear Only What It Changes"), "plugin.delta", [parent, self, listening] {
-		QJsonObject args = self;
-		args.insert(QStringLiteral("on"), !listening);
-		runCommand(parent.data(), deviceCall("plugin.delta", args, false));
+	QAction* delta = entry(menu, QObject::tr("Hear Only What It Changes"), "plugin.delta", [parent, self] {
+		runCommand(parent.data(), deviceCall("plugin.delta", self, false));
 	});
 	delta->setCheckable(true);
 	delta->setChecked(listening);
@@ -149,12 +150,10 @@ void addParameterEntries(QMenu* menu, const QPointer<QWidget>& parent, const Eff
 	if (const TakeRecorder* recorder = TakeRecorder::of(effect))
 	{
 		const bool recording = recorder->recording();
+		// plugin.record toggles when 'on' is left out (ControlCommandsRecorder.cpp), so this flips the
+		// recorder's state at click time rather than the inverse of the state when the menu was built.
 		entry(menu, recording ? QObject::tr("Stop Recording") : QObject::tr("Record What Passes Here"), "plugin.record",
-			[parent, self, recording] {
-				QJsonObject args = self;
-				args.insert(QStringLiteral("on"), !recording);
-				runCommand(parent.data(), deviceCall("plugin.record", args, false));
-			});
+			[parent, self] { runCommand(parent.data(), deviceCall("plugin.record", self, false)); });
 		QAction* land = entry(menu, QObject::tr("Put the Last Take on a New Track"), "plugin.recorder_land", [parent, self] {
 			runCommand(parent.data(), deviceCall("plugin.recorder_land", self, false));
 		});

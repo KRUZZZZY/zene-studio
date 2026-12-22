@@ -40,6 +40,7 @@
  *  lengths (and shapes) on every locked audio clip.
  */
 
+#include <limits>
 #include <vector>
 
 #include <QJsonArray>
@@ -187,7 +188,12 @@ ControlResult editSplit(const QJsonObject& args)
 		const tick_t start = entry.clip->startPosition().getTicks();
 		const tick_t end = entry.clip->endPosition().getTicks();
 		cutLockedClip(entry, at);
-		edits.append(QJsonObject{{QStringLiteral("track"), trackIdOf(entry.track)},
+		// `clip` is the one the cut hit - the LEFT half, which keeps the id it had
+		// before the cut. One member track can hold several clips in the anchor's
+		// span, and then this reply carries several entries for that one track
+		// (the same reason clipEdge's entries carry it).
+		edits.append(QJsonObject{{QStringLiteral("clip"), control::clipIdOf(entry.clip)},
+			{QStringLiteral("track"), trackIdOf(entry.track)},
 			{QStringLiteral("from"), start}, {QStringLiteral("at"), at}, {QStringLiteral("to"), end}});
 	}
 	QJsonObject result = editReply(args, group, anchor, edits, unlocked, skipped);
@@ -226,6 +232,14 @@ ControlResult editTrim(const QJsonObject& args)
 					"start - so the locked trim is refused and nothing moved")
 					.arg(trackIdOf(entry.track)).arg(s).arg(e));
 		}
+		const qint64 offset = static_cast<qint64>(entry.clip->startTimeOffset().getTicks()) - dStart;
+		if (offset < std::numeric_limits<tick_t>::min() || offset > std::numeric_limits<tick_t>::max())
+		{
+			return ControlResult::failure(ControlErrorKind::InvalidArgs,
+				QStringLiteral("the trim would put %1's source offset at %2, outside the tick range, "
+					"so the locked trim is refused and nothing moved")
+					.arg(trackIdOf(entry.track)).arg(offset));
+		}
 	}
 	QJsonArray edits;
 	for (const Locked& entry : locked)
@@ -234,7 +248,8 @@ ControlResult editTrim(const QJsonObject& args)
 		const tick_t e = entry.clip->endPosition().getTicks() + dEnd;
 		// clip.trim's head-trim rule: the source offset moves against the start,
 		// so the audio holds its song position.
-		const tick_t offset = entry.clip->startTimeOffset().getTicks() - dStart;
+		const tick_t offset = static_cast<tick_t>(
+			static_cast<qint64>(entry.clip->startTimeOffset().getTicks()) - dStart);
 		entry.clip->addJournalCheckPoint();
 		entry.clip->movePosition(TimePos(s));
 		entry.clip->changeLength(TimePos(e - s));
@@ -328,7 +343,11 @@ ControlResult editFade(const QJsonObject& args)
 		if (hasOut) { after.fadeOutTicks = fadeOut; }
 		entry.clip->addJournalCheckPoint();
 		entry.clip->setClipEdits(after);
-		edits.append(QJsonObject{{QStringLiteral("track"), trackIdOf(entry.track)},
+		// Every locked clip takes the SAME fade lengths, so on a member track with
+		// two clips the lengths identify nothing: the clip id does (clipEdge's
+		// reason for carrying it too).
+		edits.append(QJsonObject{{QStringLiteral("clip"), control::clipIdOf(entry.clip)},
+			{QStringLiteral("track"), trackIdOf(entry.track)},
 			{QStringLiteral("fade_in"), after.fadeInTicks}, {QStringLiteral("fade_out"), after.fadeOutTicks}});
 	}
 	QJsonObject result = editReply(args, group, anchor, edits, unlocked, skipped);

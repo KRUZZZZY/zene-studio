@@ -35,6 +35,7 @@
 #include "ClapInstrumentView.h"
 #include "ClapSubPluginFeatures.h"
 #include "Engine.h"
+#include "HostedTrackChannels.h"
 #include "InstrumentPlayHandle.h"
 #include "LmmsCommonMacros.h"
 #include "MidiEvent.h"
@@ -102,7 +103,19 @@ ChannelCounts channelCountsOf(const clap::PortLayout& layout)
 {
 	const auto inputs = static_cast<ch_cnt_t>(std::max(0, layout.inputs));
 	const auto outputs = std::max<ch_cnt_t>(ch_cnt_t{2}, static_cast<ch_cnt_t>(std::max(0, layout.outputs)));
-	return {std::max(inputs, outputs), inputs, outputs};
+	return {hostedTrackChannels(inputs, outputs), inputs, outputs};
+}
+
+//! Zeroes every frame of every channel of @a out. An instrument has no dry signal to fall back to,
+//! so the block after a failed or unprepared process() is silence. Audio thread: no allocation,
+//! lock or log.
+void silenceOutput(PlanarBufferView<float, DynamicChannelCount> out)
+{
+	for (ch_cnt_t c = 0; c < out.channels(); ++c)
+	{
+		auto* channel = out.bufferPtr(c);
+		std::fill(channel, channel + out.frames(), 0.0f);
+	}
 }
 
 } // namespace
@@ -138,11 +151,7 @@ ClapInstrument::ClapInstrument(InstrumentTrack* parent,
 		audioPorts().setAllChannelCounts(counts.total, counts.inputs, counts.outputs);
 		m_outputBuses.setLayout(clap::outputBusesOf(m_plugin.ports()));  // MX-114
 
-		if (auto* engine = Engine::audioEngine())
-		{
-			m_plugin.prepare(engine->outputSampleRate(), engine->framesPerPeriod(),
-				&error);
-		}
+		prepareForEngine(Engine::audioEngine());
 		cacheLatency();  // MX-157
 	}
 
@@ -170,6 +179,7 @@ ClapInstrument::ClapInstrument(InstrumentTrack* parent,
 
 bool ClapInstrument::openNativeEditor(QString* error)
 {
+	m_plugin.setEditorResizeHandler([this](int width, int height) { return m_editor.resizeView(width, height); });
 	return m_editor.open(gui::PluginNativeEditor::Hooks{
 		[this](void* parent, QString* why) { return m_plugin.openEditor(parent, why); },
 		[this] { m_plugin.closeEditor(); },
@@ -200,6 +210,35 @@ auto ClapInstrument::modelForParam(std::uint32_t id) -> ClapParamModel*
 	return m_params.modelFor(id);
 }
 
+void ClapInstrument::prepareForEngine(AudioEngine* engine)
+{
+	if (engine == nullptr) { return; }
+	const double rate = engine->outputSampleRate();
+	const int frames = static_cast<int>(engine->framesPerPeriod());
+	QString error;
+	const bool ok = m_plugin.prepare(rate, frames, &error);
+	// BUG 11: a refusal is kept, not dropped. The audio thread stops asking for a retry of it, the view
+	// shows it, and poll() waits for a different configuration (retryDue()) or the user's reprepare().
+	const bool changed = ok == m_prepareFailed.load(std::memory_order_relaxed) || m_prepareError != error;
+	m_prepareError = ok ? QString() : error;
+	m_failedSampleRate = ok ? 0.0 : rate;
+	m_failedFrames = ok ? 0 : frames;
+	m_prepareFailed.store(!ok, std::memory_order_relaxed);
+	if (!ok) { qWarning() << "CLAP: prepare failed:" << error; }
+	if (changed) { emit prepareStateChanged(); }
+}
+
+auto ClapInstrument::retryDue() const -> bool
+{
+	if (m_plugin.needsReprepare()) { return true; }
+	if (!m_prepareFailed.load(std::memory_order_relaxed)) { return needsReprepare(); }
+	// A prepare failed: only a configuration it was not tried with is worth another attempt.
+	const auto* engine = Engine::audioEngine();
+	return engine != nullptr
+		&& (engine->outputSampleRate() != m_failedSampleRate
+			|| static_cast<int>(engine->framesPerPeriod()) != m_failedFrames);
+}
+
 void ClapInstrument::reprepare()
 {
 	if (auto* engine = Engine::audioEngine())
@@ -207,13 +246,8 @@ void ClapInstrument::reprepare()
 		// Held off the audio thread: the plug-in can ask for this while it is processing
 		// (review L01-1 #3).
 		engine->requestChangeInModel();
-		QString error;
 		const auto revision = m_plugin.layoutRevision();
-		if (!m_plugin.prepare(engine->outputSampleRate(), engine->framesPerPeriod(),
-				&error))
-		{
-			qWarning() << "CLAP: re-prepare failed:" << error;
-		}
+		prepareForEngine(engine);
 		// prepare() re-read a changed port layout: the transport follows it, as the effect host's does.
 		bool layoutChanged = false;
 		if (m_plugin.layoutRevision() != revision)
@@ -246,7 +280,8 @@ bool ClapInstrument::handleMidiEvent(const MidiEvent& event, const TimePos&,
 	// the MIDI/GUI thread for live input. Nothing here allocates or locks.
 	if (!m_plugin.acceptsNotes()) { return true; }
 
-	const auto channel = static_cast<std::uint8_t>(std::clamp<int>(event.channel(), 0, 15));
+	// Not clamped: the host refuses a channel outside 0..15 rather than play it on another one.
+	const auto channel = static_cast<std::uint8_t>(event.channel());
 	// LMMS' offset is in frames from the start of the current period, which is
 	// exactly what clap_event_note's header.time means inside the block the
 	// event is delivered with.
@@ -311,8 +346,13 @@ auto ClapInstrument::processImpl(PlanarBufferView<const float, DynamicChannelCou
 	{
 		// Either the plug-in failed to load or the sample rate changed. The
 		// actual re-configuration happens on the GUI thread; this path only
-		// records the request.
-		m_needsReprepare.store(true, std::memory_order_relaxed);
+		// records the request. Not after a failed prepare (BUG 11): asking again
+		// for the same configuration would only fail again, on every GUI tick.
+		if (!m_prepareFailed.load(std::memory_order_relaxed))
+		{
+			m_needsReprepare.store(true, std::memory_order_relaxed);
+		}
+		silenceOutput(out);
 		return lmms::ProcessStatus::Continue;
 	}
 
@@ -327,11 +367,18 @@ auto ClapInstrument::processImpl(PlanarBufferView<const float, DynamicChannelCou
 	// no wet/dry blend here. The host writes every frame of every channel the
 	// caller supplies (ClapHost::process's over-run and tail rule).
 	const auto frames = static_cast<int>(out.frames());
-	m_plugin.process(in.data(), out.data(),
+	const bool rendered = m_plugin.process(in.data(), out.data(),
 		static_cast<int>(in.channels()), static_cast<int>(out.channels()), frames);
+	if (!rendered)
+	{
+		// CLAP_PROCESS_ERROR stops the request: the chunks after the failing one are untouched, and
+		// the ones before it hold the plug-in's partial write. Without a dry signal the whole block
+		// is silence, so the extra buses below deliver silence too (ClapHost.h's fallback rule).
+		silenceOutput(out);
+	}
 	// MX-114: the output ports past the main one, into the mixer channels they are routed to.
 	m_outputBuses.deliver(out.data(), static_cast<int>(out.channels()), out.frames(),
-		instrumentTrack() != nullptr && instrumentTrack()->isMuted());
+		InstrumentOutputBuses::trackGain(instrumentTrack()));
 
 	return lmms::ProcessStatus::Continue;
 }
@@ -361,18 +408,43 @@ void ClapInstrument::modulateNote(std::int64_t target, int channel, int key, flo
 void ClapInstrument::saveSettings(QDomDocument& doc, QDomElement& element)
 {
 	QByteArray state;
-	if (!m_plugin.saveState(&state)) { return; }
-
-	auto stateElement = doc.createElement(QStringLiteral("state"));
-	stateElement.appendChild(doc.createTextNode(QString::fromLatin1(state.toBase64())));
-	element.appendChild(stateElement);
+	if (m_plugin.saveState(&state))
+	{
+		auto stateElement = doc.createElement(QStringLiteral("state"));
+		stateElement.appendChild(doc.createTextNode(QString::fromLatin1(state.toBase64())));
+		element.appendChild(stateElement);
+	}
+	m_params.saveValues(doc, element);
 }
 
 void ClapInstrument::loadSettings(const QDomElement& element)
 {
 	const auto node = element.firstChildElement(QStringLiteral("state"));
-	if (node.isNull()) { return; }
-	m_plugin.loadState(QByteArray::fromBase64(node.text().toLatin1()));
+	if (!node.isNull())
+	{
+		const bool restoredState =
+			m_plugin.loadState(QByteArray::fromBase64(node.text().toLatin1()));
+		// cluster new-p8-281 (the effect host's sibling, ClapEffectControls::loadSettings): a
+		// state the plug-in rejects is reported through the project load's error path instead
+		// of pulling the models as though the restore had succeeded. An empty element carries
+		// no bytes, so nothing can be lost and nothing is reported for it; the host's saved
+		// values below still apply either way.
+		if (!restoredState && !node.text().isEmpty())
+		{
+			if (auto* song = Engine::getSong())
+			{
+				const QString pluginName = m_plugin.classInfo().id.isEmpty()
+					? m_plugin.className() : m_plugin.classInfo().id;
+				song->collectError(tr("CLAP plug-in %1: its saved state could not be restored, so "
+					"any settings it carried are lost; the host's saved parameter values were "
+					"applied where possible.").arg(pluginName));
+			}
+		}
+	}
+	// stress-4: the host's saved values of what the plug-in's state did not bring back (none in a document
+	// written before they were saved).
+	const bool restored = m_params.restoreValues(element);
+	if (node.isNull() && !restored) { return; }
 
 	// reflect the restored state in the models
 	m_params.pullValues(0.f);
@@ -383,7 +455,7 @@ void ClapInstrument::poll()
 	if (!m_plugin.isLoaded()) { return; }
 
 	if (m_plugin.serviceMainThread() && Engine::getSong() != nullptr) { Engine::getSong()->setModified(); }
-	if (needsReprepare() || m_plugin.needsReprepare())
+	if (retryDue())
 	{
 		m_plugin.clearNeedsReprepare();
 		reprepare();

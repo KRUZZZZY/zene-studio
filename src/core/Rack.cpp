@@ -25,6 +25,8 @@
 #include "Rack.h"
 
 #include <algorithm>
+#include <optional>
+#include <vector>
 
 #include <QDomDocument>
 
@@ -49,11 +51,55 @@ constexpr auto RACK_ELEMENT = "rack";
 //! Version 2 adds macros and key/velocity zones as children of this element
 //! (0.3.0). Version 1 remains readable; unknown versions are retained opaque.
 constexpr auto RACK_VERSION = 2;
+//! The selection of a rack whose "selected" attribute names no chain (absent is not this case:
+//! it keeps the Parallel default). Such a selection wires nothing (docs/RACKS.md:143, Rack.h:137-142).
+//! Parallel cannot stand in, because it routes every chain.
+constexpr int kSelectionNamingNoChain = Rack::Parallel - 1;
 
 //! Whether a rack of @a chains chains and @a zones zones is on the signal path: two chains, or any zone.
 bool isOnPath(int chains, int zones)
 {
 	return chains >= 2 || zones > 0;
+}
+
+//! The 1-based position a <chain> element's "index" attribute names in a rack of @a count chains,
+//! or 0 when the attribute is absent, not an int, or outside 1..count.
+int savedChainPosition(const QDomElement& chainElement, int count)
+{
+	bool ok = false;
+	const int position = chainElement.attribute(QStringLiteral("index")).toInt(&ok);
+	return ok && position >= 1 && position <= count ? position : 0;
+}
+
+//! The <chain> elements of @a rack in the order they are positions. Macro targets, zones and the
+//! selection name a chain by that position, and the writer saves it as each element's "index", so a
+//! document whose elements were reordered must still load every chain at its own index. A rack that
+//! carries no index at all (an older project) keeps document order. An index that is missing on some
+//! chains, repeated, or outside 1..N names no consistent layout: the result is empty, and the caller
+//! keeps the element opaque rather than guess which chain a target meant.
+std::optional<std::vector<QDomElement>> chainsInPositionOrder(const QDomElement& rack)
+{
+	std::vector<QDomElement> inDocument;
+	for (QDomElement e = rack.firstChildElement(QStringLiteral("chain")); !e.isNull();
+		e = e.nextSiblingElement(QStringLiteral("chain")))
+	{
+		inDocument.push_back(e);
+	}
+
+	const int count = static_cast<int>(inDocument.size());
+	const auto indexed = std::count_if(inDocument.begin(), inDocument.end(),
+		[](const QDomElement& e) { return e.hasAttribute(QStringLiteral("index")); });
+	if (indexed == 0) { return inDocument; }
+	if (indexed != count) { return std::nullopt; }
+
+	std::vector<QDomElement> placed(inDocument.size());
+	for (const QDomElement& e : inDocument)
+	{
+		const int position = savedChainPosition(e, count);
+		if (position == 0 || !placed[position - 1].isNull()) { return std::nullopt; }
+		placed[position - 1] = e;
+	}
+	return placed;
 }
 
 } // namespace
@@ -80,6 +126,22 @@ auto Rack::chain(int index) const -> EffectChain*
 	return m_parallelChains[index - 1].get();
 }
 
+auto Rack::chainToken(int index) const -> quint64
+{
+	if (index < 1 || index > static_cast<int>(m_chainTokens.size())) { return 0; }
+	return m_chainTokens[index - 1];
+}
+
+auto Rack::chainWithToken(quint64 token) const -> int
+{
+	if (token == 0) { return -1; }
+	for (std::size_t i = 0; i < m_chainTokens.size(); ++i)
+	{
+		if (m_chainTokens[i] == token) { return static_cast<int>(i) + 1; }
+	}
+	return -1;
+}
+
 auto Rack::chainsToRoute() const -> std::vector<int>
 {
 	std::vector<int> routed;
@@ -94,12 +156,20 @@ auto Rack::chainsToRoute() const -> std::vector<int>
 
 void Rack::rebuildRoutingGraph()
 {
+	wireRoutingGraph();
+	// A re-wire keeps the zone voices, so a note on a chain that is still routed plays on (Luna new-p14-236);
+	// a rack that ends up off the path runs no period that could free them, so it frees them here.
+	if (!m_graphActive) { m_zoneInputs.clear(); }
+}
+
+void Rack::wireRoutingGraph()
+{
 	m_graph->clear();
 	m_chainNodes.clear();
 	m_routedChains.clear();
 	m_input.reset();
 	m_output.reset();
-	m_zoneInputs.clear();
+	m_zoneInputs.releaseBlocks();
 	m_graphActive = false;
 
 	auto* engine = Engine::audioEngine();
@@ -172,12 +242,17 @@ void Rack::rebuildRoutingGraph()
 	m_graphActive = true;
 }
 
-auto Rack::addChain() -> int
+auto Rack::addChain(quint64 token) -> int
 {
 	auto* engine = Engine::audioEngine();
 	if (engine != nullptr) { engine->requestChangeInModel(); }
 
 	m_parallelChains.push_back(std::make_unique<EffectChain>(nullptr));
+	// The chain's identity: the one it is re-created under, or a fresh one. The
+	// counter only moves up, so a token of a chain that is gone stays unused.
+	if (token == 0) { token = m_nextChainToken; }
+	m_chainTokens.push_back(token);
+	m_nextChainToken = std::max(m_nextChainToken, token + 1);
 	const int index = chainCount() - 1;
 	rebuildRoutingGraph();
 
@@ -193,6 +268,7 @@ auto Rack::removeChain(int index) -> bool
 	if (engine != nullptr) { engine->requestChangeInModel(); }
 
 	m_parallelChains.erase(m_parallelChains.begin() + (index - 1));
+	m_chainTokens.erase(m_chainTokens.begin() + (index - 1));
 	// The selection has to name a chain that is still there: a chain that was
 	// removed drops the rack back to parallel, a later one slides down.
 	if (m_selectedChain == index) { m_selectedChain = Parallel; }
@@ -225,6 +301,7 @@ void Rack::clear()
 	if (engine != nullptr) { engine->requestChangeInModel(); }
 
 	m_parallelChains.clear();
+	m_chainTokens.clear();
 	m_unsupportedSettings = QDomElement{};
 	m_selectedChain = Parallel;
 	m_split = RackSplit{};
@@ -361,8 +438,11 @@ void Rack::saveSettings(QDomDocument& doc, QDomElement& parent) const
 	// byte-for-byte the project this build would have written without racks.
 	// "No rack" now includes no macros and no zones: either one alone is a
 	// rack, and dropping it here would silently lose it on the next save.
+	// A non-default selection is such state too: the selector offers chain 0
+	// even when it is the only chain, and after a reload a lost selection would
+	// route a chain added later that the user had switched away from.
 	const bool empty = m_parallelChains.empty() && m_macros.macroCount() == 0
-		&& m_zones.zoneCount() == 0;
+		&& m_zones.zoneCount() == 0 && m_selectedChain == Parallel;
 	if (empty) { return; }
 
 	QDomElement rack = doc.createElement(QString::fromLatin1(RACK_ELEMENT));
@@ -407,22 +487,36 @@ void Rack::loadSettings(const QDomElement& element)
 		return;
 	}
 
-	for (QDomElement chainElement = rack.firstChildElement(QStringLiteral("chain"));
-		!chainElement.isNull(); chainElement = chainElement.nextSiblingElement(QStringLiteral("chain")))
+	const auto chainElements = chainsInPositionOrder(rack);
+	if (!chainElements)
+	{
+		m_macros.clear();
+		m_unsupportedSettings = rack;
+		return;
+	}
+
+	for (const QDomElement& chainElement : *chainElements)
 	{
 		auto chain = std::make_unique<EffectChain>(nullptr);
 		const QDomElement chainState = chainElement.firstChildElement(chain->nodeName());
 		if (!chainState.isNull()) { chain->restoreState(chainState); }
 		m_parallelChains.push_back(std::move(chain));
+		// Identities are run-local: a loaded chain is a new one and takes a fresh token.
+		m_chainTokens.push_back(m_nextChainToken++);
 	}
 
-	m_selectedChain = rack.attribute(QStringLiteral("selected"), QString::number(Parallel)).toInt();
+	// A "selected" that is not an int (or overflows one) names no chain and wires nothing. Readers that
+	// already tolerate a negative non-Parallel value: DevicePanel.cpp:171-179, MixerStrip.cpp:275-285,
+	// ControlRackSupport.cpp:240, ControlCommandsRack.cpp:344-371, Rack.cpp:188-209.
+	bool selectedOk = false;
+	const int selected = rack.attribute(QStringLiteral("selected"), QString::number(Parallel)).toInt(&selectedOk);
+	m_selectedChain = selectedOk ? selected : kSelectionNamingNoChain;
 	m_split.load(rack);
 	// Additive since 0.3.0: a version-1 element has no <macro> or <zone>
 	// children and both load empty, which is what a rack with neither already
 	// is. Both clear themselves first, so a reload never accumulates.
 	m_macros.loadSettings(rack);
-	m_zones.loadSettings(rack);
+	m_zones.loadSettings(rack, chainCount());
 	rebuildRoutingGraph();
 }
 

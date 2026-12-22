@@ -421,6 +421,13 @@ struct MTSClient
         if (!global.isOnline())
             return false;
         
+        // cluster new-p14-143: a filter set with MTS_FilterNote applies to the
+        // queried channel, and its -1 form to every channel, whether or not
+        // that channel is part of the multi-channel tuning system. Consulting
+        // the multi-channel table INSTEAD of this one dropped such a filter.
+        if (global.ShouldFilterNote && global.ShouldFilterNote(midinote & 127, midichannel))
+            return true;
+        
         if (supportsMultiChannelNoteFiltering &&
             supportsMultiChannelTuning &&
             global.UseMultiChannelTuning &&
@@ -429,7 +436,7 @@ struct MTSClient
             return global.ShouldFilterNoteMultiChannel ? global.ShouldFilterNoteMultiChannel(midinote & 127, midichannel) : false;
         }
         
-        return global.ShouldFilterNote ? global.ShouldFilterNote(midinote & 127, midichannel) : false;
+        return false;
     }
     
     inline char freqToNote(double freq, signed char midichannel)
@@ -460,16 +467,18 @@ struct MTSClient
         {
             if (online)
             {
-                if (multiChannel && 
-                    global.ShouldFilterNoteMultiChannel &&
-                    global.ShouldFilterNoteMultiChannel(static_cast<char>(i), midichannel))
+                // cluster new-p14-143: both filter sets exclude notes from the
+                // search - the general one is not the multi-channel one's
+                // fallback, it applies to every channel it names.
+                if (global.ShouldFilterNote &&
+                    global.ShouldFilterNote(static_cast<char>(i), midichannel))
                 {
                     continue;
                 }
                 
-                if (!multiChannel &&
-                    global.ShouldFilterNote &&
-                    global.ShouldFilterNote(static_cast<char>(i), midichannel))
+                if (multiChannel &&
+                    global.ShouldFilterNoteMultiChannel &&
+                    global.ShouldFilterNoteMultiChannel(static_cast<char>(i), midichannel))
                 {
                     continue;
                 }
@@ -540,6 +549,15 @@ struct MTSClient
                     channel = channelsInUse[i >> 7];
                     note = i & 127;
                     
+                    // cluster new-p14-143: the pair is excluded by either
+                    // filter set; the general one is queried for that pair's
+                    // own channel, which is how a -1 filter reaches it.
+                    if (global.ShouldFilterNote &&
+                        global.ShouldFilterNote(static_cast<char>(note), static_cast<signed char>(channel)))
+                    {
+                        continue;
+                    }
+                    
                     if (global.ShouldFilterNoteMultiChannel &&
                         global.ShouldFilterNoteMultiChannel(static_cast<char>(note), static_cast<signed char>(channel)))
                     {
@@ -602,6 +620,7 @@ struct MTSClient
     
     inline void parseMIDIData(const unsigned char *buffer, int len)
     {
+        if (buffer == nullptr || len <= 0) return;
         int sysex_ctr = 0;
         int sysex_value = 0;
         int note = 0;
@@ -764,7 +783,9 @@ struct MTSClient
                             sysex_ctr++;
                             if ((sysex_ctr & 3) == 3)
                             {
-                                if (!(note == 0x7F && sysex_value == 16383))
+                                // 7F 7F 7F ("no change") packs to 0x1FFFFF, not to 16383
+                                // (the fraction mask): such an entry keeps the note's tuning.
+                                if (sysex_value != 0x1FFFFF)
                                     updateTuning(note, (sysex_value >> 14) & 127, (sysex_value & 16383) / 16383.0);
                                 sysex_value = 0;
                                 sysex_ctr++;
@@ -777,7 +798,9 @@ struct MTSClient
                             sysex_ctr++;
                             if (!(sysex_ctr & 3))
                             {
-                                if (!(note == 0x7F && sysex_value == 16383))
+                                // The same sentinel, in the 21 frequency bits below the
+                                // target note in the top 7 bits.
+                                if ((sysex_value & 0x1FFFFF) != 0x1FFFFF)
                                     updateTuning((sysex_value >> 21) & 127, (sysex_value >> 14) & 127, (sysex_value & 16383) / 16383.0);
                                 sysex_value = 0;
                                 if (++note >= numTunings)
@@ -800,6 +823,7 @@ struct MTSClient
                                 double detune = (static_cast<double>(sysex_value & 16383) - 8192.0) / (sysex_value > 8192 ? 8191.0 : 8192.0);
                                 for (int j = note; j < 128; j += 12)
                                     updateTuning(j, j, detune);
+                                sysex_value = 0;
                                 if (++note >= 12)
                                     state = format == eScaleOctTwoByte ? eCheckSum : eIgnoring;
                             }

@@ -116,8 +116,10 @@ ControlResult geometryRefusal(const QString& name, tick_t length, tick_t stepTic
 //! Reads the whole body of a groove.set: the geometry and the steps.
 bool readGrooveBody(const QJsonObject& args, GrooveTemplate* out, ControlResult* error)
 {
-	const QString name =
-		GrooveTemplate::normalisedName(args.value(QStringLiteral("name")).toString());
+	// Judged on the name as given: normalising first would cut an overlong name
+	// down to one that may already exist (see GrooveTemplate::isWritable).
+	const QString rawName = args.value(QStringLiteral("name")).toString();
+	const QString name = GrooveTemplate::normalisedName(rawName);
 	tick_t stepTicks = 0;
 	tick_t length = 0;
 	const tick_t maxLength = static_cast<tick_t>(GrooveTemplate::MaxSteps)
@@ -132,9 +134,9 @@ bool readGrooveBody(const QJsonObject& args, GrooveTemplate* out, ControlResult*
 	{
 		return false;
 	}
-	if (!GrooveTemplate::isWritable(name, length, stepTicks))
+	if (!GrooveTemplate::isWritable(rawName, length, stepTicks))
 	{
-		*error = geometryRefusal(name, length, stepTicks);
+		*error = geometryRefusal(rawName.trimmed(), length, stepTicks);
 		return false;
 	}
 
@@ -235,11 +237,13 @@ ControlResult grooveRemove(const QJsonObject& args)
 
 	QJsonObject result = groovePoolResult(*pool, removed);
 	result.insert(QStringLiteral("removed"), name);
-	// The named inverse is a REAL command: groove.set with the removed groove's
-	// own content rebuilds it, and the recorded checkpoint puts it back at its
-	// own position in the pool.
+	// The advertised inverse is the exact recorded checkpoint, control.undo,
+	// which writes the captured pool back and so puts the groove at its own
+	// position. A groove.set replay would rebuild the groove but APPEND it
+	// (GroovePool::set appends a name the pool no longer holds), changing the
+	// pool's serialized order whenever the removed groove was not last.
 	result.insert(QStringLiteral("__transaction"),
-		groovePoolInverse(before, QStringLiteral("groove.set"), grooveWriteArgs(removed)));
+		groovePoolInverse(before, QStringLiteral("control.undo"), QJsonObject()));
 	return ControlResult::success(result);
 }
 
@@ -254,9 +258,9 @@ ControlResult grooveRename(const QJsonObject& args)
 	}
 	const QString name =
 		GrooveTemplate::normalisedName(args.value(QStringLiteral("name")).toString());
-	const QString to = GrooveTemplate::normalisedName(
-		args.value(QStringLiteral("to")).toString());
-	if (name.isEmpty() || to.isEmpty())
+	const QString rawTo = args.value(QStringLiteral("to")).toString();
+	const QString to = GrooveTemplate::normalisedName(rawTo);
+	if (name.isEmpty() || to.isEmpty() || !GrooveTemplate::nameFits(rawTo))
 	{
 		return ControlResult::failure(ControlErrorKind::InvalidArgs,
 			QStringLiteral("groove.rename needs 'name' and the 'to' name it becomes (1..%1 "

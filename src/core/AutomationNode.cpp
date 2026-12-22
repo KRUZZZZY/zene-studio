@@ -120,6 +120,16 @@ void AutomationNode::resetOutValue()
 
 void AutomationNode::setCurve(Curve curve, float bend)
 {
+	// An out-of-range enumerator (a hand-edited or future project file, or a caller
+	// casting QStringList::indexOf's -1) falls back to Clip, the default. Clamping
+	// onto the range instead would load it as Bend and reshape the segment.
+	const int value = static_cast<int>(curve);
+	if (value < static_cast<int>(Curve::Clip) || value > static_cast<int>(Curve::Bend))
+	{
+		m_curve = Curve::Clip;
+		m_bend = 0.f;
+		return;
+	}
 	m_curve = curve;
 	m_bend = std::clamp(bend, -1.f, 1.f);
 }
@@ -133,8 +143,8 @@ void AutomationNode::saveCurve(QDomElement& element) const
 
 void AutomationNode::loadCurve(const QDomElement& element)
 {
-	const int curve = std::clamp(element.attribute("curve", "0").toInt(), 0, static_cast<int>(Curve::Bend));
-	setCurve(static_cast<Curve>(curve), element.attribute("bend", "0").toFloat());
+	const Curve curve = static_cast<Curve>(element.attribute("curve", "0").toInt());
+	setCurve(curve, element.attribute("bend", "0").toFloat());
 }
 
 } // namespace lmms

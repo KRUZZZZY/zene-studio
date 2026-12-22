@@ -86,7 +86,10 @@ struct ExtractGeometry
 //! Reads (and proves) the geometry of one groove.extract call.
 bool readExtractGeometry(const QJsonObject& args, ExtractGeometry* out, ControlResult* error)
 {
-	out->name = GrooveTemplate::normalisedName(args.value(QStringLiteral("name")).toString());
+	// Judged on the name as given: normalising first would cut an overlong name
+	// down to one that may already exist.
+	const QString rawName = args.value(QStringLiteral("name")).toString();
+	out->name = GrooveTemplate::normalisedName(rawName);
 	if (!readTicks(args, QStringLiteral("grid"), GrooveTemplate::MinStepTicks,
 		GrooveTemplate::MaxStepTicks, &out->grid, error))
 	{
@@ -99,11 +102,11 @@ bool readExtractGeometry(const QJsonObject& args, ExtractGeometry* out, ControlR
 	{
 		return false;
 	}
-	if (GrooveTemplate::isWritable(out->name, out->length, out->grid)) { return true; }
+	if (GrooveTemplate::isWritable(rawName, out->length, out->grid)) { return true; }
 	*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
 		QStringLiteral("'%1' over %2 ticks in slots of %3 is not a groove this engine "
 			"holds: the name is 1..%4 characters, the slot 1..%5 ticks, and the length a "
-			"whole 1..%6 slots").arg(out->name).arg(out->length).arg(out->grid)
+			"whole 1..%6 slots").arg(rawName.trimmed()).arg(out->length).arg(out->grid)
 			.arg(GrooveTemplate::MaxNameLength).arg(GrooveTemplate::MaxStepTicks)
 			.arg(GrooveTemplate::MaxSteps));
 	return false;
@@ -153,6 +156,20 @@ ControlResult grooveList(const QJsonObject& args)
  *  is captured and before anything is written, so a refused call leaves no undo
  *  step behind and no half-written pool.
  */
+//! The notes a capture reads: every note of the clip, or only the selected ones
+//! when 'scope' is 'selection' - the same scope groove.quantize takes. Absent
+//! reads as the whole clip, which is what every existing caller asked for.
+NoteVector extractSource(const MidiClip& clip, const QJsonObject& args)
+{
+	const bool selection = args.value(QStringLiteral("scope")).toString() == QStringLiteral("selection");
+	NoteVector source;
+	for (Note* note : clip.notes())
+	{
+		if (!selection || note->selected()) { source.push_back(note); }
+	}
+	return source;
+}
+
 ControlResult grooveExtract(const QJsonObject& args)
 {
 	GroovePool* pool = projectGroovePool();
@@ -172,7 +189,8 @@ ControlResult grooveExtract(const QJsonObject& args)
 
 	GrooveTemplate captured;
 	int notesRead = 0;
-	if (!extractGroove(clip->notes(), wanted.name, wanted.length, wanted.grid, &captured,
+	const NoteVector source = extractSource(*clip, args);
+	if (!extractGroove(source, wanted.name, wanted.length, wanted.grid, &captured,
 		&notesRead))
 	{
 		return ControlResult::failure(ControlErrorKind::InvalidArgs,
@@ -247,12 +265,14 @@ void registerGrooveCommands(ControlRegistry& registry)
 		cmd.verb = QStringLiteral("extract");
 		cmd.description = QStringLiteral("Capture the feel of a MIDI clip's notes into a NAMED "
 			"groove: each slot's step becomes the mean timing deviation of the notes that fell "
-			"in it and their mean velocity. The name is the key - extracting over an existing "
-			"name replaces that groove. One undoable step (a recorded action checkpoint: the "
-			"pool is project state the Song's journal checkpoint does not carry).");
+			"in it and their mean velocity. 'scope' ('clip' default, or 'selection') limits "
+			"the capture to the clip's selected notes. The name is the key - extracting over "
+			"an existing name replaces that groove. One undoable step (a recorded action "
+			"checkpoint: the pool is project state the Song's journal checkpoint does not carry).");
 		cmd.argsSchema = objectSchema({
 			{QStringLiteral("clip"), stringProperty()},
 			{QStringLiteral("name"), stringProperty()},
+			{QStringLiteral("scope"), enumProperty({QStringLiteral("clip"), QStringLiteral("selection")})},
 			{QStringLiteral("grid"), integerProperty(GrooveTemplate::MinStepTicks,
 				static_cast<int>(GrooveTemplate::MaxStepTicks))},
 			{QStringLiteral("length"), integerProperty(1, kMaxSchemaInteger)},

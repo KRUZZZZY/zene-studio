@@ -87,8 +87,17 @@ QJsonObject browserStringListProperty();
  * absolute path, and a relative one would resolve against whatever the process
  * happens to have as its working directory), and a path that names no file is
  * `not_found`.
+ *
+ * \a allowMissing (cluster 997) skips ONLY the isFile refusal: an undo replay
+ * of a store-only edit (a tag/category inverse) restores the recorded
+ * tag-store state for a file deleted outside the app, and the store keys by
+ * the canonical path alone. The empty/relative refusals, exact untrimmed
+ * addressing and the canonical key (whose absoluteFilePath fallback keeps a
+ * missing file's key stable) are unchanged. Default false: every direct
+ * caller, peaks/thumbnail/similar included, keeps requiring the file.
  */
-bool readBrowserFileArgument(const QJsonObject& args, QString* key, ControlResult* error);
+bool readBrowserFileArgument(const QJsonObject& args, QString* key, ControlResult* error,
+	bool allowMissing = false);
 
 /*! Reads \a raw as one label ('tag', 'category'): trimmed, printable and within
  *  MaxTagLength. Shared by the tag edits and the category facet, so both agree
@@ -99,9 +108,11 @@ bool readTagValue(const QString& raw, QString* label, const QString& where, Cont
 /*! Reads `path` and `tag` for the two mutating verbs, enforcing the tag bound.
  *  The file must exist: the store keys on the canonical path, so a tag on a
  *  path that is not there would be filed under a name no query can ever list.
+ *  \a allowMissing is cluster 997's undo-replay carve-out (see
+ *  readBrowserFileArgument): only an inverse replay passes true.
  */
 bool readBrowserTagArguments(const QJsonObject& args, QString* key, QString* tag,
-	ControlResult* error);
+	ControlResult* error, bool allowMissing = false);
 
 //! Reads the optional query arguments into \a query; typed on a bad kind.
 bool readBrowserQueryArguments(const QJsonObject& args, BrowserQuery* query, ControlResult* error);

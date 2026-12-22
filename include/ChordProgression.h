@@ -21,8 +21,12 @@
  *
  *   - the same request with the same seed reproduces the same take, note for
  *     note (busy-ness included), and a test can assert it;
- *   - the same request with a different seed gives a different take, because
- *     every drawn choice has more than one outcome;
+ *   - the same request with a different seed MAY give a different take, and
+ *     usually does, but uniqueness is NOT guaranteed: the draws' space is
+ *     finite (one block chord on a one-tick step at a small `variation` rounds
+ *     both jitters to zero and leaves three voicings), so the 32-bit seed
+ *     cannot inhabit it injectively. What the seed buys is the reproducibility
+ *     above - a caller that liked a take reproduces it by keeping the seed;
  *   - `variation` 0 means NO choice is drawn at all: the take is the
  *     progression itself, exactly on the grid, and the seed decides nothing.
  *     That is deliberate - a generator that silently moved a user's chords
@@ -173,9 +177,18 @@ LMMS_EXPORT bool generateNotes(const Request& request, std::vector<NoteSpec>* ou
  *  occupy: every note starts inside that window and no note runs past it, so a
  *  chord can never overlap the next one. Shared by the progression walk and by
  *  the chord track's own write verb, so the two cannot lay a chord out
- *  differently - the pattern is defined once. */
+ *  differently - the pattern is defined once.
+ *
+ *  `broken` holds the chord's ROOT for the whole window and arpeggiates the
+ *  other tones in the slots that follow. \a rootKey names that root, because a
+ *  voicing can move it off the bottom of \a keys: an inversion lifts it an
+ *  octave, and the lowest tone is then the third or the fifth. The default -1
+ *  means "the lowest tone", which is where a root-position chord's root sits -
+ *  and that is exactly what the chord track's write verb hands in, its keys
+ *  being built from the event's own root. If an inversion would push the root
+ *  past the MIDI range, the progression holds its original key instead. */
 LMMS_EXPORT void layOutChord(const std::vector<int>& keys, tick_t pos, tick_t room,
-	Pattern pattern, int velocity, std::vector<NoteSpec>* out);
+	Pattern pattern, int velocity, std::vector<NoteSpec>* out, int rootKey = -1);
 
 /*! The same progression as chord-track EVENTS, ready for ChordTrack::set.
  *

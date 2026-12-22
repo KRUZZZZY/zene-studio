@@ -28,6 +28,7 @@
 #include <cstring>
 #include <type_traits>
 
+#include "LinkAudioSend.h"
 #include "SampleFrame.h"
 
 
@@ -39,8 +40,6 @@ namespace
 
 static_assert(std::is_same_v<sample_t, float>, "the wire format is float32");
 
-//! Silence inserted for a sequence gap is capped, so a long outage cannot flood the ring.
-constexpr std::uint32_t MaxGapPackets = 8;
 //! A sequence jump further than this is a restarted peer, not loss: resynchronise.
 constexpr std::int32_t ResyncDistance = 64;
 constexpr std::size_t ScratchFrames = 2048;
@@ -59,8 +58,10 @@ void raiseMax(std::atomic<std::size_t>& slot, std::size_t value)
 
 std::atomic<bool> LinkAudioStreamSeam::s_sendHold{false};
 std::atomic<bool> LinkAudioStreamSeam::s_publishHold{false};
+std::atomic<bool> LinkAudioStreamSeam::s_reportHold{false};
 std::atomic<std::uint64_t> LinkAudioStreamSeam::s_sendHolds{0};
 std::atomic<std::uint64_t> LinkAudioStreamSeam::s_publishHolds{0};
+std::atomic<std::uint64_t> LinkAudioStreamSeam::s_reportHolds{0};
 std::mutex LinkAudioStreamSeam::s_mutex;
 std::condition_variable LinkAudioStreamSeam::s_cond;
 
@@ -82,8 +83,18 @@ void LinkAudioStreamSeam::setPublishHold(bool on)
 	s_cond.notify_all();
 }
 
+void LinkAudioStreamSeam::setReportHold(bool on)
+{
+	{
+		const std::lock_guard<std::mutex> lock(s_mutex);
+		s_reportHold.store(on, std::memory_order_relaxed);
+	}
+	s_cond.notify_all();
+}
+
 std::uint64_t LinkAudioStreamSeam::sendHolds() { return s_sendHolds.load(std::memory_order_relaxed); }
 std::uint64_t LinkAudioStreamSeam::publishHolds() { return s_publishHolds.load(std::memory_order_relaxed); }
+std::uint64_t LinkAudioStreamSeam::reportHolds() { return s_reportHolds.load(std::memory_order_relaxed); }
 
 //! The I/O thread waits while the hold is on. The counter tells the test that the thread has
 //! reached the hold, so the test knows that the I/O thread will not pass it until it lets go.
@@ -97,6 +108,7 @@ void LinkAudioStreamSeam::waitAt(std::atomic<bool>& hold, std::atomic<std::uint6
 
 void LinkAudioStreamSeam::waitAtSendHold() { waitAt(s_sendHold, s_sendHolds); }
 void LinkAudioStreamSeam::waitAtPublishHold() { waitAt(s_publishHold, s_publishHolds); }
+void LinkAudioStreamSeam::waitAtReportHold() { waitAt(s_reportHold, s_reportHolds); }
 
 // ---- LinkAudioStream ----------------------------------------------------
 
@@ -158,7 +170,10 @@ AudioStreamReport LinkAudioStream::report() const
 		r.latencyMs = static_cast<double>(m_latencyFrames.load(std::memory_order_relaxed)) / perMs;
 		r.latencyMaxMs = static_cast<double>(m_latencyMaxFrames.load(std::memory_order_relaxed)) / perMs;
 	}
-	r.primed = m_primedReport.load(std::memory_order_relaxed);
+	const std::uint64_t snapshot = m_primedSnapshot.load(std::memory_order_relaxed);
+	// A verdict from an older epoch (a period in flight across a disable/reconfiguration)
+	// is masked here, whatever order the two atomic loads land in relative to the transition.
+	r.primed = (snapshot >> 1) == m_epoch.load(std::memory_order_relaxed) && (snapshot & 1u) != 0;
 	return r;
 }
 
@@ -179,18 +194,11 @@ void LinkAudioStream::sendFrames(SampleFrame* frames, f_cnt_t count) noexcept
 	// The sample rate changed: the I/O thread has not dropped the old-rate frames yet, and new
 	// frames must not be mixed with them.
 	if (m_txFlushedEpoch.load(std::memory_order_acquire) < m_txRateEpoch) { return; }
-	std::size_t written = 0;
-	for (f_cnt_t done = 0; done < count;)
-	{
-		const std::size_t n = std::min<std::size_t>(static_cast<std::size_t>(count - done), TxChunkFrames);
-		for (std::size_t i = 0; i < n; ++i)
-		{
-			m_txBuf[i * AudioChannels] = frames[done + i].left();
-			m_txBuf[i * AudioChannels + 1] = frames[done + i].right();
-		}
-		written += m_tx.write(m_txBuf.data(), n);
-		done += static_cast<f_cnt_t>(n);
-	}
+	// The ring takes what fits and says how much: the frames it refuses are retried from the
+	// first of them, and the frames of a period it could not take at all end the loop instead
+	// of spinning. One overrun per period is what the report counts.
+	const std::size_t written = sendFramesInChunks(frames, static_cast<std::size_t>(count), TxChunkFrames,
+		m_txBuf.data(), [this](const float* buf, std::size_t n) noexcept { return m_tx.write(buf, n); });
 	if (written < static_cast<std::size_t>(count)) { m_txOverruns.fetch_add(1, std::memory_order_relaxed); }
 }
 
@@ -217,6 +225,11 @@ LinkAudioStream::JitterBounds LinkAudioStream::jitterBounds(std::size_t period, 
 	return {minimum, maximum};
 }
 
+void LinkAudioStream::storePrimedReport(std::uint64_t epoch, bool primed) noexcept
+{
+	m_primedSnapshot.store((epoch << 1) | (primed ? 1u : 0u), std::memory_order_relaxed);
+}
+
 void LinkAudioStream::receivePeriod(SampleFrame* frames, std::size_t period, sample_rate_t sampleRate) noexcept
 {
 	const std::uint64_t epoch = m_epoch.load(std::memory_order_acquire);
@@ -224,6 +237,7 @@ void LinkAudioStream::receivePeriod(SampleFrame* frames, std::size_t period, sam
 	{
 		m_rx.skip(m_rx.fill());
 		m_primed = false;
+		storePrimedReport(epoch, false);
 		m_seenEpoch = epoch;
 	}
 	const std::size_t wanted = static_cast<std::size_t>(m_latencyMs.load(std::memory_order_relaxed))
@@ -237,7 +251,7 @@ void LinkAudioStream::receivePeriod(SampleFrame* frames, std::size_t period, sam
 		m_rx.skip(m_rx.fill());
 		m_primed = false;
 		m_latencyFrames.store(0, std::memory_order_relaxed);
-		m_primedReport.store(false, std::memory_order_relaxed);
+		storePrimedReport(epoch, false);
 		return;
 	}
 	// The transition is over: the frames the I/O thread published before it drained the old
@@ -248,6 +262,7 @@ void LinkAudioStream::receivePeriod(SampleFrame* frames, std::size_t period, sam
 		m_rx.skip(m_rx.fill());
 		m_rxDrainedEpoch = m_rxRateEpoch;
 		m_primed = false;
+		storePrimedReport(epoch, false);
 	}
 	// At least two periods (so a trim never leaves less than one), at most a quarter of the ring.
 	const JitterBounds bounds = jitterBounds(period, m_rx.capacity());
@@ -263,13 +278,22 @@ void LinkAudioStream::receivePeriod(SampleFrame* frames, std::size_t period, sam
 	if (m_primed && fill < period)
 	{
 		m_underruns.fetch_add(1, std::memory_order_relaxed);
+		// The frames still in the ring belong to the audio before this gap: played after the
+		// silence they would add a discontinuity and a delay the report does not show. They
+		// go with the underrun, so the re-prime starts on fresh audio; the latency report
+		// below then shows the emptied ring.
+		m_rx.skip(fill);
 		m_primed = false;
+		storePrimedReport(epoch, false);
 	}
 	if (m_primed) { addFromRing(frames, period); }
 	const std::size_t left = m_rx.fill();
 	m_latencyFrames.store(left, std::memory_order_relaxed);
 	raiseMax(m_latencyMaxFrames, left);
-	m_primedReport.store(m_primed, std::memory_order_relaxed);
+	// The window across a reconfiguration: a test can hold the audio thread here, after it
+	// computed m_primed, so that the disable/reconfigure lands before the report is published.
+	LinkAudioStreamSeam::waitAtReportHold();
+	storePrimedReport(epoch, m_primed);
 }
 
 //! The engine's sample rate changed (the audio device was switched). The frames queued in the
@@ -293,6 +317,7 @@ void LinkAudioStream::onRateChanged(std::uint32_t rate) noexcept
 		// what the ring holds and stays silent until the I/O thread has drained the old rate.
 		m_rx.skip(m_rx.fill());
 		m_primed = false;
+		storePrimedReport(m_epoch.load(std::memory_order_acquire), false);
 	}
 	else
 	{
@@ -348,10 +373,11 @@ bool LinkAudioStream::acceptSequence(const AudioPacketHeader& header) noexcept
 	if (distance > 0)
 	{
 		m_lost.fetch_add(static_cast<std::uint64_t>(distance), std::memory_order_relaxed);
-		const std::uint32_t gap = std::min<std::uint32_t>(static_cast<std::uint32_t>(distance), MaxGapPackets);
-		insertGapSilence(static_cast<std::size_t>(gap) * header.frames);
+		insertGapSilence(gapSilenceFrames(header, static_cast<std::uint32_t>(distance)));
 	}
 	m_expectedRx = header.sequence + 1;
+	m_expectedRxFrame = header.framePosition + header.frames;
+	m_rxPositioned = header.hasFramePosition;
 	return true;
 }
 
@@ -435,10 +461,30 @@ std::string refusalOf(const AudioStreamConfig& c)
 	if (!why.empty() || !c.enabled) { return why; }
 	if (!c.send && !c.receive) { return "enable at least one of send and receive"; }
 	if (c.send && c.peerAddress.empty()) { return "sending needs a peer address (an IPv4 literal)"; }
-	return addressRefusal(c);
+	why = addressRefusal(c);
+	if (!why.empty()) { return why; }
+	if (receivesFromAnyHostOnTheNetwork(c))
+	{
+		return "receiving on " + c.bindAddress + " needs a peer address (an IPv4 literal, not 0.0.0.0): only loopback may receive from any sender";
+	}
+	return {};
 }
 
 } // namespace
+
+//! Receiving on an address other than loopback with no sender named (empty peer, or 0.0.0.0, which the
+//! socket reads as "no filter") would mix in audio from any host that can reach the port. Loopback stays
+//! open to any local source (the default setup).
+bool receivesFromAnyHostOnTheNetwork(const AudioStreamConfig& c)
+{
+	std::uint32_t bind = 0;
+	std::uint32_t peer = 0;
+	if (!c.receive) { return false; }
+	const bool peerNamed = !c.peerAddress.empty() && parseIpv4(c.peerAddress, peer) && peer != 0;
+	if (peerNamed) { return false; }
+	if (!parseIpv4(c.bindAddress, bind)) { bind = 0; }   // fail closed: an unreadable bind is not loopback
+	return (bind >> 24) != 127;
+}
 
 void LinkAudioStream::resetCounters()
 {
@@ -450,6 +496,7 @@ void LinkAudioStream::resetCounters()
 	}
 	m_latencyFrames.store(0, std::memory_order_relaxed);
 	m_latencyMaxFrames.store(0, std::memory_order_relaxed);
+	storePrimedReport(m_epoch.load(std::memory_order_acquire), false);
 }
 
 void LinkAudioStream::publish(const AudioStreamConfig& cfg)
@@ -461,6 +508,7 @@ void LinkAudioStream::publish(const AudioStreamConfig& cfg)
 	resetCounters();
 	m_haveRx = false;
 	m_nextSequence = 0;
+	m_nextFramePosition = 0;
 	m_latencyMs.store(cfg.latencyMs, std::memory_order_relaxed);
 	m_epoch.fetch_add(1, std::memory_order_release);
 	m_stop.store(false, std::memory_order_release);

@@ -66,8 +66,15 @@ public:
 	//! R2.2: JACK's own latency ranges for the first capture and playback port (the max).
 	f_cnt_t inputLatencyFrames() const override;
 	f_cnt_t outputLatencyFrames() const override;
+	//! Cluster 4599: the block one capture push carries is the SERVER's buffer size
+	//! (jack_get_buffer_size), not the engine's configured buffer that the base class reports.
+	f_cnt_t captureBlockFrames() const override;
 	//! 0.5.0 F1 (MX-040): JACK opens as many output ports as the interface's I/O setup asks for.
 	bool supportsMultichannelOutput() const override { return true; }
+	//! Q050-074.2: the server's rate and period (jack_get_buffer_size) and the first ports' latency
+	//! ranges; JACK does not report how many periods it queues, so the buffer is unavailable. Xruns are
+	//! the server's xrun notifications (xrunCallback).
+	DeviceTiming deviceTiming() const override;
 
 	// this is to allow the jack midi connection to use the same jack client connection
 	// the jack callback is handled here, we call the midi client so that it can read
@@ -75,6 +82,16 @@ public:
 	AudioJack* addMidiClient(MidiJack* midiClient);
 	void removeMidiClient() { m_midiClient = nullptr; }
 	jack_client_t* jackClient() { return m_client; };
+
+#ifdef LMMS_TESTING
+	/*! cluster new-p9-275: addMidiClient() publishes only into an open client, which a test with
+	 *  no JACK server does not have. Opening that gate lets the test observe the real publication
+	 *  store; nothing reaches libjack, because the client published there registers no ports
+	 *  (MidiJack::useStandInForNextConstruction). */
+	void acceptMidiClientForTesting( bool accept ) { m_acceptMidiClientForTesting = accept; }
+	//! cluster new-p9-275: the client published to this device, or null.
+	MidiJack* midiClientForTesting() const { return m_midiClient.load(); }
+#endif
 
 	inline static QString name()
 	{
@@ -107,12 +124,16 @@ private slots:
 
 private:
 	friend class AudioJackPortRestartTest;
+	friend class AudioDeviceDiagnosticsTest;
 
 	static void clearPortState(std::vector<jack_port_t*>& outputPorts,
 		std::vector<jack_port_t*>& inputPorts,
 		std::vector<jack_default_audio_sample_t*>& tempOutputBuffers);
 	bool initJackClient();
 	void resizeInputBuffer(jack_nframes_t nframes);
+	//! Cluster 4599: the server renegotiated the period, so the engine's cached round trip is stale.
+	//! Posts the refresh to the control thread - never called from the process callback.
+	void queueRecordingLatencyRefresh();
 
 	void startProcessingImpl() override;
 	void stopProcessingImpl() override;
@@ -129,12 +150,27 @@ private:
 
 	static int staticProcessCallback(jack_nframes_t nframes, void* udata);
 	static void shutdownCallback(void* _udata);
+	//! Q050-074.2: JACK's xrun notification - one relaxed add, on whichever thread JACK calls it.
+	static int xrunCallback(void* udata);
 
 	jack_client_t* m_client;
 
 	bool m_active;
 
 	std::atomic<MidiJack*> m_midiClient;
+	//! cluster new-p9-275: the gate addMidiClient() publishes behind. LMMS_TESTING opens it for a
+	//! test that has no open client, so the publication store itself is observable.
+	bool publishesMidiClients() const
+	{
+#ifdef LMMS_TESTING
+		return m_client != nullptr || m_acceptMidiClientForTesting;
+#else
+		return m_client != nullptr;
+#endif
+	}
+#ifdef LMMS_TESTING
+	bool m_acceptMidiClientForTesting = false;
+#endif
 	std::vector<jack_port_t*> m_outputPorts;
 	std::vector<jack_port_t*> m_inputPorts;
 	//! One pointer per output port, sized when the ports are registered (0.5.0 F1: N outputs).

@@ -93,7 +93,10 @@ public:
 	 *  \a src (frames [0, srcFrames)) at \a speed source frames per output
 	 *  frame - the same quantity AudioStretcher::process takes. Reads outside
 	 *  the span are silence. Returns the frames written (always \a dstFrames
-	 *  unless the stretcher stalls, which the caller zero-fills). */
+	 *  unless the stretcher stalls, which the caller zero-fills). \a speed is
+	 *  clamped into the band this voice's source rate can render (see render()
+	 *  in the .cpp), and sourcePosition() advances at the clamped rate, so the
+	 *  cursor never disagrees with the audio. */
 	f_cnt_t render(const SampleFrame* src, f_cnt_t srcFrames, SampleFrame* dst,
 		f_cnt_t dstFrames, double speed) noexcept;
 
@@ -103,8 +106,13 @@ public:
 	//! Hands the voice back, dirty. Any thread; one atomic store.
 	void release() noexcept;
 
+	//! Voices alive right now, in every pool or awaiting their last release
+	//! (a test seam: a voice's lifetime is otherwise unobservable).
+	static int liveVoices() noexcept;
+
 private:
 	friend class RubberBandPool;
+	friend class RubberBandRecycler;  // adopts a claimed voice whose pool is destroyed (new-p9-398)
 	enum State : int { Ready = 0, InUse = 1, Dirty = 2 };
 
 	//! The first render's setup: pitch, ratio, start pad, start delay.
@@ -116,6 +124,9 @@ private:
 
 	std::unique_ptr<RubberBand::RubberBandStretcher> m_stretcher;
 	std::atomic<int> m_state{Ready};
+	//! The rate this voice's stretcher was built at: render() takes the rate
+	//! band it can render from it.
+	int m_sourceRate = 1;
 	std::array<float, MaxBlock> m_inLeft{};
 	std::array<float, MaxBlock> m_inRight{};
 	std::array<float, MaxBlock> m_outLeft{};
@@ -143,6 +154,11 @@ private:
  *  options are fixed at construction and a live handle must never see its
  *  voice destroyed under it. The unused pools' voices are simply never
  *  claimed.
+ *
+ *  Cluster new-p9-398: the same holds when the pool itself goes. A voice still
+ *  claimed when the pool is destroyed (its handle retired but not yet freed,
+ *  or not in the engine at all) is handed to the recycler, which frees it once
+ *  the handle releases it; only the unclaimed voices die with the pool.
  */
 class LMMS_EXPORT RubberBandPool
 {

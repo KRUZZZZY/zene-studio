@@ -31,11 +31,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 
 #include "ArticulationEvents.h"
 #include "BasicFilters.h"
+#include "MpeSynthExpression.h"
 #include "Note.h"
 #include "PlayHandle.h"
+#include "RackZoneMarks.h"
 #include "Track.h"
 
 class QReadWriteLock;
@@ -48,13 +51,18 @@ class MidiClip;
 class NotePlayHandle;
 
 using NotePlayHandleList = QList<NotePlayHandle*>;
-using ConstNotePlayHandleList = QList<const NotePlayHandle*>;
 
 class LMMS_EXPORT NotePlayHandle : public PlayHandle, public Note
 {
 public:
 	void * m_pluginData;
-	std::unique_ptr<BasicFilters<>> m_filter;
+	//! The note's filter state, built in place on the first filtered period. It is not
+	//! heap-allocated: InstrumentSoundShaping::processAudioBuffer runs on the audio thread
+	//! and must not allocate (cluster new-p12-96).
+	std::optional<BasicFilters<>> m_filter;
+	//! The second stage of the double filter types, built in place with m_filter for the
+	//! same reason (BasicFilters::setFilterType would otherwise allocate it on that thread).
+	std::optional<BasicFilters<>> m_filterSubFilter;
 
 	// length of the declicking fade in
 	f_cnt_t m_fadeInLength;
@@ -164,6 +172,9 @@ public:
 	/*! Returns whether the play handle plays on a certain track */
 	bool isFromTrack( const Track* _track ) const override;
 
+	//! Q050-074.1: the note's rendering counts toward its instrument track's synthesis load.
+	SynthesisLoad* synthesisLoad() noexcept override;
+
 	/*! Releases the note (and plays release frames) */
 	void noteOff( const f_cnt_t offset = 0 );
 
@@ -217,6 +228,15 @@ public:
 		return m_generation;
 	}
 
+	/*! The racks that have played THIS note instance's zone sample to its end (RackZoneMark): a fixed set, so
+	 *  the memory ends with the note instead of taking one of a rack's voices. Read and appended on the audio
+	 *  thread by RackZoneInputs, empty again in every new note instance - a pooled handle is constructed
+	 *  afresh, which is a different note. */
+	auto rackZoneMarks() -> RackZoneMarks&
+	{
+		return m_rackZoneMarks;
+	}
+
 	/*! Returns volume level at given frame (envelope/LFO) */
 	float volumeLevel( const f_cnt_t frame );
 
@@ -246,16 +266,21 @@ public:
 
 	/*! 0.5.0 Q050-040 (L07): the clip this note was triggered from, so the chase check can tell a
 	 *  same-key note at the same clip-relative position in another overlapping clip apart from this
-	 *  one. Null for live-input, keyswitch and arpeggio/stacking handles, which come from no clip. */
+	 *  one. Null for live-input, keyswitch and arpeggio/stacking handles, which come from no clip.
+	 *  Only an identity tag: the handle can outlive the clip, so the pointer may dangle and must never
+	 *  be dereferenced - use originatesFrom() to ask whether a live clip is the origin. */
 	const MidiClip* clip() const
 	{
 		return m_clip;
 	}
 
-	void setClip(const MidiClip* clip)
-	{
-		m_clip = clip;
-	}
+	//! Record the originating clip and its playbackSerial() (a live clip; audio thread, no allocation).
+	void setClip(const MidiClip* clip);
+
+	/*! True when this handle was triggered from @a clip itself. Compares the serial stored by setClip()
+	 *  with the clip's own and never dereferences the stored pointer (which may dangle once the clip is
+	 *  deleted), so a clip built later at the same address is not mistaken for the origin. */
+	bool originatesFrom(const MidiClip* clip) const;
 
 	/*! Q050-040 r4: the Note::id() of the clip note this handle was triggered from (-1 for a handle that
 	 *  comes from no clip note). The handle IS a copy of the note, so its own id() is a fresh one; this
@@ -296,11 +321,6 @@ public:
 	    belonging to this instrument track - used by arpeggiator.
 	    Ignores child note-play-handles, returns -1 when called on one */
 	int index() const;
-
-	/*! Returns list of note-play-handles belonging to given instrument track.
-	    If allPlayHandles = true, also released note-play-handles and children
-	    are returned */
-	static ConstNotePlayHandleList nphsOfInstrumentTrack( const InstrumentTrack* Track, bool allPlayHandles = false );
 
 	/*! Returns whether given NotePlayHandle instance is equal to *this */
 	bool operator==( const NotePlayHandle & _nph ) const;
@@ -379,6 +399,16 @@ public:
 	 *  sample-accurately. */
 	int effectiveMpePitchCents() const;
 
+	/*! Q050-311: the note's MPE pressure / CC74 timbre at the current play
+	 *  position - the stream's value at this tick when the note carries a
+	 *  stream for that axis, else the scalar snapshot. MpeSynthExpression reads
+	 *  these once per period to shape a built-in synthesiser's note. */
+	int effectiveMpePressure() const;
+	int effectiveMpeTimbre() const;
+
+	//! Q050-311: the per-note running state of MpeSynthExpression (audio thread only).
+	MpeSynthExpression::State& mpeSynthState() { return m_mpeSynthState; }
+
 	/*! Q050-016: send the expression events whose point falls in this period,
 	 *  each at its own frame offset inside the period, so the stream's pitch,
 	 *  pressure and timbre reach the instrument where the points name them.
@@ -387,19 +417,21 @@ public:
 	 *  allocation and no lock, the same path the note-on events use. */
 	void scheduleMpeExpressionStream( f_cnt_t framesThisPeriod );
 
-	/*! Q050-016: the period offset of a stream point's frame, or
-	 *  kNoMpeStreamOffset when it falls outside the period. Pure math, so
-	 *  static (unit-tested in MpeNoteStorageTest, like slidePitchOffset in
-	 *  SlideNotesTest): the scheduler passes everything it needs.
+	/*! Q050-016: the period offset of a stream point's frame, or no value
+	 *  when it falls outside the period. Pure math, so static (unit-tested
+	 *  in MpeNoteStorageTest, like slidePitchOffset in SlideNotesTest): the
+	 *  scheduler passes everything it needs.
+	 *
+	 *  Absence is std::nullopt, not a numeric sentinel: f_cnt_t is uint64_t,
+	 *  so a -1 sentinel becomes UINT64_MAX -- a value that looks like a
+	 *  valid huge frame count and that a caller's `offset < 0` check can
+	 *  never catch (new-p20-91).
 	 *
 	 *  64-bit throughout: frame positions past 2^31 are real (f_cnt_t is
 	 *  64-bit), and on LLP64 (Windows) `long` is 32 bits, so std::lround and
 	 *  `long` deltas truncate them. std::llround and std::int64_t keep them. */
-	static f_cnt_t mpeStreamPointOffset( tick_t tick, f_cnt_t startFrame,
+	static std::optional<f_cnt_t> mpeStreamPointOffset( tick_t tick, f_cnt_t startFrame,
 		f_cnt_t framesThisPeriod, f_cnt_t periodStart, double framesPerTick );
-
-	//! The "this point is not in the period" answer of mpeStreamPointOffset().
-	static constexpr f_cnt_t kNoMpeStreamOffset = static_cast<f_cnt_t>( -1 );
 
 #ifdef LMMS_TESTING
 	/*! Test seam: while \a counter is non-null, every stream point the scheduler
@@ -417,9 +449,12 @@ private:
 	//! Q050-016: the tick, from the note's own start, a frame within it sits at.
 	tick_t mpeStreamTick( f_cnt_t frameWithinNote ) const;
 
-	//! Q050-016: schedule the points of one axis that fall in this period.
+	//! Q050-016: schedule the points of one axis that fall in this period: a
+	//! point belongs to the period whose frame bounds [startFrame, startFrame +
+	//! framesThisPeriod) contain the frame its tick rounds to.
+	//! \a startTick is that start frame's own tick, the binary search's bound.
 	void scheduleMpeStreamAxis( const std::vector<MpeExpressionPoint>* points, int axis, int base,
-		bool firstPeriod, f_cnt_t startFrame, tick_t startTick, tick_t endTick,
+		bool firstPeriod, f_cnt_t startFrame, tick_t startTick,
 		f_cnt_t framesThisPeriod, f_cnt_t periodStart, float framesPerTick );
 	class BaseDetuning
 	{
@@ -451,6 +486,7 @@ private:
 											// figuring out whether a whole note
 											// has been played
 	std::uint64_t m_generation = 0;			// bumped per construction/reuse (see generation())
+	MpeSynthExpression::State m_mpeSynthState;	// Q050-311: pressure/timbre shaping state
 	f_cnt_t m_framesBeforeRelease;			// number of frames after which note
 											// is released
 	f_cnt_t m_releaseFramesToDo;			// total numbers of frames to be
@@ -462,6 +498,7 @@ private:
 	bool m_releaseStarted;
 	bool m_hasMidiNote;
 	std::atomic_bool m_baseInstrumentNoteAccepted{true};
+	RackZoneMarks m_rackZoneMarks;				// racks that played this note's zone sample out
 	bool m_hasParent;						// indicates whether note has parent
 	NotePlayHandle * m_parent;			// parent note
 	bool m_hadChildren;
@@ -478,13 +515,18 @@ private:
 	float m_unpitchedFrequency;
 
 	BaseDetuning* m_baseDetuning;
+	//! The root note's own detuning, stored inline so starting a note allocates nothing (sub-notes point at the root's).
+	std::optional<BaseDetuning> m_ownBaseDetuning;
 	TimePos m_songGlobalParentOffset;
 
 	int m_midiChannel;
 	Origin m_origin;
 
-	//! 0.5.0 Q050-040: the originating clip instance (see clip()); null outside clip playback.
+	//! 0.5.0 Q050-040: the originating clip instance (see clip()); null outside clip playback. An identity
+	//! tag only - it may dangle once the clip is deleted; m_clipSerial is what tells instances apart.
 	const MidiClip* m_clip = nullptr;
+	//! new-p15-139: the originating clip's MidiClip::playbackSerial() when setClip() ran, 0 for no clip.
+	std::uint64_t m_clipSerial = 0;
 	//! 0.5.0 Q050-040 r4: the originating clip note's Note::id(), -1 outside clip playback (see sourceNoteId()).
 	int m_sourceNoteId = -1;
 

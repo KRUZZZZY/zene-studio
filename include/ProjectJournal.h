@@ -85,6 +85,20 @@ class ProjectJournal
 public:
 	static const int MAX_UNDO_STATES;
 
+	/*! What a change listener hears (Q050-334.1): a step was pushed, undone or redone, or the project was replaced.
+	 *  A listener is told after the fact and must only record or post. A process-wide hook, so it needs no journal
+	 *  to exist yet; the cost with none installed is one test of an empty function. */
+	enum class Change
+	{
+		Step,
+		Undo,
+		Redo,
+		ProjectReplaced,
+	};
+	using ChangeListener = std::function<void( Change )>;
+	static void setChangeListener( ChangeListener listener );
+	static void notifyChange( Change change );
+
 	//! The hard ceiling a client may raise the count cap to. A "bound" that can
 	//! be set to a billion is not a bound; measured against the byte budget,
 	//! 10000 steps of full-Song XML is already far past what an undo stack may
@@ -113,6 +127,12 @@ public:
 	//! The reason the last redo was declined, or empty; clears it.
 	QString takeRedoDecline();
 
+	//! Rune W6: marks the newest undo step as session-only (CheckPoint::sessionOnly): its undo and redo do not
+	//! mark the project modified. No-op on an empty stack.
+	void markTopStepSessionOnly();
+	//! Rune W4: takes back the newest step when it is still the one with @a serial and changed nothing (a no-op
+	//! edit that had to checkpoint before it could know). False, and nothing done, otherwise.
+	bool withdrawTopStep( quint64 serial );
 	bool canUndo() const;
 	bool canRedo() const;
 
@@ -172,6 +192,19 @@ public:
 	 *  the displaced session, and the opened project's own history must not stay beneath it: one more undo
 	 *  would replace the restored session with an earlier state of the OTHER project. Returns the count. */
 	int discardLoadedSteps();
+	/*! Cluster 4039: takes back the NEWEST step and drops it, leaving no redo entry. For an edit that
+	 *  failed after it wrote (ControlRegistry::runHandler): the project returns to how it was before the
+	 *  edit, and since the edit never happened there is nothing to redo. Only that one step is touched -
+	 *  unlike undo(), a step whose objects are gone does not reach the step below it. False when empty. */
+	bool rollBackTopStep();
+	/*! Cluster 4039: while a hold is open no bound evicts a step pushed AFTER the step whose serial is
+	 *  @a serial, so a control command's whole window survives until the command is settled - merged, and
+	 *  rolled back when it failed. Without it a cap of 1 evicted a command's first checkpoint at its second
+	 *  push, and the rollback (or the undo of a success) restored only part of it. Holds nest; the lowest
+	 *  floor wins. Returns the floor to hand back to releaseEvictionHold(), which re-applies the bounds
+	 *  once the last hold closes. */
+	quint64 holdEvictionAfter( quint64 serial );
+	void releaseEvictionHold( quint64 previousFloor );
 
 	bool isJournalling() const
 	{
@@ -243,6 +276,9 @@ public:
 	 */
 	bool coalesceTopStepIntoPrevious();
 
+	//! Whether the newest step holds a capture of the object @a id: a change just made to it has its step on top.
+	bool topStepCaptures( jo_id_t id ) const;
+
 	/*! The serial of the newest step, 0 when the stack is empty. A transaction
 	 *  record holds it so control.undo can tell "this step is still on the
 	 *  stack" from "a bound evicted it". */
@@ -250,6 +286,9 @@ public:
 	/*! The serial of the OLDEST retained step; the next serial to be issued when
 	 *  the stack is empty, so `record.step < oldestStepSerial()` means evicted. */
 	quint64 oldestStepSerial() const;
+	/*! The newest serial a bound evicted, 0 when none (Q050-214). A step older than the stack's oldest may
+	 *  also just have been undone - by Ctrl+Z, say - and only this one tells the two apart. */
+	quint64 newestEvictedSerial() const { return m_newestEvictedSerial; }
 	/*! The serial of the step DIRECTLY BELOW the newest one, 0 when there is
 	 *  none. The coalescing rule uses it to recognise "the step below the one
 	 *  this call just pushed is the run I am still in" without holding an index:
@@ -260,6 +299,13 @@ public:
 	 *  a redo issues a fresh one and a coalesced step keeps an older one - so the serial difference
 	 *  overstates the distance. 0 when no retained step is at or above @a serial. */
 	int retainedStepsFrom(quint64 serial) const;
+	/*! Q050-520: the serial the newest step had when it was FIRST pushed, 0 when the stack is empty. A redo
+	 *  pushes a step back under a fresh serial (topStepSerial changes, so the coalescing rule and the
+	 *  eviction refusal still see a new entry), but it is the same change: a transaction record names
+	 *  it by this origin, so control.undo after a redo still names the command that made the step. */
+	quint64 topStepOrigin() const;
+	//! Q050-520: whether a retained undo step has origin @a origin (a record's step is still undoable).
+	bool holdsOrigin( quint64 origin ) const;
 
 	// ---- WF-033: the undo history saved with the project ----
 	// (docs/UNDO-HISTORY-PERSISTENCE.md; include/UndoHistory.h is the policy.)
@@ -362,11 +408,36 @@ public:
 	static jo_id_t idToWrite( jo_id_t id ) { return s_snapshotIds ? id : idToSave( id ); }
 	static bool snapshotIds() { return s_snapshotIds; }
 	static void setSnapshotIds( bool on ) { s_snapshotIds = on; }
+
+	/*! cluster new-p14-238: set while captureState() serialises the state a
+	 *  step will restore (the redo half of an undo, the pre-state of a fresh
+	 *  checkpoint). Some state exists only to be inverted - a sample clip's
+	 *  record arm is never written to a project file - so it is written only
+	 *  while this is set: the reader resets it on absence, which keeps every
+	 *  older checkpoint and project a true inverse without a payload. */
+	static bool capturingState() { return s_capturingState; }
+	static void setCapturingState( bool on ) { s_capturingState = on; }
 	//! hack, not used when loading a savefile
 	static jo_id_t idFromSave( jo_id_t id );
 
 	void clearJournal();
 	void stopAllJournalling();
+
+	/*! Registers the one observer told whenever either stack moves: a step pushed, undone, redone, merged,
+	 *  evicted, cleared or loaded. The Edit menu's Undo/Redo enablement is read from these stacks, and a
+	 *  disabled QAction does not fire its shortcut, so the menu has to follow the stacks rather than the last
+	 *  time it was opened. GUI thread only; an empty function removes the observer.
+	 */
+	void setStackObserver( std::function<void()> observer );
+
+	/*! cluster new-p14-238: true while undo()/redo() replays a recorded
+	 *  action. A replayed action is the step's own inverse running, not a new
+	 *  edit: its journalling must not push a checkpoint (which would clear the
+	 *  redo stack and leave a stray undo step), so addJournalCheckPoint and
+	 *  addJournalAction refuse while this holds. The count (not a flag) keeps
+	 *  a nested replay - a declined redo's take-back - one suppression. */
+	bool isReplayingAction() const { return m_replayDepth > 0; }
+
 	JournallingObject * journallingObject( const jo_id_t _id )
 	{
 		if( m_joIDs.contains( _id ) )
@@ -434,6 +505,13 @@ private:
 		//! is still on the stack" from "a bound evicted it" without holding a
 		//! pointer into the stack.
 		quint64 serial = 0;
+		//! Q050-520: the serial this step had when it was first pushed; 0 means "serial itself". Undo and
+		//! redo carry it with the step (a redo issues a fresh serial), and a merge keeps the earliest.
+		quint64 origin = 0;
+		quint64 originSerial() const { return origin != 0 ? origin : serial; }
+		//! Rune W6: a step that changes no project state (a preference: settings.set, audio.device_set). Its undo
+		//! and redo leave the project's modified flag alone. A merge is session-only only when every part is.
+		bool sessionOnly = false;
 		//! WF-033: the whole project as it was before this step - the state its
 		//! undo returns to - when the policy captured one. Survives undo/redo
 		//! (a step's pre-state does not change by being undone) and merges keep
@@ -473,6 +551,8 @@ private:
 	bool restoreStep( CheckPoint & step, CheckPoint * redo );
 	//! Captures \a jo's current state into \a into (the redo half of a step).
 	void captureState( JournallingObject * jo, SavedObject * into ) const;
+	//! Runs one recorded undo/redo operation with journalling off (see ProjectJournal.cpp).
+	void replayAction( const std::function<void()> & action );
 	//! Restores \a saved into its object, journalling off.
 	void restoreState( SavedObject & saved );
 
@@ -485,10 +565,31 @@ private:
 	//! Drops the snapshots the policy's bounds no longer keep (memory bound).
 	void pruneSnapshots();
 
+	//! Tells the observer that the stacks may have moved when the mutator that declares it returns, on
+	//! every return path. The mutators are the only code that changes the stacks.
+	class StackChangeNotice
+	{
+	public:
+		explicit StackChangeNotice( ProjectJournal* journal ) : m_journal( journal ) {}
+		~StackChangeNotice() { m_journal->notifyStackChanged(); }
+		StackChangeNotice( const StackChangeNotice& ) = delete;
+		StackChangeNotice& operator=( const StackChangeNotice& ) = delete;
+
+	private:
+		ProjectJournal* m_journal;
+	};
+	void notifyStackChanged() const
+	{
+		if( m_stackObserver ) { m_stackObserver(); }
+	}
+
 	JoIdMap m_joIDs;
 
 	CheckPointStack m_undoCheckPoints;
 	CheckPointStack m_redoCheckPoints;
+
+	//! The GUI's view of the stacks (setStackObserver()); empty when no GUI is listening.
+	std::function<void()> m_stackObserver;
 
 	bool m_journalling;
 
@@ -502,13 +603,21 @@ private:
 	//! Steps a bound has evicted, and steps coalescing has merged away.
 	int m_evicted = 0;
 	int m_coalesced = 0;
+	quint64 m_newestEvictedSerial = 0;
+	//! Cluster 4039: open eviction holds, and the serial at and below which steps may still be evicted.
+	int m_evictionHolds = 0;
+	quint64 m_evictionFloor = 0;
 	//! The last serial handed to a step; 0 means "no step has been pushed yet".
 	quint64 m_stepSerial = 0;
 	//! Set by declineRedo() during a redo, read and cleared by redo() and takeRedoDecline().
 	QString m_redoDecline;
+	//! cluster new-p14-238: replay depth of undo()/redo() actions (see isReplayingAction()).
+	int m_replayDepth = 0;
 
 	//! WF-033: Song::captureUndoSnapshot is building its document (idToWrite).
 	static bool s_snapshotIds;
+	//! cluster new-p14-238: captureState() is serialising a restorable state (see capturingState()).
+	static bool s_capturingState;
 	//! WF-033 (see SnapshotPolicy): not owned.
 	SnapshotPolicy * m_snapshotPolicy = nullptr;
 	int m_editDepth = 0;
@@ -527,9 +636,25 @@ public:
 		qint64 retainedBytes = 0;
 		int evicted = 0;
 		int coalesced = 0;
+		quint64 newestEvictedSerial = 0;
 	};
 	DetachedHistory detachHistory();
 	void reattachHistory( DetachedHistory && history );
+
+	/*! Q050-044: the steps a project load put back (pushLoadedStep), lifted OFF the undo stack - what
+	 *  undoing a project.open takes away when it returns to the displaced session. Held by that step,
+	 *  so its REDO puts the opened project's own history back with the project: the redo restores a
+	 *  session, and a session's history is part of it (without it, earlier edits in the reopened
+	 *  project can no longer be undone and a save from there writes less history than the file held).
+	 *  Opaque, like DetachedHistory: only the journal reads it back. */
+	struct LoadedSteps
+	{
+		CheckPointStack steps;
+	};
+	LoadedSteps detachLoadedSteps();
+	/*! Puts \a loaded back at the BOTTOM of the undo stack, where a load leaves it: every step pushed
+	 *  since sits above it, so the stack reads exactly as the project's own history did. */
+	void reattachLoadedSteps( LoadedSteps && loaded );
 
 } ;
 

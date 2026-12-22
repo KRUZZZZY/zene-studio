@@ -44,6 +44,21 @@
 namespace lmms
 {
 
+#ifdef LMMS_TESTING
+//! Test seam for the visibility lock regression; null in product use.
+void (*s_visibilityLockProbeForTest)() = nullptr;
+
+void runVisibilityLockProbeForTest()
+{
+	if (s_visibilityLockProbeForTest != nullptr) { s_visibilityLockProbeForTest(); }
+}
+
+void TrackContainer::setVisibilityLockProbeForTest(void (*probe)())
+{
+	s_visibilityLockProbeForTest = probe;
+}
+#endif
+
 
 // ---------------------------------------------------------------------------
 // trk-<n> addressing by id, never by position (SPEC-stable-ids.md), and the
@@ -220,16 +235,22 @@ bool TrackContainer::applyVisibilitySet(const QString& name, int* shown, int* hi
 	if (set == nullptr) { return false; }
 	int visibleTracks = 0;
 	int hiddenTracks = 0;
-	m_tracksMutex.lockForRead();
-	for (Track* track : m_tracks)
 	{
-		const bool member = std::find(set->trackIds.begin(), set->trackIds.end(),
-			track->id()) != set->trackIds.end();
-		track->setVisible(member);
-		if (member) { ++visibleTracks; } else { ++hiddenTracks; }
+		// Flags and active name are one action: write lock, so a concurrent
+		// visibility update cannot interleave its flags between this one's.
+		QWriteLocker locker(&m_tracksMutex);
+#ifdef LMMS_TESTING
+		runVisibilityLockProbeForTest();
+#endif
+		for (Track* track : m_tracks)
+		{
+			const bool member = std::find(set->trackIds.begin(), set->trackIds.end(),
+				track->id()) != set->trackIds.end();
+			track->setVisible(member);
+			if (member) { ++visibleTracks; } else { ++hiddenTracks; }
+		}
+		m_activeVisibilitySet = name;
 	}
-	m_tracksMutex.unlock();
-	m_activeVisibilitySet = name;
 	if (shown != nullptr) { *shown = visibleTracks; }
 	if (hidden != nullptr) { *hidden = hiddenTracks; }
 	if (Engine::getSong() != nullptr) { Engine::getSong()->setModified(); }
@@ -241,17 +262,70 @@ bool TrackContainer::applyVisibilitySet(const QString& name, int* shown, int* hi
 void TrackContainer::showAllTracks(int* shown)
 {
 	int count = 0;
-	m_tracksMutex.lockForRead();
-	for (Track* track : m_tracks)
 	{
-		track->setVisible(true);
-		++count;
+		QWriteLocker locker(&m_tracksMutex);
+#ifdef LMMS_TESTING
+		runVisibilityLockProbeForTest();
+#endif
+		for (Track* track : m_tracks)
+		{
+			track->setVisible(true);
+			++count;
+		}
+		m_activeVisibilitySet.clear();
 	}
-	m_tracksMutex.unlock();
-	m_activeVisibilitySet.clear();
 	if (shown != nullptr) { *shown = count; }
 	if (Engine::getSong() != nullptr) { Engine::getSong()->setModified(); }
 	emit visibilityChanged();
+}
+
+
+bool TrackContainer::setTrackVisibleById(int id, bool visible)
+{
+	QWriteLocker locker(&m_tracksMutex);
+#ifdef LMMS_TESTING
+	runVisibilityLockProbeForTest();
+#endif
+	for (Track* track : m_tracks)
+	{
+		if (track->id() != id) { continue; }
+		track->setVisible(visible);
+		return true;
+	}
+	return false;
+}
+
+
+void TrackContainer::restoreVisibleFlags(const std::vector<std::pair<int, bool>>& flags,
+	const QString& activeSet)
+{
+	QWriteLocker locker(&m_tracksMutex);
+#ifdef LMMS_TESTING
+	runVisibilityLockProbeForTest();
+#endif
+	for (Track* track : m_tracks)
+	{
+		for (const std::pair<int, bool>& flag : flags)
+		{
+			if (flag.first != track->id()) { continue; }
+			track->setVisible(flag.second);
+			break;
+		}
+	}
+	m_activeVisibilitySet = activeSet;
+}
+
+
+std::vector<std::pair<int, bool>> TrackContainer::visibleFlags() const
+{
+	QReadLocker locker(&m_tracksMutex);
+	std::vector<std::pair<int, bool>> flags;
+	flags.reserve(m_tracks.size());
+	for (Track* track : m_tracks)
+	{
+		flags.push_back(std::pair<int, bool>{track->id(), track->isVisible()});
+	}
+	return flags;
 }
 
 

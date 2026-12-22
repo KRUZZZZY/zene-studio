@@ -83,7 +83,10 @@ plus the four licence files. Not taken: LinkAudio, Link's tests and examples,
 `asio/ssl`, `asio/experimental`, `asio/ts`. **Every file is byte-identical to
 upstream**: `MANIFEST.tsv` records each file's git blob sha, which equals the
 blob `git ls-tree` reports at the pinned commit (the verify loop is in
-`README.lmms`). Local modifications: none.
+`README.lmms`). The deliberate local modifications are listed there and in
+`tests/upstream-modifications.txt` (the ESP32 port's error handling, and the asio
+`Context`'s stop from its own worker, new-p10-26); every other file is
+byte-identical.
 
 **The name.** In the interface the feature is called **Ableton Link**, in full,
 with its Enabled/Disabled state, as Ableton's Link guidelines (the PDF in the
@@ -240,7 +243,12 @@ returns this build's implementation:
   * **The answer travels with the claim.** `transport.loopback_probe`
     (`{attempted, delivered, elapsed_ms, bound_ms}`) is the receipt for
     `transport.available`, so a client can CHECK it; `attempted: false` is "this
-    transport cannot answer", never "the probe passed".
+    transport cannot answer", never "the probe passed". The receipt is the
+    ATTEMPT's, not the transport's lifetime (defect fix, cluster new-p17-86): a
+    `stop()` ends the measurement, and a `start()` that returns false in socket
+    setup - before the measurement runs - reports no receipt rather than the
+    last attempt's, so `transportProbeDelivered: true` can only describe a start
+    that actually measured a delivery.
   * **The cost is bounded and paid once.** A host that can deliver does so in
     well under a millisecond (measured on loopback: 0.1 ms for the raw
     two-socket probe, 0 ms inside the transport, §6), so a healthy host pays
@@ -446,7 +454,12 @@ and the block is byte-identical. Engaged, a period does exactly this:
    * an error above **1/8 beat** (a seek, an xrun) re-locks to the phase-aligned
      position nearest the play head and jumps there (`Timeline::setTicks`, the
      call the loop wrap already makes on this thread). Sync switched on while the
-     song plays re-locks the same way, without a count-in.
+     song plays re-locks the same way, without a count-in - except at the start of
+     the timeline: when the nearest aligned position is before beat 0, where the
+     play head cannot go, the lock counts in at the play head instead (it holds
+     for at most half a quantum until the session's phase arrives) rather than
+     jumping forward to the next aligned position, which can be almost a whole
+     quantum away.
 
 **Measured**: `LinkPhaseLockTest::theFollowerPeriodDoesNotAllocate` runs 64
 periods of `followLinkSession()` - with a posted tempo, a start edge, a lock and a

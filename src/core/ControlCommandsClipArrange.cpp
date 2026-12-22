@@ -174,6 +174,16 @@ ControlResult timeScale(const QJsonObject& args)
 		return ControlResult::failure(ControlErrorKind::Refused,
 			QStringLiteral("a tick would scale past the largest tick; nothing was changed"));
 	}
+	// factor 1 is the identity - no time scaling was asked for - so it writes nothing: no journal
+	// checkpoint, no warp mode (a sample clip switched to SourceTempo would stop following the song
+	// tempo and lead the one it had at the call instead, cluster new-p17-274), no auto-resize change,
+	// and the project is not marked modified. A call that changed nothing records no transaction.
+	if (factor == 1.0)
+	{
+		QJsonObject result{{QStringLiteral("clip"), clipId(ref.id)}, {QStringLiteral("factor"), factor},
+			{QStringLiteral("length"), ref.clip->length().getTicks()}};
+		return ControlResult::success(result);
+	}
 	const tick_t before = ref.clip->length().getTicks();
 	ref.clip->addJournalCheckPoint();
 	if (auto* midi = dynamic_cast<MidiClip*>(ref.clip))
@@ -206,7 +216,14 @@ ControlResult timeScale(const QJsonObject& args)
 	return ControlResult::success(result);
 }
 
-//! The MIDI clips 'clips' names, all on one track, earliest first; false (with @a error) otherwise.
+//! The start of @a clip in song ticks, time offset included, in 64-bit arithmetic: a join's moves are deltas of these.
+long long wideSongStart(const MidiClip* clip)
+{
+	return static_cast<long long>(clip->startPosition().getTicks()) + clip->startTimeOffset().getTicks();
+}
+
+//! The MIDI clips 'clips' names, all on one track, earliest first in SONG time (startTimeOffset included,
+//! the origin a join moves the notes from); false (with @a error) otherwise.
 bool joinable(const QJsonArray& ids, QVector<MidiClip*>* clips, Track** track, ControlResult* error)
 {
 	for (const QJsonValue& id : ids)
@@ -227,14 +244,11 @@ bool joinable(const QJsonArray& ids, QVector<MidiClip*>* clips, Track** track, C
 		*error = ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("'clips' names at least two MIDI clips"));
 		return false;
 	}
-	std::sort(clips->begin(), clips->end(), [](const MidiClip* a, const MidiClip* b) { return a->startPosition() < b->startPosition(); });
+	// The same origin the join gives the notes, so the clip whose content starts earliest keeps its id;
+	// stable, so clips that start on the very same song tick keep the order the caller named them in.
+	std::stable_sort(clips->begin(), clips->end(),
+		[](const MidiClip* a, const MidiClip* b) { return wideSongStart(a) < wideSongStart(b); });
 	return true;
-}
-
-//! The start of @a clip in song ticks, time offset included, in 64-bit arithmetic: a join's moves are deltas of these.
-long long wideSongStart(const MidiClip* clip)
-{
-	return static_cast<long long>(clip->startPosition().getTicks()) + clip->startTimeOffset().getTicks();
 }
 
 //! The end of @a clip in song ticks (its start position plus its own length, the same sum

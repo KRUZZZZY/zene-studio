@@ -28,10 +28,13 @@
 // second clip shares is untouched (decision §2.1: no operator writes sample
 // data in place, and no inverse machinery is built for one - the Clip's own
 // ProjectJournal checkpoint IS the inverse, the same true-inverse set_gain
-// already runs on). Socket-only in this release: no widget, menu, toolbar,
-// dock or dialog reaches these ids; placement stays an open owner decision
-// for the UI phase (docs/KNOWN-LIMITATIONS.md carries the same sentence).
+// already runs on). A sample clip's Process menu reaches all four (Normalize,
+// Amplify, Reverse, Fade), each through its command form, and the same ids stay
+// on the control socket and through MCP; placing them anywhere else stays an
+// open owner decision for the UI phase. The Sample Editor's SELECTED-RANGE
+// operations are a separate id, sample.edit_range (docs/KNOWN-LIMITATIONS.md).
 
+#include <cmath>
 #include <memory>
 #include <vector>
 
@@ -108,6 +111,15 @@ bool resolveBakeTarget(const QJsonObject& args, BakeTarget* target, ControlResul
 				.arg(window.sourceIn).arg(window.sourceOut));
 		return false;
 	}
+	// Cluster new-p12-57: the Clip checkpoint this bake takes is the ONLY copy of the
+	// source it replaces, so an embedded source the clip's `data` attribute cannot
+	// carry is refused here - before any transform, any checkpoint and any step
+	// (SPEC A11: a refused call has written nothing).
+	if (const QString refusal = sourceCheckpointRefusal(*clip); !refusal.isEmpty())
+	{
+		*error = ControlResult::failure(ControlErrorKind::Refused, refusal);
+		return false;
+	}
 	target->clip = clip;
 	return true;
 }
@@ -131,8 +143,11 @@ ControlResult commitBake(const BakeTarget& target, std::vector<SampleFrame>&& ba
 	QJsonObject result, const QJsonObject& before)
 {
 	const int rate = static_cast<int>(target.clip->sample().sampleRate());
+	// Keep the source's layout (Q050-106): a bake on a mono clip stays mono rather than
+	// silently re-labelling its dual-mono frames as stereo.
+	const int channels = target.clip->sample().channels();
 	target.clip->addJournalCheckPoint();
-	auto newBuffer = std::make_shared<SampleBuffer>(std::move(baked), rate);
+	auto newBuffer = std::make_shared<SampleBuffer>(std::move(baked), rate, QString(), channels);
 	const auto newFrames = static_cast<f_cnt_t>(newBuffer->size());
 	// replaceSample preserves the clip's amplification, frequency and reversed
 	// settings (the three playback settings a user sets in the GUI); setSampleBuffer
@@ -160,8 +175,10 @@ void registerSampleAmplify(ControlRegistry& registry)
 		"as a transformed COPY - the previous buffer is never modified, so a second clip "
 		"sharing it keeps its audio, and one control.undo re-loads the previous source. No "
 		"limiter is applied (the float pipeline keeps values past 0 dBFS); sample.normalize "
-		"is the peak-targeted bake and clip.set_gain the non-baking alternative. Socket-only "
-		"in this release (docs/KNOWN-LIMITATIONS.md).");
+		"is the peak-targeted bake, clip.set_gain the non-baking alternative and "
+		"sample.edit_range the selected-range gain. A sample "
+		"clip's Process menu offers it as Amplify..., and agents reach the same command on "
+		"the control socket and through MCP (docs/KNOWN-LIMITATIONS.md).");
 	cmd.argsSchema = objectSchema(
 		{
 			{QStringLiteral("clip"), stringProperty()},
@@ -180,7 +197,8 @@ void registerSampleAmplify(ControlRegistry& registry)
 		ControlResult error;
 		if (!resolveBakeTarget(args, &target, &error)) { return error; }
 		const double db = args.value(QStringLiteral("gain_db")).toDouble(0.0);
-		if (db < -60.0 || db > 24.0)
+		// isfinite FIRST: a NaN compares false against both bounds and would pass.
+		if (!std::isfinite(db) || db < -60.0 || db > 24.0)
 		{
 			return ControlResult::failure(ControlErrorKind::InvalidArgs,
 				QStringLiteral("gain_db %1 is outside -60..24 dB, the range both this bake and "
@@ -209,7 +227,7 @@ void registerSampleNormalize(ControlRegistry& registry)
 		"is applied to every frame, and the result replaces the source through "
 		"SampleClip::setSampleBuffer as a transformed COPY. A silent source is REFUSED with "
 		"the measured peak - there is no scale factor to apply - and one control.undo "
-		"re-loads the previous source. Socket-only in this release "
+		"re-loads the previous source. A sample clip's Process menu offers it as Normalize... "
 		"(docs/KNOWN-LIMITATIONS.md).");
 	cmd.argsSchema = objectSchema(
 		{
@@ -231,7 +249,8 @@ void registerSampleNormalize(ControlRegistry& registry)
 		ControlResult error;
 		if (!resolveBakeTarget(args, &target, &error)) { return error; }
 		const double targetDb = args.value(QStringLiteral("target_db")).toDouble(0.0);
-		if (targetDb < -60.0 || targetDb > 0.0)
+		// isfinite FIRST: a NaN compares false against both bounds and would pass.
+		if (!std::isfinite(targetDb) || targetDb < -60.0 || targetDb > 0.0)
 		{
 			return ControlResult::failure(ControlErrorKind::InvalidArgs,
 				QStringLiteral("target_db %1 is outside -60..0 dBFS: a peak target cannot sit "
@@ -248,6 +267,16 @@ void registerSampleNormalize(ControlRegistry& registry)
 					.arg(clipId(target.ref.id)));
 		}
 		const float scale = gainDbToLinear(static_cast<float>(targetDb)) / peak;
+		// A non-finite peak (an infinite source sample) or scale (1/peak past float
+		// max for a subnormal peak) would bake NaN: 0 * inf. Refuse before checkpointing.
+		if (!std::isfinite(peak) || !std::isfinite(scale))
+		{
+			return ControlResult::failure(ControlErrorKind::Refused,
+				QStringLiteral("%1 cannot be scaled to target_db: its measured peak %2 or the "
+					"scale that reaches the target is not finite (an infinite sample, or a peak "
+					"too quiet to scale in float)").arg(clipId(target.ref.id))
+					.arg(static_cast<double>(peak)));
+		}
 		std::vector<SampleFrame> baked = sampleops::amplify(source.data(), frames, scale);
 		QJsonObject result;
 		result.insert(QStringLiteral("clip"), clipId(target.ref.id));
@@ -271,8 +300,8 @@ void registerSampleReverse(ControlRegistry& registry)
 		"order is reversed, both channels together, and the result replaces the source "
 		"through SampleClip::setSampleBuffer as a transformed COPY - the previous buffer is "
 		"never modified and one control.undo re-loads it, so the command is its own "
-		"documented inverse rather than a flag to toggle. Socket-only in this release "
-		"(docs/KNOWN-LIMITATIONS.md).");
+		"documented inverse rather than a flag to toggle. A sample clip's Process menu offers "
+		"it as Reverse (docs/KNOWN-LIMITATIONS.md).");
 	cmd.argsSchema = objectSchema(
 		{{QStringLiteral("clip"), stringProperty()}},
 		{QStringLiteral("clip")});
@@ -287,6 +316,13 @@ void registerSampleReverse(ControlRegistry& registry)
 		ControlResult error;
 		if (!resolveBakeTarget(args, &target, &error)) { return error; }
 		const auto& source = target.clip->sample();
+		// Reversing mirrors every source frame, so a warp marker would pin the mirrored audio (the same
+		// refusal sample.edit_range reverse makes for a range holding one).
+		if (!target.clip->warpMarkers().empty())
+		{
+			return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("the clip's warp markers pin "
+				"frames that reversing the source would mirror (warp.remove them first)"));
+		}
 		std::vector<SampleFrame> baked = sampleops::reverse(
 			source.data(), static_cast<f_cnt_t>(source.sampleSize()));
 		QJsonObject result;
@@ -306,9 +342,11 @@ void registerSampleFade(ControlRegistry& registry)
 		"direction=in ramps 0 -> unity across the whole source, direction=out ramps unity -> "
 		"0, both channels together. The result replaces the source through "
 		"SampleClip::setSampleBuffer as a transformed COPY and one control.undo re-loads the "
-		"previous source. This release has no range/selection model, so a fade always spans "
-		"the whole clip source and has only the linear curve; clip.set_fade remains the "
-		"non-baking window fade. Socket-only (docs/KNOWN-LIMITATIONS.md).");
+		"previous source. This whole-source bake has no range parameter, so it always spans "
+		"the whole clip source and has only the linear curve; the Sample Editor's selected-"
+		"range fades are sample.edit_range's fade_in / fade_out, and clip.set_fade remains "
+		"the non-baking window fade. A sample clip's Process menu offers it as Fade, in or out "
+		"(docs/KNOWN-LIMITATIONS.md).");
 	cmd.argsSchema = objectSchema(
 		{
 			{QStringLiteral("clip"), stringProperty()},

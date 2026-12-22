@@ -141,6 +141,12 @@ public:
 	//! may not (a folder may not hold itself, and two folders may not hold each
 	//! other).
 	bool canHold( const Track* child, QString * reason ) const;
+	//! The routing folder that sums a track placed directly in this folder: this
+	//! folder when it is routing, else the nearest routing ancestor, else nullptr.
+	//! A folder has no mixer channel of its own to hand a nested track, so a
+	//! routing folder owns the channel of every track below it down to the next
+	//! routing folder (which owns its own subtree).
+	TrackFolder * routingOwner() const;
 
 	// ---- state ----------------------------------------------------------
 	Mode mode() const { return m_mode; }
@@ -148,6 +154,9 @@ public:
 	//! Switches the mode. Routing mode needs at least one child to sum and a
 	//! mixer channel to sum into; false with \a error filled changes NOTHING.
 	bool setMode( Mode mode, QString * error );
+	//! Why routing mode cannot be switched on as the folder stands (it has no child to sum), empty when it can be
+	//! tried. For a caller that records an undo step BEFORE the switch: a refusal known up front leaves none.
+	QString routingRefusal() const;
 	//! A routing folder's mixer channel is NAMED after it, so renaming the folder
 	//! has to rename that channel too - it is shown on the channel's caption and
 	//! saved with the project.
@@ -219,6 +228,14 @@ signals:
 
 private:
 	void routeChild( Track * child );
+	//! routeChild()/unrouteChild() for \a subject, or - when it is a folder - for
+	//! the tracks it passes on to this folder (see routedMembers()).
+	void routeSubtree( Track * subject );
+	void unrouteSubtree( Track * subject );
+	//! The tracks this folder routes: its direct children, with every nested
+	//! GROUP folder replaced by its own members, recursively. A nested ROUTING
+	//! folder contributes nothing: it owns its own subtree.
+	std::vector<Track*> routedMembers() const;
 	//! Records where \a childId's own channel is now, REPLACING any binding it
 	//! already has (a child that rejoins a routing folder brings the old one with
 	//! it, and two entries for one child would leave savedChannelFor() answering

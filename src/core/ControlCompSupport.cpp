@@ -73,10 +73,35 @@ bool slipAccepted(const Track* track, int srcpos, ControlResult* error)
 		return false;
 	}
 	// 0.5.0 E2: a slip sounds on an AUDIO take only; a MIDI take is gated per note and has no slipped read.
-	if (srcpos != 0 && track != nullptr && track->type() != Track::Type::Sample)
+	// Cluster new-p22-92: a request that names no track has no audio read either. It is refused with the
+	// rest instead of skipping the check - the rule is about the sample track the slip plays on, so the
+	// absence of that track cannot satisfy it.
+	if (srcpos != 0 && track == nullptr)
+	{
+		*error = ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("a slip ('srcpos' %1) plays on an audio "
+			"track's takes only; none was given").arg(srcpos));
+		return false;
+	}
+	if (srcpos != 0 && track->type() != Track::Type::Sample)
 	{
 		*error = ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("a slip ('srcpos' %1) plays on an audio "
 			"track's takes only; %2 is not one, and its takes are comped by note").arg(srcpos).arg(trackIdOf(track)));
+		return false;
+	}
+	return true;
+}
+
+
+bool checkCompRange(int begin, int end, QString* reason)
+{
+	if (begin < 0)
+	{
+		*reason = QStringLiteral("'begin' must be >= 0, got %1").arg(begin);
+		return false;
+	}
+	if (end <= begin)
+	{
+		*reason = QStringLiteral("'end' (%1) must be greater than 'begin' (%2)").arg(end).arg(begin);
 		return false;
 	}
 	return true;
@@ -116,6 +141,23 @@ QJsonArray lanesState(const Track* track)
 }
 
 
+static bool takeAudible(const TakeLaneModel& model, int activeLane, const Clip* clip)
+{
+	if (model.auditionLane() >= 0) { return clip->laneIndex() == model.auditionLane(); }
+	if (!model.segments().empty())
+	{
+		const int start = clip->startPosition().getTicks();
+		const int end = clip->endPosition().getTicks();
+		for (const TakeLaneSegment& segment : model.segments())
+		{
+			if (segment.laneIndex == clip->laneIndex() && segment.beginTick < end && segment.endTick > start) { return true; }
+		}
+		return false;
+	}
+	return model.playAllTakes() || clip->laneIndex() == activeLane;
+}
+
+
 QJsonArray takeGroupsState(const Track* track)
 {
 	QJsonArray groups;
@@ -134,6 +176,8 @@ QJsonArray takeGroupsState(const Track* track)
 			QJsonObject take;
 			take.insert(QStringLiteral("clip"), takeClipId(clip));
 			take.insert(QStringLiteral("lane"), clip->laneIndex());
+			// Mirrors playback: an audition or comp selects its lanes; otherwise Play all or the active take wins.
+			take.insert(QStringLiteral("audible"), takeAudible(model, selection.activeLane, clip));
 			takes.append(take);
 		}
 		entry.insert(QStringLiteral("takes"), takes);
@@ -160,15 +204,22 @@ QJsonArray resolvedState(const Track* track)
 	QJsonArray resolved;
 	if (track == nullptr) { return resolved; }
 	const TakeLaneModel& model = track->takeLanes();
+	const std::vector<Clip*>& clips = track->getClips();
 	for (const TakeLaneSegment& seg : model.segments())
 	{
 		QJsonObject entry = segmentState(seg);
+		f_cnt_t frame = 0;
 		int lane = 0;
 		// ONE lookup for both questions (which take clip, which source frame):
 		// the model's takeAt() is the same lookup resolveSource() uses, so the
 		// reported binding and the engine's own resolution cannot disagree.
-		Clip* take = model.takeAt(track->getClips(), seg.beginTick, &lane);
-		if (take == nullptr)
+		// The slipped tick a take reads is the MODEL's addition, done in a wider
+		// type and refused outside the tick range (addSlipToTick()): a loaded
+		// composite may overlap, so the slip that applies to this tick can be
+		// another segment's, and forming beginTick + sourceOffset here would
+		// overflow int for its INT_MAX slip (cluster new-p9-72).
+		Clip* take = model.takeAt(clips, seg.beginTick, &lane);
+		if (take == nullptr || !model.resolveSource(clips, seg.beginTick, &frame, nullptr))
 		{
 			entry.insert(QStringLiteral("status"), QStringLiteral("unresolved"));
 			entry.insert(QStringLiteral("clip"), QJsonValue());
@@ -178,8 +229,7 @@ QJsonArray resolvedState(const Track* track)
 		}
 		entry.insert(QStringLiteral("status"), QStringLiteral("bound"));
 		entry.insert(QStringLiteral("clip"), takeClipId(take));
-		entry.insert(QStringLiteral("frame"),
-			static_cast<double>(take->sourceFrameAt(TimePos(seg.beginTick + seg.sourceOffset))));  // slipped (E2)
+		entry.insert(QStringLiteral("frame"), static_cast<double>(frame));
 		resolved.append(entry);
 	}
 	return resolved;

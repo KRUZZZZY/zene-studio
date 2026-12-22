@@ -72,12 +72,22 @@ QJsonObject chainJson(const ControlTarget& target)
 		entry.insert(QStringLiteral("plugin"), QString::fromUtf8(instrument->descriptor()->name));
 		entry.insert(QStringLiteral("display_name"),
 			QString::fromUtf8(instrument->descriptor()->displayName));
+		entry.insert(QStringLiteral("plugin_name"), controlPluginOwnName(instrument));  // Rune 515: its own name
 		entry.insert(QStringLiteral("parameters"),
 			controlParameterList(controlInstrumentParameters(
 				const_cast<Instrument*>(instrument))));
 		out.insert(QStringLiteral("instrument"), entry);
 	}
 	return out;
+}
+
+//! Whether @a target carries a device at all: an effect in its chain or a loaded instrument - the same
+//! two things chainJson() builds an entry's contents from (the fx-<n> list and the 'inst' entry). An
+//! instrument track whose instrument was never loaded, or was removed, carries neither.
+bool carriesDevice(const ControlTarget& target)
+{
+	if (!target.chain->effects().empty()) { return true; }
+	return target.instrumentTrack != nullptr && target.instrumentTrack->instrument() != nullptr;
 }
 
 void appendTrackChains(QJsonArray* chains, bool withDevicesOnly)
@@ -88,11 +98,7 @@ void appendTrackChains(QJsonArray* chains, bool withDevicesOnly)
 		ControlTarget target;
 		ControlResult ignored;
 		if (!resolveControlTarget(control::trackIdOf(tracks[i]), &target, &ignored)) { continue; }
-		if (withDevicesOnly && target.chain->effects().empty() &&
-			target.instrumentTrack == nullptr)
-		{
-			continue;
-		}
+		if (withDevicesOnly && !carriesDevice(target)) { continue; }
 		chains->append(chainJson(target));
 	}
 }
@@ -164,7 +170,9 @@ void registerDspCommands(ControlRegistry& registry)
 	cmd.description = QStringLiteral("Every device chain with its fx-<n> instances, each one's "
 		"parameter values and, on an instrument track, its 'inst' entry with the instrument's "
 		"parameters. With 'target' it reads exactly that target, an empty chain included; "
-		"without it, every track and mixer channel that carries at least one device.");
+		"without it, every track and mixer channel that carries at least one device. A clip-<n> target reads an audio "
+		"clip's own effects (Q050-111). A device that runs a file (Neural Amp Modeler) also has 'model_path', 'model_state' "
+		"(none, loading, loaded, failed) and 'model_status', the line its window shows; plugin.open_file opens one.");
 	cmd.argsSchema = objectSchema({{QStringLiteral("target"), stringProperty()}});
 	cmd.resultSchema = objectSchema({
 		{QStringLiteral("chains"), QJsonObject{{QStringLiteral("type"), QStringLiteral("array")}}},

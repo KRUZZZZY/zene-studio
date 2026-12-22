@@ -28,11 +28,17 @@
  *  writes nothing on any of them.
  */
 
+#include <memory>
+#include <vector>
+
 #include <QtTest>
 
 #include <QJsonArray>
 #include <QJsonObject>
 
+#include <limits>
+
+#include "AudioEngine.h"
 #include "Clip.h"
 #include "ClipEdits.h"
 #include "ControlEdit.h"
@@ -41,6 +47,8 @@
 #include "ControlVcaTestSupport.h"
 #include "Engine.h"
 #include "Mixer.h"
+#include "SampleBuffer.h"
+#include "SampleClip.h"
 
 using namespace lmms;
 using namespace revtest;
@@ -54,6 +62,25 @@ Clip* clipOf(const QString& id)
 	control::ClipRef ref;
 	ControlResult error;
 	return control::resolveClip(id, &ref, &error) ? ref.clip : nullptr;
+}
+
+//! The `clip` id of every entry of a locked edit's reply `edits` array, in reply
+//! order (an empty string when an entry names no clip).
+QStringList editClips(const ControlResult& reply)
+{
+	QStringList ids;
+	for (const QJsonValue& value : reply.result.value(QStringLiteral("edits")).toArray())
+	{
+		ids.append(value.toObject().value(QStringLiteral("clip")).toString());
+	}
+	return ids;
+}
+
+//! \a list in ascending order, so two id sets compare as sets.
+QStringList sortedIds(QStringList list)
+{
+	list.sort();
+	return list;
 }
 
 struct Pair
@@ -139,6 +166,37 @@ private slots:
 		QCOMPARE(clipLength(pair.other), 500);
 	}
 
+	//! clip.trim's head-trim rule, held for sample clips: the source offset moves against the start,
+	//! so the frame heard at a song tick that stays inside the clip is the same before and after the
+	//! locked trim. A sign flip in the offset moves the audio off its tick and fails here.
+	void aLockedSampleTrimHoldsEveryMembersAudioAtItsSongTick()
+	{
+		const Pair pair = lockedPair(QStringLiteral("sample"));
+		const int rate = static_cast<int>(Engine::audioEngine()->outputSampleRate());
+		std::vector<SampleFrame> data(static_cast<std::size_t>(rate * 4), SampleFrame(0.25f, 0.25f));
+		for (const QString& id : {pair.anchor, pair.other})
+		{
+			auto* sample = dynamic_cast<SampleClip*>(clipOf(id));
+			QVERIFY(sample != nullptr);
+			sample->setSampleBuffer(std::make_shared<SampleBuffer>(data.data(), data.size(), rate));
+		}
+		const f_cnt_t heardAt1100 = clipOf(pair.anchor)->sourceFrameAt(TimePos(1100));
+		const f_cnt_t heardAt1200 = clipOf(pair.anchor)->sourceFrameAt(TimePos(1200));
+		// Inside the buffer and not clamped to an edge, so the comparison below means something.
+		QVERIFY(heardAt1200 > heardAt1100);
+		QVERIFY(heardAt1200 < static_cast<f_cnt_t>(data.size()));
+
+		const ControlResult trim = run(QStringLiteral("vca.edit_trim"),
+			edit(pair, {{QStringLiteral("start"), 1100}, {QStringLiteral("end"), 1400}}));
+		QVERIFY2(trim.ok, qPrintable(trim.errorMessage));
+		for (const QString& id : {pair.anchor, pair.other})
+		{
+			QCOMPARE(clipOf(id)->sourceFrameAt(TimePos(1100)), heardAt1100);
+			QCOMPARE(clipOf(id)->sourceFrameAt(TimePos(1200)), heardAt1200);
+			QCOMPARE(clipOf(id)->startTimeOffset().getTicks(), -100);
+		}
+	}
+
 	void aLockedTrimThatWouldEmptyOneClipWritesNothing()
 	{
 		const Pair pair = lockedPair(QStringLiteral("instrument"));
@@ -150,6 +208,39 @@ private slots:
 		QCOMPARE(trim.errorKind, ControlErrorKind::InvalidArgs);
 		QCOMPARE(clipPosition(pair.anchor), 1000);
 		QCOMPARE(clipLength(pair.anchor), 500);
+	}
+
+	void aLockedTrimThatWouldUnderflowAnOffsetWritesNothing()
+	{
+		const Pair pair = lockedPair(QStringLiteral("instrument"));
+		const tick_t minimumOffset = std::numeric_limits<tick_t>::min();
+		clipOf(pair.anchor)->setStartTimeOffset(TimePos(minimumOffset));
+
+		const ControlResult trim = run(QStringLiteral("vca.edit_trim"),
+			edit(pair, {{QStringLiteral("start"), 1100}}));
+		QCOMPARE(trim.errorKind, ControlErrorKind::InvalidArgs);
+		QCOMPARE(clipPosition(pair.anchor), 1000);
+		QCOMPARE(clipLength(pair.anchor), 500);
+		QCOMPARE(clipOf(pair.anchor)->startTimeOffset().getTicks(), minimumOffset);
+		QCOMPARE(clipPosition(pair.other), 1000);
+		QCOMPARE(clipLength(pair.other), 500);
+		QCOMPARE(clipOf(pair.other)->startTimeOffset().getTicks(), 0);
+	}
+
+	void aSingleClipTrimThatWouldUnderflowAnOffsetWritesNothing()
+	{
+		const Pair pair = lockedPair(QStringLiteral("instrument"));
+		const tick_t minimumOffset = std::numeric_limits<tick_t>::min();
+		clipOf(pair.anchor)->setStartTimeOffset(TimePos(minimumOffset));
+		QVERIFY(run(QStringLiteral("vca.set_phase_lock"), {{QStringLiteral("group"), pair.group},
+			{QStringLiteral("locked"), false}}).ok);
+
+		const ControlResult trim = run(QStringLiteral("clip.trim"),
+			{{QStringLiteral("clip"), pair.anchor}, {QStringLiteral("start"), 1100}});
+		QVERIFY2(trim.errorKind == ControlErrorKind::InvalidArgs, qPrintable(trim.errorMessage));
+		QCOMPARE(clipPosition(pair.anchor), 1000);
+		QCOMPARE(clipLength(pair.anchor), 500);
+		QCOMPARE(clipOf(pair.anchor)->startTimeOffset().getTicks(), minimumOffset);
 	}
 
 	void aLockedSlipMovesEveryMembersContentByTheSameDelta()
@@ -230,6 +321,50 @@ private slots:
 		QVERIFY(named.contains(peerClip));
 		REV_UNDO_OR_FAIL();
 		QCOMPARE(clipOf(pair.anchor)->startPosition().getTicks(), TimePos(1000));
+	}
+
+	//! The same rule for the split: every entry of vca.edit_split's reply names
+	//! the clip the cut hit (the left half, which keeps the id it had before the
+	//! cut). The peer track here holds TWO clips the cut hits, so the reply
+	//! carries two entries for that one track and only the clip ids tell them
+	//! apart.
+	void aLockedSplitNamesEveryClipItCut()
+	{
+		const Pair pair = lockedPair(QStringLiteral("instrument"));
+		const QString peerClip = addClip(pair.second, 1100, 500);
+		QVERIFY2(!peerClip.isEmpty(), "the second clip on the peer track was not added");
+		const ControlResult split = run(QStringLiteral("vca.edit_split"),
+			edit(pair, {{QStringLiteral("position"), 1200}}));
+		QVERIFY2(split.ok, qPrintable(split.errorMessage));
+		QCOMPARE(split.result.value(QStringLiteral("edited_count")).toInt(), 3);
+		const QStringList named = editClips(split);
+		for (const QString& id : named)
+		{
+			QVERIFY2(clipOf(id) != nullptr, qPrintable("a split edits entry names no live clip: " + id));
+		}
+		QCOMPARE(sortedIds(named), sortedIds({pair.anchor, pair.other, peerClip}));
+		REV_UNDO_OR_FAIL();
+	}
+
+	//! And for the fade: the entries have the same fade lengths on every audio
+	//! clip, so on a track with two of them the clip id is the only thing that
+	//! says which clip an entry faded.
+	void aLockedFadeNamesEveryClipItFaded()
+	{
+		const Pair audio = lockedPair(QStringLiteral("sample"));
+		const QString peerClip = addClip(audio.second, 1100, 500);
+		QVERIFY2(!peerClip.isEmpty(), "the second clip on the peer track was not added");
+		const ControlResult fade = run(QStringLiteral("vca.edit_fade"),
+			edit(audio, {{QStringLiteral("fade_in"), 96}}));
+		QVERIFY2(fade.ok, qPrintable(fade.errorMessage));
+		QCOMPARE(fade.result.value(QStringLiteral("edited_count")).toInt(), 3);
+		const QStringList named = editClips(fade);
+		for (const QString& id : named)
+		{
+			QVERIFY2(clipOf(id) != nullptr, qPrintable("a fade edits entry names no live clip: " + id));
+		}
+		QCOMPARE(sortedIds(named), sortedIds({audio.anchor, audio.other, peerClip}));
+		REV_UNDO_OR_FAIL();
 	}
 };
 

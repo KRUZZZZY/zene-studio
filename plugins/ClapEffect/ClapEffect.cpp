@@ -36,7 +36,9 @@
 #include "ClapEffectControls.h"
 #include "ClapSubPluginFeatures.h"
 #include "Engine.h"
+#include "HostedTrackChannels.h"
 #include "LmmsCommonMacros.h"
+#include "PluginInstantiationFailure.h"
 #include "Song.h"
 #include "plugin_export.h"
 
@@ -76,6 +78,8 @@ PLUGIN_EXPORT Plugin* lmms_plugin_main(Model* parent, void* data)
 	{
 		// A throw must not cross the extern "C" boundary.
 		qCritical() << "CLAP effect could not be created:" << error.what();
+		pluginload::noteInstantiationFailure(QStringLiteral("the CLAP effect could not be created: %1")
+			.arg(QString::fromUtf8(error.what())));
 		return nullptr;
 	}
 }
@@ -93,15 +97,12 @@ ClapEffect::ClapEffect(Model* parent, const Descriptor::SubPluginFeatures::Key* 
 	if (!m_plugin.load(modulePath, pluginId, &error))
 	{
 		qWarning() << "CLAP: could not load" << modulePath << pluginId << ":" << error;
+		pluginload::noteInstantiationFailure(error);
 	}
 	else
 	{
 		applyLayout();
-
-		if (auto* engine = Engine::audioEngine())
-		{
-			m_plugin.prepare(engine->outputSampleRate(), engine->framesPerPeriod(), &error);
-		}
+		prepareForEngine();
 		cacheLatency();
 	}
 
@@ -114,6 +115,7 @@ ClapEffect::ClapEffect(Model* parent, const Descriptor::SubPluginFeatures::Key* 
 bool ClapEffect::openNativeEditor(QString* error)
 {
 	m_plugin.setEditorScale(deviceOptions().editorScale);  // 0.5.0 L10 (MX-094)
+	m_plugin.setEditorResizeHandler([this](int width, int height) { return m_editor.resizeView(width, height); });
 	return m_editor.open(gui::PluginNativeEditor::Hooks{
 		[this](void* parent, QString* why) { return m_plugin.openEditor(parent, why); },
 		[this] { m_plugin.closeEditor(); },
@@ -141,10 +143,28 @@ void ClapEffect::applyLayout()
 	// counts means the common case never needs a re-configuration.
 	const auto mainInputs = std::max<ch_cnt_t>(1, static_cast<ch_cnt_t>(layout.inputs));
 	const auto mainOutputs = std::max<ch_cnt_t>(1, static_cast<ch_cnt_t>(layout.outputs));
-	audioPorts().setAllChannelCounts(
-		std::max<ch_cnt_t>(ch_cnt_t{2}, std::max(mainInputs, mainOutputs)),
-		mainInputs, mainOutputs);
+	audioPorts().setAllChannelCounts(hostedTrackChannels(mainInputs, mainOutputs), mainInputs, mainOutputs);
 	m_appliedLayout = m_plugin.layoutRevision();
+}
+
+void ClapEffect::prepareForEngine()
+{
+	auto* engine = Engine::audioEngine();
+	if (engine == nullptr)
+	{
+		m_prepareError = QStringLiteral("no audio engine");
+		return;
+	}
+	QString error;
+	if (m_plugin.prepare(engine->outputSampleRate(), engine->framesPerPeriod(), &error))
+	{
+		m_prepareError.clear();
+		return;
+	}
+	// cluster new-p17-248: a plug-in that loaded but cannot be prepared (it refused activate()) does not
+	// process audio; the reason is kept for the controls instead of being dropped.
+	m_prepareError = error.isEmpty() ? QStringLiteral("the CLAP plug-in could not be prepared") : error;
+	qWarning() << "CLAP: prepare failed:" << m_prepareError;
 }
 
 void ClapEffect::reprepare()
@@ -155,13 +175,13 @@ void ClapEffect::reprepare()
 		// plug-in itself): the audio thread is held off while its buffers are rebuilt (review
 		// L01-1 #3).
 		engine->requestChangeInModel();
-		QString error;
-		if (!m_plugin.prepare(engine->outputSampleRate(), engine->framesPerPeriod(), &error))
-		{
-			qWarning() << "CLAP: re-prepare failed:" << error;
-		}
+		prepareForEngine();
 		if (m_plugin.layoutRevision() != m_appliedLayout) { applyLayout(); }
 		engine->doneChangeInModel();
+	}
+	else
+	{
+		prepareForEngine();
 	}
 	m_needsReprepare.store(false, std::memory_order_relaxed);
 	cacheLatency();
@@ -176,24 +196,24 @@ void ClapEffect::cacheLatency()
 	if (EffectChain* chain = effectChain()) { chain->refreshLatency(); }
 }
 
+void ClapEffect::refreshLatencyIfChanged()
+{
+	// Cleared before the read, as the VST3 effect does: a report arriving from here on stays pending for
+	// the next poll, and one that arrived before it is what this read is for.
+	if (!m_plugin.latencyChangePending()) { return; }
+	m_plugin.clearLatencyChangePending();
+	cacheLatency();
+}
+
 namespace
 {
-
-//! The channels the wet/dry mix covers: every channel of the main input port (a side-chain port's channels
-//! follow it, from sideChainChannel, and are not dry signal for the outputs), never fewer than the stereo pair
-//! it always covered (round 6: channels past the second stayed fully wet).
-auto dryChannels(ch_cnt_t inputs, ch_cnt_t outputs, int sideChainChannel) -> ch_cnt_t
-{
-	const auto main = sideChainChannel < 0 ? inputs : static_cast<ch_cnt_t>(std::max(2, sideChainChannel));
-	return std::min({inputs, outputs, main});
-}
 
 //! A plug-in that cannot run hands the chain its dry signal and silence past it, not whatever the output
 //! buffer last held (round 6: a failed or unprepared plug-in replayed its last block, or muted the channel).
 void passThrough(PlanarBufferView<const float, DynamicChannelCount> in,
 	PlanarBufferView<float, DynamicChannelCount> out, int sideChainChannel)
 {
-	const auto dry = dryChannels(in.channels(), out.channels(), sideChainChannel);
+	const auto dry = dryMixChannels(in.channels(), out.channels(), sideChainChannel);
 	const auto frames = std::min(in.frames(), out.frames());
 	for (ch_cnt_t c = 0; c < out.channels(); ++c)
 	{
@@ -240,7 +260,7 @@ auto ClapEffect::processImpl(PlanarBufferView<const float, DynamicChannelCount> 
 	// The plug-in wrote wet output into `out`, `in` still holds the dry signal.
 	const auto wet = wetLevel();
 	const auto dry = dryLevel();
-	const auto mixChannels = dryChannels(in.channels(), out.channels(), m_plugin.busLayout().sideChainChannel);
+	const auto mixChannels = dryMixChannels(in.channels(), out.channels(), m_plugin.busLayout().sideChainChannel);
 	for (ch_cnt_t c = 0; c < mixChannels; ++c)
 	{
 		auto* outChannel = out.bufferPtr(c);

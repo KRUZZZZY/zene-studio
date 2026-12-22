@@ -13,6 +13,14 @@
  *    of that claim is measured by the rt-safety sweep, which now declares
  *    VestigeInstrument::handleMidiEvent and VestigeInstrument::processImpl
  *    (tests/rt-safety-scope.txt).
+ *  - MIDI that is pending while no plug-in is loaded, or for a plug-in that is
+ *    being closed, is discarded and never reaches the plug-in that is loaded
+ *    next (cluster new-p15-232): processImpl() without a plug-in and
+ *    closePlugin() both have to empty the hand-off queue and the overflow cuts.
+ *    The producer is gated as well: MIDI produced while no plug-in is published
+ *    is dropped at the producer and never enters the queue, and the gate opens
+ *    only once a loaded plug-in is published, so only MIDI sent after the
+ *    publication reaches it.
  *
  * The plug-in's own sources are compiled into this test (the SlicerT and Vibed
  * tests' shape), so the code under test is the shipping one, and the button is
@@ -21,12 +29,17 @@
 
 #include <QtTest>
 
+#include <QPointer>
 #include <QPushButton>
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdint>
+#include <fstream>
 #include <memory>
+#include <sstream>
+#include <string>
 #include <vector>
 
 #include "AudioDevice.h"
@@ -87,6 +100,13 @@ struct ChannelCoverage
 	}
 };
 
+//! Publishes the instrument the way a successful loadFile() does, so that it accepts MIDI. Written as a template with
+//! a requires-check so this file also builds against a VeSTige without the gate (the revert half of the fix's proof).
+void acceptMidiAsIfLoaded(auto& instrument)
+{
+	if constexpr (requires { instrument.publishLoadedPlugin(); }) { instrument.publishLoadedPlugin(); }
+}
+
 } // namespace
 
 class VestigeMidiHandoffTest : public QObject
@@ -118,9 +138,36 @@ private slots:
 		Engine::destroy();
 	}
 
+	//! Bug 16: the realtime path's atomics must be lock-free on every build, not only this one. The header has
+	//! to reject a target whose std::atomic<uint64_t> would use an internal lock; this test proves that guard is
+	//! present and that this build's atomics are lock-free in the first place.
+	void realtimeAtomicsMustBeAlwaysLockFree()
+	{
+		QVERIFY2(std::atomic<std::size_t>::is_always_lock_free,
+			"the queue positions are not lock-free on this target");
+		QVERIFY2(std::atomic<std::uint64_t>::is_always_lock_free,
+			"the overflow bookkeeping is not lock-free on this target");
+		QVERIFY2(std::atomic<std::uint32_t>::is_always_lock_free,
+			"the overflow flags are not lock-free on this target");
+
+		std::ifstream file(MIDI_HANDOFF_QUEUE_HEADER);
+		QVERIFY2(file.good(), "could not read include/MidiHandoffQueue.h");
+		std::stringstream buffer;
+		buffer << file.rdbuf();
+		const std::string text = buffer.str();
+		for (const char* assertion : {
+			"static_assert(std::atomic<std::size_t>::is_always_lock_free",
+			"static_assert(std::atomic<std::uint64_t>::is_always_lock_free",
+			"static_assert(std::atomic<std::uint32_t>::is_always_lock_free"})
+		{
+			QVERIFY2(text.find(assertion) != std::string::npos, assertion);
+		}
+	}
+
 	//! The button of the instrument view, found by its label.
 	void turnOffAllEndsTheNotesOfEveryMidiChannel()
 	{
+		acceptMidiAsIfLoaded(*m_instrument);
 		// A note that is sounding on a channel other than 0: it has to end too.
 		QVERIFY(m_instrument->handleMidiEvent(
 			MidiEvent(MidiNoteOn, 3, 60, 100), TimePos(0)));
@@ -163,6 +210,7 @@ private slots:
 	//! plug-in in the order it arrived - without the plug-in mutex in between.
 	void aNoteIsQueuedForThePlugin()
 	{
+		acceptMidiAsIfLoaded(*m_instrument);
 		QVERIFY(m_instrument->handleMidiEvent(
 			MidiEvent(MidiNoteOn, 5, 64, 100), TimePos(0)));
 		QVERIFY(m_instrument->handleMidiEvent(
@@ -176,6 +224,133 @@ private slots:
 		QCOMPARE(delivered.events[0].param1, std::int16_t{64});
 		QCOMPARE(delivered.events[1].type, std::uint8_t(MidiNoteOff));
 		QCOMPARE(delivered.events[1].channel, std::int8_t{5});
+		QVERIFY(delivered.cuts.empty());
+	}
+
+	//! A producer paused after it announced its slot but before it published it: the stamp is raised and counted, no slot
+	//! is visible yet. A one-event drain with the note queued after the refusal must spend its budget on the cut.
+	void aCutIsNotHiddenBeforeItsSlotIsPublished()
+	{
+		MidiHandoffQueue<4> queue; MidiChannelOverflow overflow;
+		for (std::uint32_t id = 1; id <= 4; ++id) { HandoffMidiEvent e; e.offset = id; QVERIFY(queue.push(e)); }
+		const auto ignore = [](const HandoffMidiEvent&) { return true; };
+		std::vector<int> cuts;
+		const auto cut = [&cuts](int channel) { cuts.push_back(channel); return true; };
+		drainMidi(queue, overflow, 4, ignore, cut);
+		overflow.recordWithPublicationHooks(3, 4, [] {}, [&]
+			{
+				HandoffMidiEvent note; note.offset = 5;
+				QVERIFY(queue.push(note));
+				drainMidi(queue, overflow, 1, ignore, cut, 1);
+				QCOMPARE(queue.consumed(), std::uint64_t{4}); // the budget went to the cut, not to the note
+			}, [] {});
+		QCOMPARE(cuts, std::vector<int>{3});
+	}
+
+	//! Cluster new-p9-504: closePlugin() must delete the manage window it owns
+	//! (p_subWindow), not only clear the pointer. The real
+	//! ManageVestigeInstrumentView cannot be built here - its constructor needs the
+	//! main window (getGUI()->mainWindow()->addWindowedWidget, Vestige.cpp) - so a
+	//! QPointer-watched QObject sentinel stands in for it: closePlugin() must
+	//! destroy whatever p_subWindow points at, exactly as ~VestigeInstrument and
+	//! VestigeInstrumentView::openPlugin() already do. Without the fix the
+	//! sentinel survives with a dangling instrument pointer.
+	void closePluginDeletesTheManageWindow()
+	{
+		auto sentinel = new QObject;
+		QPointer<QObject> watched(sentinel);
+		QPointer<QWidget> parentSentinel(new QWidget);
+		sentinel->setParent(parentSentinel.data());
+
+		m_instrument->p_subWindow = sentinel;
+		m_instrument->closePlugin();
+
+		QVERIFY2(m_instrument->p_subWindow == nullptr,
+			"closePlugin() left the manage-window pointer set");
+		QVERIFY2(watched.isNull(),
+			"closePlugin() dropped the manage-window pointer without deleting "
+			"the manage window: it outlives the instrument with a dangling "
+			"instrument pointer (cluster new-p9-504)");
+		delete parentSentinel.data();
+	}
+
+	//! A producer that raises its stamp and publishes its slot after the consumer read the slot occupancy (0) but before
+	//! it read the raised stamp: the consumer reads the stamp last, so the refusal is seen and its cut is due.
+	void theRaisedStampIsReadAfterTheSlotOccupancy()
+	{
+		MidiHandoffQueue<4> queue; MidiChannelOverflow overflow;
+		for (std::uint32_t id = 1; id <= 4; ++id) { HandoffMidiEvent e; e.offset = id; QVERIFY(queue.push(e)); }
+		drainMidi(queue, overflow, 4, [](const HandoffMidiEvent&) { return true; }, [](int) { return true; });
+		const auto cut = overflow.dueCutWithTestHook(3, queue.consumed(), [&] { overflow.record(3, 4); });
+		QCOMPARE(cut.effective, std::uint64_t{5});
+		QVERIFY(cut.due);
+	}
+
+	//! A note that arrives while no plug-in is loaded must not wait for the next plug-in: the period that
+	//! finds no plug-in discards it.
+	void aNoteQueuedWithoutAPluginIsDiscarded()
+	{
+		acceptMidiAsIfLoaded(*m_instrument);
+		static_cast<void>(drain());
+		QVERIFY(m_instrument->m_plugin == nullptr);
+		QVERIFY(m_instrument->handleMidiEvent(
+			MidiEvent(MidiNoteOn, 2, 61, 100), TimePos(0)));
+		QVERIFY2(m_instrument->m_midiHandoff.enqueued() > m_instrument->m_midiHandoff.consumed(),
+			"the note was not queued");
+
+		processOnePeriod();
+
+		const auto delivered = drain();
+		QVERIFY2(delivered.events.empty() && delivered.cuts.empty(),
+			"a note queued while no plug-in is loaded is kept for the next plug-in");
+	}
+
+	//! Closing a plug-in drops what is still pending for it: queued notes and the cuts of an overflowed queue.
+	void closingThePluginDiscardsPendingMidi()
+	{
+		acceptMidiAsIfLoaded(*m_instrument);
+		static_cast<void>(drain());
+		QVERIFY(m_instrument->handleMidiEvent(
+			MidiEvent(MidiNoteOn, 4, 62, 100), TimePos(0)));
+		overflowTheQueueOnChannel(7);
+
+		m_instrument->closePlugin();
+
+		const auto delivered = drain();
+		QVERIFY2(delivered.events.empty() && delivered.cuts.empty(),
+			"pending MIDI of a closed plug-in reaches its replacement");
+	}
+
+	//! MIDI produced while no plug-in is published (before the first load, or during a load that has not published
+	//! yet) is dropped where it is produced: it never enters the queue, so nothing has to be discarded later.
+	void midiSentWhileNoPluginIsPublishedIsDroppedWhereItIsProduced()
+	{
+		acceptMidiAsIfLoaded(*m_instrument);
+		m_instrument->closePlugin(); // the gate closes, as during a load that has not published yet
+		QVERIFY(m_instrument->handleMidiEvent(
+			MidiEvent(MidiNoteOn, 6, 63, 100), TimePos(0)));
+		clickTurnOffAllNotes();
+
+		QVERIFY2(m_instrument->m_midiHandoff.enqueued() == m_instrument->m_midiHandoff.consumed(),
+			"MIDI produced while no plug-in is published entered the queue");
+		const auto delivered = drain();
+		QVERIFY2(delivered.events.empty() && delivered.cuts.empty(),
+			"MIDI produced while no plug-in is published reaches the next plug-in");
+	}
+
+	//! A note sent during a load is not for the plug-in that gets published: only the one sent after is.
+	void aPublishedPluginReceivesOnlyMidiSentAfterPublication()
+	{
+		m_instrument->closePlugin();
+		QVERIFY(m_instrument->handleMidiEvent(
+			MidiEvent(MidiNoteOn, 8, 50, 100), TimePos(0))); // arrives during the load
+		acceptMidiAsIfLoaded(*m_instrument);
+		QVERIFY(m_instrument->handleMidiEvent(
+			MidiEvent(MidiNoteOn, 8, 51, 100), TimePos(0)));
+
+		const auto delivered = drain();
+		QCOMPARE(delivered.events.size(), std::size_t{1});
+		QCOMPARE(delivered.events[0].param1, std::int16_t{51});
 		QVERIFY(delivered.cuts.empty());
 	}
 
@@ -232,6 +407,25 @@ private:
 			result[static_cast<std::size_t>(channel)].allNotesOff = true;
 		}
 		return result;
+	}
+
+	//! One processed period of the instrument; processImpl() ignores the buffers.
+	void processOnePeriod()
+	{
+		const PlanarBufferView<const float> in{nullptr, ch_cnt_t{0}, f_cnt_t{0}};
+		const PlanarBufferView<float> out{nullptr, ch_cnt_t{0}, f_cnt_t{0}};
+		static_cast<void>(m_instrument->processImpl(in, out));
+	}
+
+	//! Queues one more note-on than the queue holds, so the last one is refused and its channel is recorded.
+	void overflowTheQueueOnChannel(int channel)
+	{
+		const auto capacity = m_instrument->m_midiHandoff.capacity();
+		for (std::size_t i = 0; i <= capacity; ++i)
+		{
+			m_instrument->handleMidiEvent(
+				MidiEvent(MidiNoteOn, static_cast<int8_t>(channel), 40, 100), TimePos(0));
+		}
 	}
 
 	//! The events the plug-in receives in one period, drained the way

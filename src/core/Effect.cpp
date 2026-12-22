@@ -25,6 +25,8 @@
 
 #include "Effect.h"
 
+#include <algorithm>
+
 #include <QDomElement>
 
 #include "AudioBuffer.h"
@@ -165,6 +167,15 @@ QDomElement Effect::preservedXmlWithChangedGenericSettings( QDomDocument & _doc,
 	{
 		if (!now.contains( it.key() )) { merged.removeAttribute( it.key() ); }
 	}
+	// new-p17-54: the stable id is not merged by the loops above when the file
+	// carried none (or an unusable one) - the loaded snapshot then holds the id
+	// the constructor assigned on load, which is the id held now, so the diff
+	// writes nothing and the next open would assign a different one, orphaning
+	// a cached fx-<n>. Write the current id unless the file already carries
+	// it, as saveGenericSettings() does for a device that is present; a valid
+	// id already in the file keeps its exact bytes.
+	const QString currentId = QString::number( id() );
+	if( merged.attribute( QStringLiteral( "id" ) ) != currentId ) { merged.setAttribute( QStringLiteral( "id" ), currentId ); }
 	return merged;
 }
 
@@ -231,6 +242,18 @@ void Effect::loadSettings( const QDomElement & _this )
 	}
 	// 0.5.0: aliases a project kept by display name move to the parameters' stable keys.
 	parameteraliases::adoptLegacyAliases( this, &m_deviceOptions );
+
+	// Cluster new-p15-35-port: a load restores this device's enabled flag and
+	// its device options (the latency override) in place. The attribute form
+	// of the enabled model lands in setInitValue, which emits no dataChanged,
+	// and the options load has no signal at all, so the owning chain's cached
+	// PDC latency would keep describing the state before this load. An
+	// in-place restore is how the ProjectJournal undo/redo of a device-state
+	// checkpoint and every structural undo/redo of a device edit put a
+	// device back, so without this refresh the mixer's compensation graph
+	// compensates against the pre-undo latency until something else refreshes
+	// it. A device not yet on a chain has no parent to tell.
+	if (m_parent != nullptr) { m_parent->refreshLatency(); }
 }
 
 
@@ -321,9 +344,18 @@ bool Effect::processAudioBuffer(AudioBus& inOut)
 			{
 				inOut.silenceChannels(*apm);
 			}
-			else
+			else if (inOut.channelPairs() == 1)
 			{
 				inOut.silenceAllChannels();
+			}
+			else
+			{
+				// Q050-155.2: a device without pins owns the first pair only (it processes nothing else),
+				// so on a wide discrete insert bus only that pair is silenced: the other channels pass it
+				// untouched. A one-pair bus (every other bus) is silenced exactly as before, above.
+				std::fill_n(inOut[0], static_cast<std::size_t>(inOut.frames()) * 2, 0.f);
+				inOut.quietChannels().set(0);
+				inOut.quietChannels().set(1);
 			}
 
 			return false;

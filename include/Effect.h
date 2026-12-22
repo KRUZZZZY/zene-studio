@@ -117,7 +117,9 @@ public:
 	 * options - and a setting the user changed on it must survive the save.
 	 * So the settings that differ from the ones the device was loaded with are
 	 * written into the file's copy (new-p14-97); a placeholder nobody touched
-	 * keeps the file's bytes exactly.
+	 * keeps the file's bytes exactly, except that its stable id is written
+	 * when the file carried none or an unusable one - the id it was assigned
+	 * on load, so fx-<n> survives the save/open cycle (new-p17-54).
 	 *
 	 * @param _doc the document the copy is imported into (the one being saved)
 	 * @param _preserved the file's own XML for this device
@@ -358,6 +360,22 @@ protected:
 	}
 
 	virtual void onEnabledChanged() {}
+
+public:
+	/*! Rune lane 3 (D16): a device that runs a file the user opens - an amplifier model. openableFileType() is that file's
+	 *  extension (lower case; empty for every other device) and loadFile() opens one. It is not the descriptor's
+	 *  supportedFileTypes: the browser reads those as "an instrument for this file". Kept after the other virtual functions:
+	 *  a plug-in module built before them still finds each of those in its place. */
+	struct OpenedFile
+	{
+		QString path;    //!< empty when none
+		QString state;   //!< "none", "loading", "loaded" or "failed" (the file could not be used)
+		QString status;  //!< the line the device's own window shows
+	};
+	virtual QString openableFileType() const { return {}; }
+	virtual OpenedFile openedFile() const { return {}; }
+
+protected:
 
 	/**
 	 * If auto-quit is enabled ("Keep effects running even without input" setting is disabled),

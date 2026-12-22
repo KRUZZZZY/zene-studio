@@ -25,6 +25,7 @@
 #include "NoteRandom.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace lmms
 {
@@ -73,7 +74,12 @@ bool passesProbability( float probability, uint32_t seed, int key, int pos, int 
 {
 	// Fast paths first: a note that keeps the default probability takes
 	// exactly the code path it took before MIDI depth existed.
-	if( probability >= 1.f ) { return true; }
+	// A non-finite probability is not a probability either. NaN compares false
+	// against both bounds, so it would fall through to a roll it can never pass
+	// and the note would be silent in every pass; -inf would land on "never".
+	// Note::setProbability maps a non-finite value to 1, the documented
+	// "always plays" default, and so does this.
+	if( !std::isfinite( probability ) || probability >= 1.f ) { return true; }
 	if( probability <= 0.f ) { return false; }
 	return rollUnit( seed, key, pos, length, 0 ) < probability;
 }
@@ -81,7 +87,9 @@ bool passesProbability( float probability, uint32_t seed, int key, int pos, int 
 
 float velocityFactor( float jitter, uint32_t seed, int key, int pos, int length )
 {
-	if( jitter <= 0.f ) { return 1.f; }
+	// A non-finite jitter is not velocity jitter either (Note::setVelocityJitter
+	// maps it to 0): NaN would slip past `<= 0` and come back as the factor.
+	if( !std::isfinite( jitter ) || jitter <= 0.f ) { return 1.f; }
 	const float j = std::min( jitter, 1.f );
 	// Salt 1: an independent stream from the probability roll, so setting a
 	// probability does not move the velocities of the notes that do play.

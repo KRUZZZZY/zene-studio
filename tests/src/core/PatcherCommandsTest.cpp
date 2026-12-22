@@ -20,6 +20,9 @@
  *     not as a linear-looking authored patch; an empty wiring does the same;
  *   * every refusal (unknown reference, cycle, an unreachable output, a chain
  *     with no graph) is TYPED and writes nothing;
+ *   * the `edges` array has a documented maximum (PatchWiring::MaxEdges): the
+ *     limit itself parses, one edge past it is refused before anything is
+ *     copied, and the command reports that as invalid_args with nothing written;
  *   * one block through the patched graph allocates nothing on the audio thread.
  *
  * The engine half is include/PatchWiring.h + EffectChain::setPatchWiring();
@@ -60,6 +63,7 @@
 #include "AudioBus.h"
 #include "AudioDevice.h"
 #include "AudioEngine.h"
+#include "AudioPortsModel.h"
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
 #include "ControlVocabulary.h"
@@ -122,6 +126,66 @@ const Plugin::Descriptor PatcherScaleEffect::s_descriptor
 	nullptr,
 	nullptr,
 	nullptr
+};
+
+//! An audio-port model whose output map excludes the first track-channel pair.
+class PatcherUnroutedOutputModel final : public AudioPortsModel
+{
+public:
+	PatcherUnroutedOutputModel() : AudioPortsModel{0, 2, false}
+	{
+		out().setPin(0, 0, false);
+		out().setPin(1, 1, false);
+	}
+
+private:
+	void bufferPropertiesChanging(ch_cnt_t, ch_cnt_t, f_cnt_t) override {}
+};
+
+class PatcherScaleEffectWithPorts final : public PatcherScaleEffect
+{
+public:
+	PatcherScaleEffectWithPorts(Model* parent, float left, float right, const AudioPortsModel& model)
+		: PatcherScaleEffect{parent, left, right}, m_model{model}
+	{
+	}
+
+	auto audioPortsModel() const -> const AudioPortsModel* override { return &m_model; }
+
+private:
+	const AudioPortsModel& m_model;
+};
+
+//! A gate that is shut: outputs silence for any input and reports Sleep, so the effect says "stop".
+class PatcherSilencingEffect final : public Effect
+{
+public:
+PatcherSilencingEffect(Model* parent) : Effect{&s_descriptor, parent, nullptr} {}
+
+EffectControls* controls() override { return nullptr; }
+
+protected:
+ProcessStatus processImpl(SampleFrame* buf, const f_cnt_t frames) override
+{
+std::fill_n(&buf[0][0], static_cast<std::size_t>(frames) * 2, 0.f);
+return ProcessStatus::Sleep;
+}
+
+private:
+static const Plugin::Descriptor s_descriptor;
+};
+
+const Plugin::Descriptor PatcherSilencingEffect::s_descriptor
+{
+"patchersilencingtest",
+"Patcher silencing effect",
+"Outputs silence and reports Sleep, used by PatcherCommandsTest",
+"LMMS",
+0x0100,
+Plugin::Type::Effect,
+nullptr,
+nullptr,
+nullptr
 };
 
 //! 8 * 256 frames - enough for the chain to have produced audio.
@@ -465,6 +529,58 @@ private slots:
 		QCOMPARE(readState(), before);
 	}
 
+	//! The same edge twice. ControlCommandsPatcherShared.h:66-70 documents the
+	//! order this validation runs in - "an unknown reference, a repeated or self
+	//! edge, a port outside a node's arity, a cycle, and an output node the input
+	//! cannot reach" - and the repeated edge is the SECOND check. Measured before
+	//! the fix: a duplicated edge passed this validation (the Kahn pass decrements
+	//! one indegree per adjacency entry it also pushed, so the duplicate cancels
+	//! and the wiring is acyclic - correctly), reached
+	//! EffectChain::setPatchWiring(), and came back from RoutingGraph::connect()
+	//! as `Refused`, the kind this command reserves for a wiring that is valid for
+	//! the node set but cannot be taken, with no edge named. A repeated edge is a
+	//! request error, so it is refused as invalid_args, by name, here.
+	void aDuplicateEdgeIsRefusedByName()
+	{
+		const QJsonObject before = readState();
+		const ControlResult duplicate = invoke(QStringLiteral("patcher.set_wiring"),
+			{{QStringLiteral("target"), channel()},
+			 {QStringLiteral("edges"), QJsonArray{inputTo(QStringLiteral("effect:0")),
+				 wire(QStringLiteral("effect:0"), QStringLiteral("effect:1")),
+				 wire(QStringLiteral("effect:0"), QStringLiteral("effect:1"))}},
+			 {QStringLiteral("output"), QStringLiteral("effect:1")}});
+		QVERIFY2(!duplicate.ok, "the same edge twice was accepted");
+		QCOMPARE(duplicate.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY2(duplicate.errorMessage.contains(QStringLiteral("two edges are the same connection")),
+			qPrintable(duplicate.errorMessage));
+		// The finding's own claim, checked: a duplicated edge is not a cycle.
+		QVERIFY2(!duplicate.errorMessage.contains(QStringLiteral("cycle")),
+			qPrintable(duplicate.errorMessage));
+		QCOMPARE(readState(), before);
+	}
+
+	//! A self edge (effect:0 -> effect:0) is the other half of the same check, and
+	//! it WAS reported as a cycle: wiringIsAcyclic() sees a node whose indegree
+	//! nothing can clear and answers "the wiring has a cycle", which is the wrong
+	//! diagnosis for an edge from a node to itself. The documented order puts it
+	//! with the repeated edge, before the DAG check, and RoutingGraph::connect()'s
+	//! own answer for it is "a node cannot be connected to itself".
+	void aSelfEdgeIsRefusedByNameNotAsACycle()
+	{
+		const QJsonObject before = readState();
+		const ControlResult self = invoke(QStringLiteral("patcher.set_wiring"),
+			{{QStringLiteral("target"), channel()},
+			 {QStringLiteral("edges"), QJsonArray{inputTo(QStringLiteral("effect:0")),
+				 wire(QStringLiteral("effect:0"), QStringLiteral("effect:0"))}},
+			 {QStringLiteral("output"), QStringLiteral("effect:1")}});
+		QVERIFY2(!self.ok, "an edge from a node to itself was accepted");
+		QCOMPARE(self.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY2(self.errorMessage.contains(QStringLiteral("cannot be connected to itself")),
+			qPrintable(self.errorMessage));
+		QVERIFY2(!self.errorMessage.contains(QStringLiteral("cycle")), qPrintable(self.errorMessage));
+		QCOMPARE(readState(), before);
+	}
+
 	//! A port field that IS present but is not a JSON integer is not the same
 	//! thing as a port field that is absent. `from_port: "1"` used to leave the
 	//! default 0 in place, so the edit succeeded and connected a DIFFERENT port
@@ -502,6 +618,58 @@ private slots:
 			{{QStringLiteral("target"), channel()},
 			 {QStringLiteral("edges"), QJsonArray{inputTo(QStringLiteral("effect:0")), absentPort}}});
 		QVERIFY(absentResult.ok);
+	}
+
+	//! The `edges` array of patcher.set_wiring is caller-supplied, and
+	//! PatchWiring::fromJson used to append every entry to an unbounded vector:
+	//! one request turned its whole array into a second copy on the control
+	//! thread, and validateWiring then walked the copy edge by edge. The type
+	//! states a maximum (include/PatchWiring.h) and the parser refuses a longer
+	//! array BEFORE it copies anything, so the bound is paid once rather than
+	//! once per edge.
+	//!
+	//! The limit is a literal here rather than PatchWiring::MaxEdges: the RED run
+	//! of this slot is this same tree with the product patch reversed, where that
+	//! name does not exist - a compile error would prove nothing about behaviour.
+	//! The value is pinned instead, so changing the documented limit has to change
+	//! this test with it.
+	void anEdgesArrayIsRefusedBeyondTheDocumentedLimit()
+	{
+		constexpr int kDocumentedMaxPatchEdges = 4096;
+
+		// AT the limit: accepted. A cap that refuses a merely large wiring would
+		// reject the patch of a chain this build can really build, and the two
+		// checks below would then pass for the wrong reason.
+		QJsonArray atLimit;
+		for (int i = 0; i < kDocumentedMaxPatchEdges; ++i)
+		{
+			atLimit.append(wire(QStringLiteral("effect:0"), QStringLiteral("effect:1")));
+		}
+		PatchWiring parsed;
+		QString error;
+		QVERIFY2(PatchWiring::fromJson(atLimit, &parsed, &error), qPrintable(error));
+		QCOMPARE(parsed.size(), kDocumentedMaxPatchEdges);
+
+		// One past the limit: refused by name, and the destination is left as it
+		// was - not a truncated wiring, which would route a graph nobody asked
+		// for (the same rule a malformed entry halfway through the array follows).
+		QJsonArray overLimit = atLimit;
+		overLimit.append(wire(QStringLiteral("effect:0"), QStringLiteral("effect:1")));
+		error.clear();
+		QVERIFY(!PatchWiring::fromJson(overLimit, &parsed, &error));
+		QVERIFY2(error.contains(QString::number(kDocumentedMaxPatchEdges)), qPrintable(error));
+		QCOMPARE(parsed.size(), kDocumentedMaxPatchEdges);
+
+		// The same array over the wire: typed as invalid_args, and nothing written.
+		const QJsonObject before = readState();
+		const ControlResult refused = invoke(QStringLiteral("patcher.set_wiring"),
+			{{QStringLiteral("target"), channel()},
+			 {QStringLiteral("edges"), overLimit}});
+		QVERIFY(!refused.ok);
+		QCOMPARE(refused.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY2(refused.errorMessage.contains(QString::number(kDocumentedMaxPatchEdges)),
+			qPrintable(refused.errorMessage));
+		QCOMPARE(readState(), before);
 	}
 
 	//! The measured normal case for a chain of real devices, stated rather than
@@ -630,6 +798,169 @@ private slots:
 
 		tap.setEnabled(false, fpp);
 		QVERIFY(!tap.enabled());
+	}
+
+	//! The tap hands the mixer the silence of the delta, measured and never assumed. A device that
+	//! changes nothing (gain 1) leaves an exact zero delta, which is quiet on both overloads; a
+	//! doubling device's delta is the signal, so it stays non-silent. With silence tracking off the
+	//! planar block is still assumed non-silent, as AudioBuffer documents.
+	void theDeltaTapMeasuresTheSilenceOfItsDelta()
+	{
+		EffectChain* chain = &Engine::mixer()->mixerChannel(kEmptyChannel)->m_fxChain;
+		auto* passthrough = new PatcherScaleEffect(chain, 1.f, 1.f);
+		auto* doubling = new PatcherScaleEffect(chain, kBypassedGain, kBypassedGain);
+		const f_cnt_t fpp = Engine::audioEngine()->framesPerPeriod();
+
+		// The plain chain's path: an interleaved stereo bus.
+		std::vector<SampleFrame> block(fpp);
+		SampleFrame* busData[1] = {block.data()};
+		AudioBus bus{busData, 1, fpp};
+		const auto fillBus = [&block](float value)
+		{
+			for (auto& frame : block)
+			{
+				frame[0] = value;
+				frame[1] = value;
+			}
+		};
+
+		// The graph's path: a planar block, run with the silence flags the graph gives it.
+		AudioBuffer buffer{fpp};
+		buffer.allocateInterleavedBuffer();
+		const auto fillBuffer = [&buffer, fpp](float value)
+		{
+			std::fill_n(buffer.buffer(0).data(), fpp, value);
+			std::fill_n(buffer.buffer(1).data(), fpp, value);
+			toInterleaved(buffer.groupBuffers(0), buffer.interleavedBuffer());
+			buffer.assumeNonSilent(0);
+			buffer.assumeNonSilent(1);
+		};
+
+		passthrough->deltaTap().setEnabled(true, fpp);
+		doubling->deltaTap().setEnabled(true, fpp);
+		QVERIFY(passthrough->deltaTap().enabled());
+		QVERIFY(doubling->deltaTap().enabled());
+
+		// The bus: a silent block through a device that changes nothing is quiet...
+		fillBus(0.f);
+		bus.quietChannels().reset();
+		passthrough->deltaTap().process(*passthrough, bus);
+		QVERIFY(bus.quietChannels()[0]);
+		QVERIFY(bus.quietChannels()[1]);
+
+		// An output-port map may omit pair 0, but DeltaTap still subtracts it; its
+		// quiet bits must therefore be measured independently of that map.
+		PatcherUnroutedOutputModel unroutedOutput;
+		auto* routedPassthrough = new PatcherScaleEffectWithPorts(chain, 1.f, 1.f, unroutedOutput);
+		fillBus(1.f);
+		bus.quietChannels().reset();
+		routedPassthrough->deltaTap().setEnabled(true, fpp);
+		routedPassthrough->deltaTap().process(*routedPassthrough, bus);
+		QVERIFY(bus.quietChannels()[0]);
+		QVERIFY(bus.quietChannels()[1]);
+		routedPassthrough->deltaTap().setEnabled(false, fpp);
+
+		// ...while a doubling device's delta is the signal, not silence.
+		fillBus(1.f);
+		doubling->deltaTap().process(*doubling, bus);
+		QVERIFY(!bus.quietChannels()[0]);
+		QVERIFY(!bus.quietChannels()[1]);
+
+		// The buffer with silence tracking on: the same two answers.
+		buffer.enableSilenceTracking(true);
+		fillBuffer(0.f);
+		passthrough->deltaTap().process(*passthrough, buffer);
+		QVERIFY(buffer.silenceFlags()[0]);
+		QVERIFY(buffer.silenceFlags()[1]);
+
+		fillBuffer(1.f);
+		doubling->deltaTap().process(*doubling, buffer);
+		QVERIFY(!buffer.silenceFlags()[0]);
+		QVERIFY(!buffer.silenceFlags()[1]);
+
+		// The buffer with tracking off: nothing is measured, so the block stays non-silent.
+		buffer.enableSilenceTracking(false);
+		fillBuffer(0.f);
+		passthrough->deltaTap().process(*passthrough, buffer);
+		QVERIFY(!buffer.silenceFlags()[0]);
+		QVERIFY(!buffer.silenceFlags()[1]);
+
+		passthrough->deltaTap().setEnabled(false, fpp);
+		doubling->deltaTap().setEnabled(false, fpp);
+	}
+
+	//! The tap's result must describe the block it hands on. A gate that outputs silence for a
+	//! non-silent input and says "stop" leaves the delta as the inverted input: audible, so the tap
+	//! reports true and downstream effects still receive it. A device that changes nothing leaves an
+	//! all-zero delta and keeps reporting false; with the tap off the effect's own result stands.
+	void theDeltaTapResultMatchesTheDeltaItReturns()
+	{
+		EffectChain* chain = &Engine::mixer()->mixerChannel(kEmptyChannel)->m_fxChain;
+		const f_cnt_t fpp = Engine::audioEngine()->framesPerPeriod();
+		std::vector<SampleFrame> block(fpp);
+		SampleFrame* busData[1] = {block.data()};
+		AudioBus bus{busData, 1, fpp};
+		const auto fillBus = [&block](float value)
+		{
+			for (auto& frame : block) { frame[0] = value; frame[1] = value; }
+		};
+		const auto busIs = [&block](float value)
+		{
+			return std::all_of(block.begin(), block.end(),
+				[value](const SampleFrame& f) { return f[0] == value && f[1] == value; });
+		};
+
+		AudioBuffer buffer{fpp};
+		buffer.allocateInterleavedBuffer();
+		const auto fillBuffer = [&buffer, fpp](float value)
+		{
+			std::fill_n(buffer.buffer(0).data(), fpp, value);
+			std::fill_n(buffer.buffer(1).data(), fpp, value);
+			toInterleaved(buffer.groupBuffers(0), buffer.interleavedBuffer());
+			buffer.assumeNonSilent(0);
+			buffer.assumeNonSilent(1);
+		};
+		const auto bufferIs = [&buffer, fpp](float value)
+		{
+			const auto left = buffer.buffer(0);
+			const auto right = buffer.buffer(1);
+			return std::all_of(left.data(), left.data() + fpp, [value](float v) { return v == value; })
+				&& std::all_of(right.data(), right.data() + fpp, [value](float v) { return v == value; });
+		};
+
+		// Tap on, a gate that outputs silence and says stop: the delta is the input inverted.
+		auto* gate = new PatcherSilencingEffect(chain);
+		gate->deltaTap().setEnabled(true, fpp);
+		fillBus(0.5f);
+		bus.quietChannels().reset();
+		QVERIFY(gate->deltaTap().process(*gate, bus));
+		QVERIFY(busIs(-0.5f));
+		QVERIFY(!bus.quietChannels()[0]);
+
+		fillBuffer(0.5f);
+		QVERIFY(gate->deltaTap().process(*gate, buffer));
+		QVERIFY(bufferIs(-0.5f));
+
+		// Tap off: the effect's own answer (false) and its own output (silence), as before.
+		gate->deltaTap().setEnabled(false, fpp);
+		fillBus(0.5f);
+		QVERIFY(!gate->deltaTap().process(*gate, bus));
+		QVERIFY(busIs(0.f));
+		fillBuffer(0.5f);
+		QVERIFY(!gate->deltaTap().process(*gate, buffer));
+		QVERIFY(bufferIs(0.f));
+
+		// Tap on, a bypassed device with silent input: the delta is all zero, so the result stays false.
+		auto* bypassed = new PatcherScaleEffect(chain, kBypassedGain, kBypassedGain);
+		bypassed->setEnabled(false);
+		bypassed->deltaTap().setEnabled(true, fpp);
+		fillBus(0.f);
+		QVERIFY(!bypassed->deltaTap().process(*bypassed, bus));
+		QVERIFY(busIs(0.f));
+		fillBuffer(0.f);
+		QVERIFY(!bypassed->deltaTap().process(*bypassed, buffer));
+		QVERIFY(bufferIs(0.f));
+		bypassed->deltaTap().setEnabled(false, fpp);
 	}
 
 private:

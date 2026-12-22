@@ -25,6 +25,8 @@
 #ifndef LMMS_METER_MODEL_H
 #define LMMS_METER_MODEL_H
 
+#include <algorithm>
+
 #include "AutomatableModel.h"
 
 namespace lmms
@@ -34,11 +36,42 @@ namespace lmms
 class LMMS_EXPORT MeterModel : public Model
 {
 	Q_OBJECT
-	mapPropertyFromModel(int,getNumerator,setNumerator,m_numeratorModel);
-	mapPropertyFromModel(int,getDenominator,setDenominator,m_denominatorModel);
+public:
+	// The denominator is a divisor in ticksPerBar() and every caller divides by it.
+	// fittedValue() does not clamp NaN, so a NaN denominator is read as one here instead of
+	// through an undefined float-to-int conversion (which yields INT_MIN, never a valid count).
+	int getDenominator() const
+	{
+		const float denominator = m_denominatorModel.AutomatableModel::value<float>();
+		return denominator >= 1.0f ? std::min(static_cast<int>(denominator), 32) : 1;
+	}
+
+public slots:
+	void setDenominator( const int val )
+	{
+		m_denominatorModel.setValue( (float) val );
+	}
+
 public:
 	MeterModel( Model * _parent );
 	~MeterModel() override = default;
+
+	// The numerator is a beat count and every caller divides by it. fittedValue() does not clamp
+	// NaN, so a NaN numerator is read as one beat here instead of through an undefined float-to-int
+	// conversion (which yields 0 or INT_MIN, never a valid count).
+	int getNumerator() const
+	{
+		const float numerator = m_numeratorModel.AutomatableModel::value<float>();
+		return numerator >= 1.0f ? static_cast<int>(numerator) : 1;
+	}
+
+public slots:
+	void setNumerator( const int val )
+	{
+		m_numeratorModel.setValue( (float) val );
+	}
+
+public:
 
 	void saveSettings( QDomDocument & _doc, QDomElement & _this,
 						const QString & _name );

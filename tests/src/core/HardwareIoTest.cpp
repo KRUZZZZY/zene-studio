@@ -41,12 +41,15 @@
 
 #include <QDomDocument>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <cmath>
+#include <limits>
 #include <span>
 #include <vector>
 
 #include "AllocationProbe.h"
 #include "AudioBus.h"
+#include "AudioInputPath.h"
 #include "AudioDevice.h"
 #include "AudioEngine.h"
 #include "AudioIoSetup.h"
@@ -55,10 +58,13 @@
 #include "ConfigManager.h"
 #include "ControlVocabulary.h"
 #include "Engine.h"
+#include "FixedRateAudioDevice.h"
 #include "HardwareInsert.h"
 #include "HardwareIo.h"
 #include "Mixer.h"
 #include "ProjectJournal.h"
+#include "RealtimeExport.h"
+#include "SampleBuffer.h"
 #include "MixerListen.h"
 #include "SampleFrame.h"
 
@@ -130,6 +136,44 @@ bool ok(const QString& id, const QJsonObject& args)
 	return result.ok;
 }
 
+//! Whether @a send carries @a value on both sides of every frame: the insert's dry send, not a click
+//! on its first frame and not a blanked period.
+bool sendCarries(const SampleFrame* send, f_cnt_t frames, float value)
+{
+	for (f_cnt_t f = 0; f < frames; ++f)
+	{
+		const SampleFrame& frame = send[static_cast<std::size_t>(f)];
+		if (std::abs(frame[0] - value) > 1e-6f || std::abs(frame[1] - value) > 1e-6f) { return false; }
+	}
+	return true;
+}
+
+/*! Replaces the engine's device for the length of one test and puts the original back even when an
+ *  assertion returns early. storeAudioDevice() remembers the running device without deleting it;
+ *  restoreAudioDevice() deletes the replacement and re-installs the original. The device is stopped
+ *  again afterwards: this test drives the periods itself (initTestCase stops it). */
+class DeviceReplacement
+{
+public:
+	explicit DeviceReplacement(AudioEngine* engine) : m_engine(engine) { m_engine->storeAudioDevice(); }
+	~DeviceReplacement()
+	{
+		m_engine->restoreAudioDevice();
+		m_engine->audioDev()->stopProcessing();
+	}
+	DeviceReplacement(const DeviceReplacement&) = delete;
+	DeviceReplacement& operator=(const DeviceReplacement&) = delete;
+
+	//! Install a device that reports @a rate; the installed device is not started.
+	void replaceAt(sample_rate_t rate)
+	{
+		m_engine->setAudioDevice(new test::FixedRateAudioDevice(m_engine, rate), false);
+	}
+
+private:
+	AudioEngine* m_engine;
+};
+
 } // namespace
 
 class HardwareIoTest : public QObject
@@ -137,462 +181,86 @@ class HardwareIoTest : public QObject
 	Q_OBJECT
 
 private slots:
-	void initTestCase()
-	{
-		Engine::init(true);
-		Engine::audioEngine()->audioDev()->stopProcessing();  // the test drives the periods itself
-		Mixer* mixer = Engine::mixer();
-		while (mixer->numChannels() <= 2) { mixer->createChannel(); }
-		mixer->mixerChannel(1)->m_volumeModel.setValue(0.5f);
-		mixer->mixerChannel(2)->m_volumeModel.setValue(0.5f);
-		ControlRegistry::setReady(true);
-		for (int i = 0; i < 3; ++i) { period(mixer); }  // let the fader ramps settle
-	}
+	void initTestCase();
 
-	void cleanupTestCase()
-	{
-		mixerlisten::clear();
-		ControlRegistry::setReady(false);
-		Engine::destroy();
-	}
+	void cleanupTestCase();
 
-	void aRoutedChannelPlaysOnItsPairAfterItsFader()
-	{
-		Mixer* mixer = Engine::mixer();
-		QVERIFY(!period(mixer).empty());
-		QVERIFY2(!bus().active(), "with nothing routed the device takes the old path");
-		QVERIFY(ok(QStringLiteral("mixer.hardware_output"), {{QStringLiteral("channel"), ch(1)}, {QStringLiteral("output"), QStringLiteral("3/4")}}));
-		const std::vector<SampleFrame> out = period(mixer);
-		QVERIFY(bus().active());
-		QVERIFY(channelAt(out, 2, 0.125f));  // 0.25 through the 0.5 fader
-		QVERIFY(channelAt(out, 3, 0.125f));
-		for (f_cnt_t f = 0; f < static_cast<f_cnt_t>(out.size()); ++f)
-		{
-			QCOMPARE(bus().sample(0, f, out[f]), out[f][0]);  // the master stays on 1/2, the send to it untouched
-		}
-		QVERIFY(ok(QStringLiteral("mixer.hardware_output"), {{QStringLiteral("channel"), ch(1)}, {QStringLiteral("output"), QStringLiteral("7")}}));
-		QVERIFY(channelAt(period(mixer), 6, 0.125f));  // a mono output: the average of both sides
-		QVERIFY(ok(QStringLiteral("mixer.hardware_output"), {{QStringLiteral("channel"), ch(1)}, {QStringLiteral("output"), QStringLiteral("default")}}));
-		period(mixer);
-		QVERIFY(!bus().active());
-	}
+	void aRoutedChannelPlaysOnItsPairAfterItsFader();
 
-	void theMasterMovesToItsOwnPair()
-	{
-		Mixer* mixer = Engine::mixer();
-		QVERIFY(ok(QStringLiteral("mixer.hardware_output"), {{QStringLiteral("channel"), ch(0)}, {QStringLiteral("output"), QStringLiteral("5/6")}}));
-		std::vector<SampleFrame> out = period(mixer);
-		for (f_cnt_t f = 0; f < static_cast<f_cnt_t>(out.size()); ++f)
-		{
-			QCOMPARE(bus().sample(0, f, out[f]), 0.f);
-			QCOMPARE(bus().sample(4, f, out[f]), out[f][0]);
-		}
-		QVERIFY(ok(QStringLiteral("mixer.hardware_output"), {{QStringLiteral("channel"), ch(0)}, {QStringLiteral("output"), QStringLiteral("none")}}));
-		period(mixer);
-		QCOMPARE(bus().channelsInUse(), 0);
-		QVERIFY(run(QStringLiteral("control.undo")).ok);
-		QVERIFY(run(QStringLiteral("control.undo")).ok);
-		period(mixer);
-		QVERIFY2(!bus().active(), "two undos put the master back on 1/2");
-	}
+	void theMasterMovesToItsOwnPair();
 
-	void cueMasterFieldsRequireACue()
-	{
-		const ControlResult result = run(QStringLiteral("mixer.cue_master"), {{QStringLiteral("name"), QStringLiteral("Phones")}});
-		QCOMPARE(result.errorKind, ControlErrorKind::InvalidArgs);
-	}
+	void outOfRangeFrameReadsAsSilence();
 
-	void aCueMixSumsItsSendsAtItsLevel()
-	{
-		Mixer* mixer = Engine::mixer();
-		QVERIFY(ok(QStringLiteral("mixer.cue_master"), {{QStringLiteral("cue"), QStringLiteral("A")}, {QStringLiteral("output"), QStringLiteral("3/4")},
-			{QStringLiteral("level"), 0.5}}));
-		QVERIFY(ok(QStringLiteral("mixer.cue_send"), {{QStringLiteral("channel"), ch(1)}, {QStringLiteral("cue"), QStringLiteral("A")},
-			{QStringLiteral("level"), 1.0}}));
-		QVERIFY(channelAt(period(mixer), 2, 0.125f));  // pre-fader 0.25, at the cue's 0.5
-		QVERIFY(ok(QStringLiteral("mixer.cue_send"), {{QStringLiteral("channel"), ch(1)}, {QStringLiteral("cue"), QStringLiteral("A")},
-			{QStringLiteral("pre_fader"), false}, {QStringLiteral("pan"), -1.0}}));
-		const std::vector<SampleFrame> out = period(mixer);
-		QVERIFY(channelAt(out, 2, 0.0625f));  // after the 0.5 fader
-		QVERIFY(channelAt(out, 3, 0.f));      // panned hard left
-		QVERIFY(ok(QStringLiteral("mixer.cue_send"), {{QStringLiteral("channel"), ch(1)}, {QStringLiteral("cue"), QStringLiteral("A")},
-			{QStringLiteral("pre_fader"), true}, {QStringLiteral("pan"), 0.0}}));
-	}
+	void cueMasterFieldsRequireACue();
 
-	void invalidCueNumbersUseClampedDefaultNames()
-	{
-		const int lastCue = hardwareio::MaxCues - 1;
-		const hardwareio::CueMaster firstMaster = hardwareio::cueMaster(0);
-		const hardwareio::CueMaster lastMaster = hardwareio::cueMaster(lastCue);
-		hardwareio::setCueMaster(0, hardwareio::CueMaster{});
-		hardwareio::setCueMaster(lastCue, hardwareio::CueMaster{});
+	void aCueMixSumsItsSendsAtItsLevel();
 
-		const QString belowRange = hardwareio::cueName(-1);
-		const QString aboveRange = hardwareio::cueName(hardwareio::MaxCues);
+	void invalidCueNumbersUseClampedDefaultNames();
 
-		hardwareio::setCueMaster(0, firstMaster);
-		hardwareio::setCueMaster(lastCue, lastMaster);
-		QCOMPARE(belowRange, QStringLiteral("Cue A"));
-		QCOMPARE(aboveRange, QStringLiteral("Cue D"));
-	}
+	void aCueFollowsSoloAndListen();
 
-	void aCueFollowsSoloAndListen()
-	{
-		Mixer* mixer = Engine::mixer();
-		mixer->mixerChannel(2)->m_soloModel.setValue(true);  // mutes channel 1, whose send feeds the cue
-		QVERIFY(channelAt(period(mixer), 2, 0.f));
-		mixer->mixerChannel(2)->m_soloModel.setValue(false);
-		QVERIFY(channelAt(period(mixer), 2, 0.125f));
+	void theRoutedRenderAllocatesNothing();
 
-		mixerlisten::setListening(2, true);  // AFL on channel 2: the cue carries it, at the cue's level
-		const std::vector<SampleFrame> listened = period(mixer);
-		for (f_cnt_t f = 0; f < static_cast<f_cnt_t>(listened.size()); ++f)
-		{
-			QVERIFY(std::abs(bus().sample(2, f, listened[f]) - varying(f) * 0.5f * 0.5f) < 1e-5f);
-			QVERIFY(std::abs(listened[f][0] - varying(f) * 0.5f) < 1e-5f);  // listen_to main: the main output too
-		}
-		QVERIFY(ok(QStringLiteral("mixer.cue_master"), {{QStringLiteral("listen_to"), QStringLiteral("cue")}}));
-		mixerlisten::setListening(2, false);
-		const std::vector<SampleFrame> mix = period(mixer);
-		mixerlisten::setListening(2, true);
-		const std::vector<SampleFrame> spared = period(mixer);
-		for (std::size_t f = 0; f < mix.size(); ++f) { QCOMPARE(spared[f][0], mix[f][0]); }  // the main output keeps the mix
-		QVERIFY(ok(QStringLiteral("mixer.cue_master"), {{QStringLiteral("cue"), QStringLiteral("A")}, {QStringLiteral("level"), 0.0}}));
-		const std::vector<SampleFrame> silentCue = period(mixer);
-		bool mainCarriesListen = true;
-		for (f_cnt_t f = 0; f < static_cast<f_cnt_t>(silentCue.size()); ++f)
-		{
-			if (std::abs(silentCue[f][0] - varying(f) * 0.5f) >= 1e-5f) { mainCarriesListen = false; break; }
-		}
-		QVERIFY(ok(QStringLiteral("mixer.cue_master"), {{QStringLiteral("cue"), QStringLiteral("A")}, {QStringLiteral("level"), 0.5}}));
-		mixerlisten::clear();
-		QVERIFY(ok(QStringLiteral("mixer.cue_master"), {{QStringLiteral("listen_to"), QStringLiteral("main")}}));
-		QVERIFY2(mainCarriesListen, "a silent following cue must leave the listened signal on the main output");
-	}
+	//! Q050-089.2: render.realtime's capture keeps the master from the song's first period, drops the delay
+	//! compensation's head, ends at the end tick plus the tail and scales by the master gain - and the period
+	//! that feeds it allocates nothing.
+	void theRealtimeCaptureTrimsEndsAndAllocatesNothing();
 
-	void theRoutedRenderAllocatesNothing()
-	{
-		Mixer* mixer = Engine::mixer();
-		QVERIFY(ok(QStringLiteral("mixer.hardware_output"), {{QStringLiteral("channel"), ch(2)}, {QStringLiteral("output"), QStringLiteral("5/6")}}));
-		mixerlisten::setListening(1, true);
-		const f_cnt_t fpp = Engine::audioEngine()->framesPerPeriod();
-		std::vector<SampleFrame> out(fpp);
-		mixer->prepareMasterMix();
-		test::resetAllocationCount();
-		test::tlCountAllocations = true;
-		mixer->masterMix(out.data());
-		bus().swap();
-		test::tlCountAllocations = false;
-		QCOMPARE(static_cast<qulonglong>(test::tlAllocationCount), static_cast<qulonglong>(0));
-		mixerlisten::clear();
-		QVERIFY(ok(QStringLiteral("mixer.hardware_output"), {{QStringLiteral("channel"), ch(2)}, {QStringLiteral("output"), QStringLiteral("default")}}));
-	}
+	void aPingMeasuresTheLoopAndFeedsDelayCompensation();
 
-	void aPingMeasuresTheLoopAndFeedsDelayCompensation()
-	{
-		AudioEngine* engine = Engine::audioEngine();
-		const f_cnt_t fpp = engine->framesPerPeriod();
-		QCOMPARE(run(QStringLiteral("mixer.hardware_insert_ping"), {{QStringLiteral("channel"), ch(1)}}).errorKind, ControlErrorKind::Requires);
-		QVERIFY(ok(QStringLiteral("mixer.hardware_insert"), {{QStringLiteral("channel"), ch(1)}, {QStringLiteral("enabled"), true},
-			{QStringLiteral("send"), QStringLiteral("3/4")}, {QStringLiteral("return"), QStringLiteral("1/2")}}));
-		QVERIFY(ok(QStringLiteral("mixer.hardware_insert_ping"), {{QStringLiteral("channel"), ch(1)}}));
-		HardwareInsert& insert = Engine::mixer()->mixerChannel(1)->m_hardwareIo.insert;
-		// A cable from outputs 3/4 to inputs 1/2: what the device plays on 3/4 is captured for the next period.
-		std::vector<SampleFrame> cable(fpp);
-		for (int i = 0; i < 64 && insert.pingState() != HardwareInsert::PingState::Done; ++i)
-		{
-			const std::span<const SampleFrame> played = engine->renderNextPeriod();
-			for (f_cnt_t f = 0; f < fpp; ++f) { cable[f] = SampleFrame(bus().sample(2, f, played[f]), bus().sample(3, f, played[f])); }
-			engine->pushInputFrames(cable.data(), fpp);
-		}
-		QCOMPARE(static_cast<int>(insert.pingState()), static_cast<int>(HardwareInsert::PingState::Done));
-		// One period of output double buffer, one of capture staging: the loop the Dummy device has too.
-		QCOMPARE(insert.settings().measured, static_cast<int>(2 * fpp));
-		QCOMPARE(insert.latencyFrames(), static_cast<int>(2 * fpp));
-		engine->renderNextPeriod();
-		QCOMPARE(Engine::mixer()->totalLatencyFrames(), static_cast<int>(2 * fpp));
-		QVERIFY(ok(QStringLiteral("mixer.hardware_insert"), {{QStringLiteral("channel"), ch(1)}, {QStringLiteral("latency_frames"), 300}}));
-		QCOMPARE(insert.latencyFrames(), 300);  // a typed figure wins over the measured one
-		QVERIFY(run(QStringLiteral("control.undo")).ok);
-		QVERIFY(run(QStringLiteral("control.undo")).ok);
-		QCOMPARE(insert.settings().measured, -1);  // the ping's undo: no figure, as before it
-		QVERIFY(run(QStringLiteral("control.undo")).ok);
-		QVERIFY(!insert.enabled());
-		engine->renderNextPeriod();
-		QCOMPARE(Engine::mixer()->totalLatencyFrames(), 0);
-	}
+	void masterHardwareInsertLatencyIsIncludedInTotal();
 
-	void masterHardwareInsertLatencyIsIncludedInTotal()
-	{
-		Mixer* mixer = Engine::mixer();
-		QVERIFY(ok(QStringLiteral("mixer.hardware_insert"), {{QStringLiteral("channel"), ch(0)}, {QStringLiteral("enabled"), true},
-			{QStringLiteral("send"), QStringLiteral("3/4")}, {QStringLiteral("return"), QStringLiteral("1/2")},
-			{QStringLiteral("latency_frames"), 123}}));
-		period(mixer);  // updateLatencyCompensation publishes the graph at the period boundary
-		QCOMPARE(mixer->mixerChannel(0)->m_hardwareIo.insert.latencyFrames(), 123);
-		QCOMPARE(mixer->totalLatencyFrames(), 123);
-		QVERIFY(run(QStringLiteral("control.undo")).ok);
-		period(mixer);
-		QCOMPARE(mixer->totalLatencyFrames(), 0);
-	}
+	/*! Cluster new-p9-40: an oversized latency_frames (2147483648) must be refused as
+	 *  InvalidArgs, not silently fall back to the current setting via toInt(). The
+	 *  current latency survives the refused call unchanged. */
+	void oversizedInsertLatencyIsRefusedAndKeepsTheCurrentFigure();
 
-	void aNonFiniteSavedMixDoesNotContaminateAudio()
-	{
-		QDomDocument doc;
-		QDomElement channel = doc.createElement(QStringLiteral("channel"));
-		doc.appendChild(channel);
-		QDomElement element = doc.createElement(QStringLiteral("hardwareinsert"));
-		element.setAttribute(QStringLiteral("on"), 1);
-		element.setAttribute(QStringLiteral("mix"), QStringLiteral("nan"));
-		channel.appendChild(element);
+	void aNonFiniteSavedMixDoesNotContaminateAudio();
 
-		bool parsed = false;
-		QVERIFY(std::isnan(element.attribute(QStringLiteral("mix")).toFloat(&parsed)));
-		QVERIFY(parsed);
+	void malformedInsertLatencyUsesTheMeasuredFigure();
 
-		HardwareInsert insert;
-		const f_cnt_t frames = Engine::audioEngine()->framesPerPeriod();
-		insert.load(channel, frames);
-		std::vector<SampleFrame> output(static_cast<std::size_t>(frames), SampleFrame(0.25f, -0.25f));
-		insert.process(output.data(), frames, *Engine::audioEngine());
-		for (const SampleFrame& frame : output)
-		{
-			QVERIFY(std::isfinite(frame[0]));
-			QVERIFY(std::isfinite(frame[1]));
-		}
-	}
+	void savedExtremeInsertLatencyIsBoundedToTheDelayLine();
 
-	void malformedInsertLatencyUsesTheMeasuredFigure()
-	{
-		QDomDocument doc;
-		QDomElement channel = doc.createElement(QStringLiteral("channel"));
-		doc.appendChild(channel);
-		QDomElement element = doc.createElement(QStringLiteral("hardwareinsert"));
-		element.setAttribute(QStringLiteral("on"), 1);
-		element.setAttribute(QStringLiteral("latency"), QStringLiteral("abc"));
-		element.setAttribute(QStringLiteral("measured"), 512);
-		channel.appendChild(element);
+	void savedInsertMeasurementAtAnotherSampleRateIsDiscarded();
 
-		HardwareInsert insert;
-		insert.load(channel, 64);
-		QCOMPARE(insert.settings().latencyOverride, -1);
-		QCOMPARE(insert.latencyFrames(), 512);
-	}
+	void liveInsertMeasurementIsDiscardedWhenSampleRateChanges();
 
-	void malformedInsertMeasurementKeepsUnknownSentinel()
-	{
-		QDomDocument doc;
-		QDomElement channel = doc.createElement(QStringLiteral("channel"));
-		doc.appendChild(channel);
-		QDomElement element = doc.createElement(QStringLiteral("hardwareinsert"));
-		element.setAttribute(QStringLiteral("on"), 1);
-		element.setAttribute(QStringLiteral("latency"), -1);
-		element.setAttribute(QStringLiteral("measured"), QStringLiteral("abc"));
-		channel.appendChild(element);
+	void measuredInsertLatencyIsDiscardedWhenItsRouteChanges();
 
-		HardwareInsert insert;
-		insert.load(channel, 64);
-		QCOMPARE(insert.settings().measured, -1);
-		QCOMPARE(insert.latencyFrames(), 0);
-	}
+	void malformedInsertMeasurementKeepsUnknownSentinel();
 
-	void unparsableSavedLevelsUseTheirDefaults()
-	{
-		// Qt's toFloat() returns 0 for "abc" and 0 is finite, so only the success flag can tell it apart.
-		bool parsed = true;
-		QDomDocument doc;
-		QDomElement channel = doc.createElement(QStringLiteral("channel"));
-		doc.appendChild(channel);
-		QDomElement element = doc.createElement(QStringLiteral("hardwareinsert"));
-		element.setAttribute(QStringLiteral("on"), 1);
-		element.setAttribute(QStringLiteral("mix"), QStringLiteral("abc"));
-		channel.appendChild(element);
-		QVERIFY(element.attribute(QStringLiteral("mix")).toFloat(&parsed) == 0.f);
-		QVERIFY(!parsed);
+	void unparsableSavedLevelsUseTheirDefaults();
 
-		HardwareInsert insert;
-		insert.load(channel, 64);
-		QCOMPARE(insert.settings().mix, 1.f);  // the insert's default: fully wet, not fully dry
+	void disablingAnInsertCancelsAnInProgressPing();
 
-		QDomDocument mixDoc;
-		QDomElement mixerElement = mixDoc.createElement(QStringLiteral("mixer"));
-		mixDoc.appendChild(mixerElement);
-		QDomElement cuemix = mixDoc.createElement(QStringLiteral("cuemix"));
-		cuemix.setAttribute(QStringLiteral("index"), 0);
-		cuemix.setAttribute(QStringLiteral("level"), QStringLiteral("abc"));
-		mixerElement.appendChild(cuemix);
-		hardwareio::loadMixer(mixerElement);
-		QCOMPARE(hardwareio::cueMaster(0).level, 1.f);  // the cuemix's default level: not silent
-		hardwareio::resetMixer();
-	}
+	void changingAnInsertRouteCancelsAnInProgressPing();
 
-	void disablingAnInsertCancelsAnInProgressPing()
-	{
-		AudioEngine* engine = Engine::audioEngine();
-		const f_cnt_t fpp = engine->framesPerPeriod();
-		HardwareInsert insert;
-		HardwareInsert::Settings settings;
-		settings.enabled = true;
-		settings.ret = {10000, 2};  // no engine input can accidentally complete the ping
-		insert.setSettings(settings, fpp);
-		insert.requestPing();
-		std::vector<SampleFrame> block(fpp, SampleFrame(0.25f, 0.25f));
-		insert.process(block.data(), fpp, *engine);
-		QCOMPARE(static_cast<int>(insert.pingState()), static_cast<int>(HardwareInsert::PingState::Waiting));
+	/*! A period that carries no frames has nothing to send and no return to take: the ping waits
+	 *  for a period that carries frames, so its click goes out instead of being written into a
+	 *  send block nothing is played from (cluster new-p21-183). */
+	void aZeroFramePeriodKeepsTheClickForTheNextPeriod();
 
-		settings.enabled = false;
-		insert.setSettings(settings, fpp);
-		QCOMPARE(static_cast<int>(insert.pingState()), static_cast<int>(HardwareInsert::PingState::Idle));
-		settings.enabled = true;
-		insert.setSettings(settings, fpp);
-		insert.process(block.data(), fpp, *engine);
-		QCOMPARE(static_cast<int>(insert.pingState()), static_cast<int>(HardwareInsert::PingState::Idle));
-	}
+	void changingReturnRouteDropsQueuedFrames();
 
-	void changingReturnRouteDropsQueuedFrames()
-	{
-		AudioEngine* engine = Engine::audioEngine();
-		const f_cnt_t fpp = engine->framesPerPeriod();
-		QVERIFY(fpp > 0);
-		const f_cnt_t capturedFrames = 2 * fpp;
-		MixerChannel* channel = Engine::mixer()->mixerChannel(1);
-		HardwareInsert& insert = channel->m_hardwareIo.insert;
-		insert.setSettings(HardwareInsert::Settings{}, fpp);
+	void destinationsParse();
 
-		std::vector<SampleFrame> captured(static_cast<std::size_t>(capturedFrames), SampleFrame(0.25f, 0.5f));
-		engine->pushInputFrames(captured.data(), capturedFrames);
-		engine->renderNextPeriod();
-		QCOMPARE(engine->inputBufferFrames(), capturedFrames);
+	void theInterfaceIsNamedPerDeviceAndUndone();
 
-		HardwareInsert::Settings settings;
-		settings.enabled = true;
-		settings.ret = {0, 2};
-		settings.mix = 1.f;
-		settings.latencyOverride = 0;
-		insert.setSettings(settings, fpp);
-
-		std::vector<SampleFrame> first(static_cast<std::size_t>(fpp), SampleFrame{});
-		insert.process(first.data(), fpp, *engine);
-		bool firstMatches = true;
-		for (f_cnt_t f = 0; f < fpp; ++f)
-		{
-			firstMatches = firstMatches && first[static_cast<std::size_t>(f)][0] == 0.25f
-				&& first[static_cast<std::size_t>(f)][1] == 0.5f;
-		}
-
-		std::vector<SampleFrame> newCapture(static_cast<std::size_t>(capturedFrames), SampleFrame(-0.75f, 0.125f));
-		settings.ret = {1, 1};
-		insert.setSettings(settings, fpp);
-		channel->m_muteModel.setValue(true);
-		engine->pushInputFrames(newCapture.data(), capturedFrames);
-		engine->renderNextPeriod();
-		channel->m_muteModel.setValue(false);
-		const bool newCaptureReady = engine->inputBufferFrames() == capturedFrames;
-
-		std::vector<SampleFrame> afterRouteChange(static_cast<std::size_t>(fpp), SampleFrame{});
-		insert.process(afterRouteChange.data(), fpp, *engine);
-		bool newRouteMatches = true;
-		for (f_cnt_t f = 0; f < fpp; ++f)
-		{
-			newRouteMatches = newRouteMatches && afterRouteChange[static_cast<std::size_t>(f)][0] == 0.125f
-				&& afterRouteChange[static_cast<std::size_t>(f)][1] == 0.125f;
-		}
-		insert.setSettings(HardwareInsert::Settings{}, fpp);
-		QVERIFY(newCaptureReady);
-		QVERIFY(firstMatches);
-		QVERIFY(newRouteMatches);
-	}
-
-	void destinationsParse()
-	{
-		audioio::Side outputs;
-		outputs.channels = 6;
-		outputs.buses = {{QStringLiteral("Phones"), 2, 2}};
-		audioio::Destination d;
-		QVERIFY(audioio::parseDestination(QStringLiteral("3/4"), outputs, &d, nullptr) && d == (audioio::Destination{2, 2}));
-		QVERIFY(audioio::parseDestination(QStringLiteral("5"), outputs, &d, nullptr) && d == (audioio::Destination{4, 1}));
-		QVERIFY(audioio::parseDestination(QStringLiteral("phones"), outputs, &d, nullptr) && d == (audioio::Destination{2, 2}));
-		QVERIFY(audioio::parseDestination(QStringLiteral("none"), outputs, &d, nullptr) && d.none());
-		QString error;
-		QVERIFY(!audioio::parseDestination(QStringLiteral("3/5"), outputs, &d, &error) && !error.isEmpty());
-		QVERIFY(!audioio::parseDestination(QStringLiteral("0"), outputs, &d, nullptr));
-		QVERIFY(!audioio::parseDestination(QStringLiteral("Talkback"), outputs, &d, nullptr));
-		// A number names a channel of the side it is read on: it must be one of its channels
-		// (cluster new-p8-269: a destination beyond the side's count was accepted and stored).
-		audioio::Side twoOutputs;
-		twoOutputs.channels = 2;
-		QVERIFY(!audioio::parseDestination(QStringLiteral("3"), twoOutputs, &d, &error));
-		QVERIFY(!error.isEmpty());
-		error.clear();
-		QVERIFY(!audioio::parseDestination(QStringLiteral("2/3"), twoOutputs, &d, &error));
-		QVERIFY(!error.isEmpty());
-		error.clear();
-		QVERIFY(!audioio::parseDestination(QStringLiteral("127"), twoOutputs, &d, &error));
-		QVERIFY(!error.isEmpty());
-		QCOMPARE(audioio::destinationLabel({2, 2}, outputs), QStringLiteral("Phones"));
-		QCOMPARE(audioio::channelLabel({4, 1}), QStringLiteral("5"));
-	}
-
-	void theInterfaceIsNamedPerDeviceAndUndone()
-	{
-		const QString key = audioio::currentDeviceKey();
-		const QJsonObject before = audioio::storedEntry(key);
-		const QJsonObject outputsSetup{{QStringLiteral("channels"), 4},
-			{QStringLiteral("names"), QJsonArray{QStringLiteral("Main L"), QStringLiteral("Main R"), QStringLiteral("HP L"), QStringLiteral("HP R")}},
-			{QStringLiteral("buses"), QJsonArray{QJsonObject{{QStringLiteral("name"), QStringLiteral("Main")}, {QStringLiteral("channels"), QStringLiteral("1/2")}},
-				QJsonObject{{QStringLiteral("name"), QStringLiteral("Phones")}, {QStringLiteral("channels"), QStringLiteral("3/4")}}}}};
-		const QJsonArray inputNames{QStringLiteral("Input 1"), QStringLiteral("Input 2"), QStringLiteral("Input 3"), QStringLiteral("Input 4"),
-			QStringLiteral("Input 5"), QStringLiteral("Input 6"), QStringLiteral("Input 7"), QStringLiteral("Input 8")};
-		const QJsonObject setupArgs{{QStringLiteral("outputs"), outputsSetup},
-			{QStringLiteral("inputs"), QJsonObject{{QStringLiteral("names"), inputNames}}}};
-		QVERIFY(ok(QStringLiteral("audio.io_setup"), setupArgs));
-		const ControlResult list = run(QStringLiteral("audio.io_list"));
-		QVERIFY(list.ok);
-		const QJsonObject outputs = list.result.value(QStringLiteral("outputs")).toObject();
-		const QJsonObject inputs = list.result.value(QStringLiteral("inputs")).toObject();
-		QCOMPARE(outputs.value(QStringLiteral("requested")).toInt(), 4);
-		QCOMPARE(outputs.value(QStringLiteral("granted")).toInt(), 2);  // the Dummy opens a stereo pair
-		QCOMPARE(inputs.value(QStringLiteral("channels")).toArray().size(), inputs.value(QStringLiteral("requested")).toInt());
-		QCOMPARE(outputs.value(QStringLiteral("buses")).toArray().at(1).toObject().value(QStringLiteral("name")).toString(), QStringLiteral("Phones"));
-		QCOMPARE(outputs.value(QStringLiteral("channels")).toArray().at(2).toObject().value(QStringLiteral("name")).toString(), QStringLiteral("HP L"));
-		const ControlResult routed = run(QStringLiteral("mixer.hardware_output"), {{QStringLiteral("channel"), ch(1)}, {QStringLiteral("output"), QStringLiteral("Phones")}});
-		QVERIFY(routed.ok);
-		const QJsonObject output = routed.result.value(QStringLiteral("output")).toObject();
-		QCOMPARE(output.value(QStringLiteral("channels")).toString(), QStringLiteral("3/4"));
-		QCOMPARE(output.value(QStringLiteral("status")).toString(), QStringLiteral("stereo_backend"));  // routed nowhere, and said so
-		QCOMPARE(run(QStringLiteral("audio.io_setup"), {{QStringLiteral("outputs"), QJsonObject{{QStringLiteral("buses"), QJsonArray{
-			QJsonObject{{QStringLiteral("name"), QStringLiteral("A")}, {QStringLiteral("channels"), QStringLiteral("1/2")}},
-			QJsonObject{{QStringLiteral("name"), QStringLiteral("B")}, {QStringLiteral("channels"), QStringLiteral("2")}}}}}}}).errorKind,
-			ControlErrorKind::InvalidArgs);  // overlapping buses
-		QVERIFY(run(QStringLiteral("control.undo")).ok);  // the route
-		QVERIFY(run(QStringLiteral("control.undo")).ok);  // the setup
-		QVERIFY(audioio::storedEntry(key) == before);
-	}
+	/*! Cluster new-p15-262: a 'buses' value that is not an array is refused as InvalidArgs before the
+	 *  handler runs, so audioio::parseSide never reads it as an empty list; the stored buses and the
+	 *  undo depth stay as they were. */
+	void aWronglyTypedBusesFieldIsRefusedAndKeepsTheBuses();
 
 	/*! A store that is set but is not a JSON object holds the setups of every device, and it is kept as it is:
 	 *  a write or an undo refuses rather than read it as empty and store that empty object with its one new
 	 *  entry, which would drop every other device's setup. */
-	void aMalformedSetupStoreIsNeverReplaced()
-	{
-		ConfigManager* config = ConfigManager::inst();
-		const QString section = QStringLiteral("audioio");
-		const QString attribute = QStringLiteral("setups");
-		const QString stored = config->value(section, attribute);
-		const QString key = audioio::currentDeviceKey();
-		const QStringList unreadable{QStringLiteral("{\"Other device\": {\"outputs\": {"), QStringLiteral("[1, 2]")};
-		for (const QString& text : unreadable)
-		{
-			config->setValue(section, attribute, text);
-			QString error;
-			const bool written = audioio::writeSetup(key, audioio::setupFor(key, 2), &error);
-			audioio::restoreEntry(key, QJsonObject{});
-			const QString after = config->value(section, attribute);
-			config->setValue(section, attribute, stored);  // put back what the config held
-			QVERIFY2(!written, qPrintable(text));
-			QVERIFY2(!error.isEmpty(), qPrintable(text));
-			QCOMPARE(after, text);
-		}
-	}
+	void aMalformedSetupStoreIsNeverReplaced();
+
+	/*! A stored bus with a start near INT_MAX, a negative start or a width that is not 1 or 2 makes
+	 *  `start + width` wrap past the range test, so the bus survives loading and its name then reads as
+	 *  a destination no output can carry. The honest buses stay, the others are dropped, and the write
+	 *  path refuses exactly the same bus (cluster new-p10-488). */
+	void aCorruptStoredBusNeverBecomesADestination();
 
 	/*! A restart is required whenever the CONFIGURED output count and the RUNNING
 	 *  device's granted count differ - not only when this very call changed the
@@ -600,75 +268,17 @@ private slots:
 	 *  that granted a stereo pair, still needs a restart: reporting "none" while
 	 *  the counts disagree tells the caller the running device matches what it
 	 *  asked for, and it does not. */
-	void aStillMismatchedOutputCountAsksForARestart()
-	{
-		const QString key = audioio::currentDeviceKey();
-		const QJsonObject before = audioio::storedEntry(key);
-		const QJsonObject listed = run(QStringLiteral("audio.io_list")).result.value(QStringLiteral("outputs")).toObject();
-		const int granted = listed.value(QStringLiteral("granted")).toInt();
-		QVERIFY2(granted > 0, "the running device granted no outputs to compare against");
-
-		QVERIFY(ok(QStringLiteral("audio.io_setup"), {{QStringLiteral("outputs"),
-			QJsonObject{{QStringLiteral("channels"), granted == 4 ? 6 : 4}}}}));
-		// The count now differs from what the running device granted, and it differs
-		// whatever this next call does: it changes only the NAMES.
-		const ControlResult renamed = run(QStringLiteral("audio.io_setup"), {{QStringLiteral("outputs"),
-			QJsonObject{{QStringLiteral("names"), QJsonArray{QStringLiteral("Renamed L"), QStringLiteral("Renamed R")}}}}});
-		QVERIFY2(renamed.ok, qPrintable(renamed.errorMessage));
-		const QJsonObject outputs = renamed.result.value(QStringLiteral("outputs")).toObject();
-		QCOMPARE(outputs.value(QStringLiteral("requested")).toInt(), granted == 4 ? 6 : 4);
-		QCOMPARE(outputs.value(QStringLiteral("granted")).toInt(), granted);
-		QVERIFY2(renamed.result.value(QStringLiteral("restart_required")).toBool(),
-			"the configured count still differs from the running device's, so a restart is still required");
-		// The honest report is the mismatch itself: this call changed no count, so the
-		// names are what took effect now, while the count still waits for the next start.
-		QCOMPARE(renamed.result.value(QStringLiteral("applied")).toString(), QStringLiteral("now"));
-
-		QVERIFY(run(QStringLiteral("control.undo")).ok);
-		QVERIFY(run(QStringLiteral("control.undo")).ok);
-		QVERIFY(audioio::storedEntry(key) == before);
-	}
+	void aStillMismatchedOutputCountAsksForARestart();
 
 	/*! Undo takes the ping back with it. The measurement lands a few periods later,
 	 *  on the audio thread; an undo that restored the settings but left the ping
 	 *  running would let it finish afterwards and write a measured latency into
 	 *  the project the undo just put back. */
-	void anUndoCancelsThePingItRequested()
-	{
-		QVERIFY(ok(QStringLiteral("mixer.hardware_insert"), {{QStringLiteral("channel"), ch(1)}, {QStringLiteral("enabled"), true},
-			{QStringLiteral("send"), QStringLiteral("9/10")}, {QStringLiteral("return"), QStringLiteral("3")}}));
-		QVERIFY(ok(QStringLiteral("mixer.hardware_insert_ping"), {{QStringLiteral("channel"), ch(1)}}));
-		auto& insert = Engine::mixer()->mixerChannel(1)->m_hardwareIo.insert;
-		QVERIFY(insert.pingState() != HardwareInsert::PingState::Idle);  // the click is in flight
+	void anUndoCancelsThePingItRequested();
 
-		QVERIFY(run(QStringLiteral("control.undo")).ok);
-		QVERIFY2(insert.pingState() == HardwareInsert::PingState::Idle,
-			"the undone ping can still land a measured latency after the undo");
+	void anEmptyIoSetupAddsNoUndoStep();
 
-		QVERIFY(run(QStringLiteral("control.undo")).ok);  // the insert itself
-		QVERIFY(!Engine::mixer()->mixerChannel(1)->m_hardwareIo.insert.enabled());
-	}
-
-	void anEmptyIoSetupAddsNoUndoStep()
-	{
-		const int depthBefore = Engine::projectJournal()->undoDepth();
-		QVERIFY(ok(QStringLiteral("audio.io_setup"), QJsonObject{}));
-		QCOMPARE(Engine::projectJournal()->undoDepth(), depthBefore);
-	}
-
-	void settingHardwareOutputToItsCurrentRouteAddsNoUndoStep()
-	{
-		const QString id = ch(1);
-		QVERIFY(ok(QStringLiteral("mixer.hardware_output"), {{QStringLiteral("channel"), id}, {QStringLiteral("output"), QStringLiteral("default")}}));
-		const int depthBefore = Engine::projectJournal()->undoDepth();
-		QVERIFY(ok(QStringLiteral("mixer.hardware_output"), {{QStringLiteral("channel"), id}, {QStringLiteral("output"), QStringLiteral("default")}}));
-		QCOMPARE(Engine::projectJournal()->undoDepth(), depthBefore);
-
-		QVERIFY(ok(QStringLiteral("mixer.hardware_output"), {{QStringLiteral("channel"), id}, {QStringLiteral("output"), QStringLiteral("3/4")}}));
-		const int depthBefore2 = Engine::projectJournal()->undoDepth();
-		QVERIFY(ok(QStringLiteral("mixer.hardware_output"), {{QStringLiteral("channel"), id}, {QStringLiteral("output"), QStringLiteral("3/4")}}));
-		QCOMPARE(Engine::projectJournal()->undoDepth(), depthBefore2);
-	}
+	void settingHardwareOutputToItsCurrentRouteAddsNoUndoStep();
 
 	/*! The undo calls the ping off, but a period that had already read the request can still
 	 *  move the ping on afterwards: the ping comes back and the answer it hears lands a
@@ -678,234 +288,63 @@ private slots:
 	 *  The two halves of the race are driven one after the other, without a thread and
 	 *  without a clock: the period reads the state, the interface thread cancels, the period
 	 *  makes its move. */
-	void aCancelledPingIsNotRevivedByAPeriodThatHadReadTheRequest()
-	{
-		HardwareInsert insert;
+	void aCancelledPingIsNotRevivedByAPeriodThatHadReadTheRequest();
 
-		// The period read the request; the undo calls the ping off; the period claims the
-		// request anyway: the claim must not bring the ping back.
-		insert.requestPing();
-		const auto requested = insert.pingWord();
-		insert.cancelPing();
-		QVERIFY2(!insert.claimPing(requested), "a period that had read the request put the ping back after the cancel");
-		QCOMPARE(static_cast<int>(insert.pingState()), static_cast<int>(HardwareInsert::PingState::Idle));
-		QCOMPARE(insert.settings().measured, -1);
+	/*! A device reset changes the sample rate under a ping that was requested at the old one.
+	 *  The request is a click waiting for the next period; that period runs at the new rate, and
+	 *  a click sent for a loop measured at the old rate is noise into the new device. The request
+	 *  must be dropped, and no click may reach the send. The same period at the rate the device
+	 *  now runs at still clicks, so the drop is only the reset. */
+	void aDeviceResetDropsAPingRequestedAtTheOldRate();
 
-		// The click is on its way; the undo calls the ping off; the period hears the click and
-		// publishes what it measured: the answer must not land either.
-		insert.requestPing();
-		QVERIFY(insert.claimPing(insert.pingWord()));
-		QCOMPARE(static_cast<int>(insert.pingState()), static_cast<int>(HardwareInsert::PingState::Waiting));
-		const auto waiting = insert.pingWord();
-		insert.cancelPing();
-		QVERIFY2(!insert.publishPingResult(waiting, 1234), "a ping that was called off published its measurement");
-		QCOMPARE(static_cast<int>(insert.pingState()), static_cast<int>(HardwareInsert::PingState::Idle));
-		QCOMPARE(insert.settings().measured, -1);
-	}
+	/*! A device REPLACEMENT that keeps the sample rate: nothing in the period can tell the loop it
+	 *  is measuring apart from the one the old device had, so the swap itself has to call the pings
+	 *  off. A request that had not been claimed yet must be dropped before its click goes out, and
+	 *  the next period must send the channel's own block - not a click, not a blanked period. */
+	void aDeviceReplacementCancelsARequestedPing();
 
-	void everythingSurvivesASaveAndLoad()
-	{
-		Mixer* mixer = Engine::mixer();
-		mixer->clear();  // a project with nothing routed
-		while (mixer->numChannels() <= 2) { mixer->createChannel(); }
-		QDomDocument plain;
-		QDomElement plainMixer = plain.createElement(QStringLiteral("mixer"));
-		plain.appendChild(plainMixer);
-		mixer->saveSettings(plain, plainMixer);
-		QVERIFY2(!plain.toString().contains(QStringLiteral("hardware")) && !plain.toString().contains(QStringLiteral("cue")),
-			"a project that routes nothing to the hardware saves none of it");
+	/*! The same replacement with a ping already waiting for its answer: the answer arrives after the
+	 *  swap (staged above the threshold) and must not be published as a measurement of the device
+	 *  that is gone. */
+	void aDeviceReplacementCancelsAWaitingPing();
 
-		QVERIFY(ok(QStringLiteral("mixer.hardware_output"), {{QStringLiteral("channel"), ch(2)}, {QStringLiteral("output"), QStringLiteral("5/6")}}));
-		QVERIFY(ok(QStringLiteral("mixer.cue_send"), {{QStringLiteral("channel"), ch(2)}, {QStringLiteral("cue"), QStringLiteral("B")},
-			{QStringLiteral("level"), 0.7}, {QStringLiteral("pan"), 0.25}, {QStringLiteral("pre_fader"), false}}));
-		QVERIFY(ok(QStringLiteral("mixer.cue_master"), {{QStringLiteral("cue"), QStringLiteral("B")}, {QStringLiteral("name"), QStringLiteral("Drummer")},
-			{QStringLiteral("output"), QStringLiteral("7/8")}, {QStringLiteral("level"), 0.8}, {QStringLiteral("follow_listen"), false},
-			{QStringLiteral("listen_to"), QStringLiteral("cue")}}));
-		QVERIFY(ok(QStringLiteral("mixer.hardware_insert"), {{QStringLiteral("channel"), ch(2)}, {QStringLiteral("enabled"), true},
-			{QStringLiteral("send"), QStringLiteral("9/10")}, {QStringLiteral("return"), QStringLiteral("3")}, {QStringLiteral("mix"), 0.5},
-			{QStringLiteral("latency_frames"), 123}}));
-		QDomDocument doc;
-		QDomElement element = doc.createElement(QStringLiteral("mixer"));
-		doc.appendChild(element);
-		mixer->saveSettings(doc, element);
-		mixer->clear();
-		QVERIFY(hardwareio::cueMaster(1) == hardwareio::CueMaster{});
-		mixer->loadSettings(element);
+	void everythingSurvivesASaveAndLoad();
 
-		verifyLoaded(*mixer);
-		mixer->clear();
-	}
+	void nonFiniteCueSettingsSanitizeToDefaults();
 
-	void nonFiniteCueSettingsSanitizeToDefaults()
-	{
-		// A hand-edited project can carry level="nan" / pan="nan": std::clamp lets NaN through,
-		// and it contaminates the cue's output samples. Loading must sanitize to the defaults.
-		QDomDocument doc;
-		QDomElement channelElement = doc.createElement(QStringLiteral("mixerchannel"));
-		doc.appendChild(channelElement);
-	 QDomElement element = doc.createElement(QStringLiteral("hardwareio"));
-	 channelElement.appendChild(element);
-	 QDomElement cue = doc.createElement(QStringLiteral("cue"));
-	 cue.setAttribute(QStringLiteral("index"), 0);
-	 cue.setAttribute(QStringLiteral("level"), QStringLiteral("nan"));
-	 cue.setAttribute(QStringLiteral("pan"), QStringLiteral("nan"));
-	 element.appendChild(cue);
-	 ChannelHardwareIo loaded;
-	 loaded.load(channelElement, Engine::audioEngine()->framesPerPeriod());
-	 QVERIFY(std::isfinite(loaded.cues[0].level) && std::isfinite(loaded.cues[0].pan));
-	 QCOMPARE(loaded.cues[0].level, 0.f);  // the attribute's own default: no send
-	 QCOMPARE(loaded.cues[0].pan, 0.f);    // centred
-
-	 QDomDocument mixDoc;
-	 QDomElement mixerElement = mixDoc.createElement(QStringLiteral("mixer"));
-	 mixDoc.appendChild(mixerElement);
-	 QDomElement cuemix = mixDoc.createElement(QStringLiteral("cuemix"));
-	 cuemix.setAttribute(QStringLiteral("index"), 0);
-	 cuemix.setAttribute(QStringLiteral("level"), QStringLiteral("nan"));
-	 mixerElement.appendChild(cuemix);
-	 hardwareio::loadMixer(mixerElement);
-	 QVERIFY(std::isfinite(hardwareio::cueMaster(0).level));
-	 QCOMPARE(hardwareio::cueMaster(0).level, 1.f);  // the cuemix's default level
-	 hardwareio::resetMixer();
-	}
+	/*! The other half of that rule, at the command (cluster new-p22-19): 'level < 0 || level > 2' is
+	 *  false for NaN, so a NaN level or pan passed mixer.cue_send / cue_master's guard and landed in
+	 *  the cue mix the project saves, where it contaminates the cue's output. A value that is not a
+	 *  finite number inside its range is refused, never stored or clamped. */
+	void nonFiniteCueFieldsAreRefused();
 
 	/*! A saved route that does not parse leaves the default in force (cluster new-p14-120-port):
 	 *  a hand-edited project can carry output="3/5" (a pair that is not two consecutive channels),
 	 *  and the master must not be silenced by it - it keeps its default route, the outputs 1/2.
 	 *  An explicit "none" does parse: it is the user's own route nowhere, and it stays. */
-	void malformedOutputKeepsTheDefaultRoute()
-	{
-		QDomDocument doc;
-		QDomElement channelElement = doc.createElement(QStringLiteral("mixerchannel"));
-		doc.appendChild(channelElement);
-		QDomElement element = doc.createElement(QStringLiteral("hardwareio"));
-		element.setAttribute(QStringLiteral("output"), QStringLiteral("3/5"));
-		channelElement.appendChild(element);
+	void malformedOutputKeepsTheDefaultRoute();
 
-		ChannelHardwareIo io;
-		io.load(channelElement, Engine::audioEngine()->framesPerPeriod());
-		QVERIFY2(!io.outputSet, "a route that does not parse must not replace the default");
-		QVERIFY2(io.effectiveOutput(true) == (audioio::Destination{0, 2}),
-			"the master must keep its default route (the outputs 1/2)");
+	void malformedDuplicateCueOutputKeepsItsPreviousDefaultSemantics();
 
-		QDomElement noneChannel = doc.createElement(QStringLiteral("mixerchannel"));
-		doc.appendChild(noneChannel);
-		QDomElement noneElement = doc.createElement(QStringLiteral("hardwareio"));
-		noneElement.setAttribute(QStringLiteral("output"), QStringLiteral("none"));
-		noneChannel.appendChild(noneElement);
+	void channelCueLoadsRequireExplicitIndices();
 
-		ChannelHardwareIo none;
-		none.load(noneChannel, Engine::audioEngine()->framesPerPeriod());
-		QVERIFY(none.outputSet);
-		QVERIFY(none.effectiveOutput(true).none());
-	}
+	void cueMasterLoadsRequireExplicitIndices();
 
-	void malformedDuplicateCueOutputKeepsItsPreviousDefaultSemantics()
-	{
-		QDomDocument doc;
-		QDomElement mixerElement = doc.createElement(QStringLiteral("mixer"));
-		doc.appendChild(mixerElement);
-		for (const QString& output : {QStringLiteral("3"), QStringLiteral("3/5")})
-		{
-			QDomElement cue = doc.createElement(QStringLiteral("cuemix"));
-			cue.setAttribute(QStringLiteral("index"), 0);
-			cue.setAttribute(QStringLiteral("output"), output);
-			mixerElement.appendChild(cue);
-		}
+	void malformedPrefaderKeepsItsDefault();
 
-		// Before the shared parser refactor, the later malformed record set the cue back to its
-		// default (nowhere) instead of retaining the earlier record's route.
-		hardwareio::loadMixer(mixerElement);
-		QVERIFY(hardwareio::cueMaster(0).output.none());
-		hardwareio::resetMixer();
-	}
+	void malformedListenKeepsItsDefault();
 
-	void channelCueLoadsRequireExplicitIndices()
-	{
-		bool ignored = true;
-		for (const bool omitIndex : {true, false})
-		{
-			QDomDocument doc;
-			QDomElement channel = doc.createElement(QStringLiteral("channel"));
-			doc.appendChild(channel);
-			QDomElement hardware = doc.createElement(QStringLiteral("hardwareio"));
-			channel.appendChild(hardware);
-			QDomElement cue = doc.createElement(QStringLiteral("cue"));
-			if (!omitIndex) { cue.setAttribute(QStringLiteral("index"), QStringLiteral("broken")); }
-			cue.setAttribute(QStringLiteral("level"), QStringLiteral("0.75"));
-			hardware.appendChild(cue);
-
-			ChannelHardwareIo io;
-			io.load(channel, Engine::audioEngine()->framesPerPeriod());
-			ignored = ignored && io.cues[0] == hardwareio::CueSend{};
-		}
-		QVERIFY(ignored);
-	}
-
-	void cueMasterLoadsRequireExplicitIndices()
-	{
-		bool ignored = true;
-		for (const bool omitIndex : {true, false})
-		{
-			QDomDocument doc;
-			QDomElement mixer = doc.createElement(QStringLiteral("mixer"));
-			doc.appendChild(mixer);
-			QDomElement cue = doc.createElement(QStringLiteral("cuemix"));
-			if (!omitIndex) { cue.setAttribute(QStringLiteral("index"), QStringLiteral("broken")); }
-			cue.setAttribute(QStringLiteral("name"), QStringLiteral("Invalid cue"));
-			mixer.appendChild(cue);
-
-			hardwareio::loadMixer(mixer);
-			ignored = ignored && hardwareio::cueMaster(0) == hardwareio::CueMaster{};
-		}
-		QVERIFY(ignored);
-	}
-
-	void malformedPrefaderKeepsItsDefault()
-	{
-		// "prefader" defaults to true. A malformed value ("abc") is not a zero: it must keep the default,
-		// while a well-formed "0" still switches the send to post-fader.
-		QDomDocument doc;
-		QDomElement channelElement = doc.createElement(QStringLiteral("mixerchannel"));
-		doc.appendChild(channelElement);
-		QDomElement element = doc.createElement(QStringLiteral("hardwareio"));
-		channelElement.appendChild(element);
-		QDomElement malformed = doc.createElement(QStringLiteral("cue"));
-		malformed.setAttribute(QStringLiteral("index"), 0);
-		malformed.setAttribute(QStringLiteral("level"), QStringLiteral("0.5"));
-		malformed.setAttribute(QStringLiteral("prefader"), QStringLiteral("abc"));
-		element.appendChild(malformed);
-		QDomElement zero = doc.createElement(QStringLiteral("cue"));
-		zero.setAttribute(QStringLiteral("index"), 1);
-		zero.setAttribute(QStringLiteral("level"), QStringLiteral("0.5"));
-		zero.setAttribute(QStringLiteral("prefader"), QStringLiteral("0"));
-		element.appendChild(zero);
-		ChannelHardwareIo loaded;
-		loaded.load(channelElement, Engine::audioEngine()->framesPerPeriod());
-		QVERIFY(loaded.cues[0].preFader);   // malformed: the default, pre-fader
-		QVERIFY(!loaded.cues[1].preFader);  // "0" is a real value: post-fader
-	}
-
-	void malformedListenKeepsItsDefault()
-	{
-		// A cue master's "listen" defaults to true. A malformed value ("abc") must keep the default,
-		// while a well-formed "0" still stops the cue following the listen.
-		QDomDocument mixDoc;
-		QDomElement mixerElement = mixDoc.createElement(QStringLiteral("mixer"));
-		mixDoc.appendChild(mixerElement);
-		QDomElement malformedMix = mixDoc.createElement(QStringLiteral("cuemix"));
-		malformedMix.setAttribute(QStringLiteral("index"), 0);
-		malformedMix.setAttribute(QStringLiteral("listen"), QStringLiteral("abc"));
-		mixerElement.appendChild(malformedMix);
-		QDomElement zeroMix = mixDoc.createElement(QStringLiteral("cuemix"));
-		zeroMix.setAttribute(QStringLiteral("index"), 1);
-		zeroMix.setAttribute(QStringLiteral("listen"), QStringLiteral("0"));
-		mixerElement.appendChild(zeroMix);
-		hardwareio::loadMixer(mixerElement);
-		QVERIFY(hardwareio::cueMaster(0).followListen);   // malformed: the default, follows listen
-		QVERIFY(!hardwareio::cueMaster(1).followListen);  // "0" switches it off
-		hardwareio::resetMixer();
-	}
+	/*! Cluster new-p8-78: an input route is reported (stereo_bus, available true) only
+	 *  when the running device actually feeds the engine's stereo input bus. With no
+	 *  capture path publishing, a bus that has delivered no frames since the device
+	 *  start - every backend that never pushes input, and the Dummy with its loopback
+	 *  off - must answer no_capture / available false; once frames have been pushed
+	 *  and rendered (the Dummy loopback's path), it is stereo_bus / available true
+	 *  again. An open capture device still answers ok. Round 2: the same for a capture
+	 *  that opened and fed, then failed unrecoverably (AudioAlsa's markCaptureFailed):
+	 *  the return must go back to no_capture / available false, and recover once the
+	 *  backend publishes the closure and the bus is fed again. */
+	void anInputReturnIsAvailableOnlyWhenTheStereoBusIsFed();
 
 private:
 	//! What everythingSurvivesASaveAndLoad routed, read back after the load.
@@ -923,6 +362,11 @@ private:
 		QVERIFY(std::abs(insert.mix - 0.5f) < 1e-6f && insert.latencyOverride == 123);
 	}
 };
+
+#include "HardwareIoTestParts1.h"
+#include "HardwareIoTestParts2.h"
+#include "HardwareIoTestRouting.h"
+#include "HardwareIoTestParts3.h"
 
 QTEST_MAIN(HardwareIoTest)
 #include "HardwareIoTest.moc"

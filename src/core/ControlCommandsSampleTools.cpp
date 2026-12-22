@@ -32,6 +32,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <limits>
 #include <vector>
 
 #include <QJsonArray>
@@ -66,14 +68,19 @@ SampleClip* sampleClipOf(const QJsonObject& args, ClipRef* ref, ControlResult* e
 }
 
 //! Copy source frames [@a from, @a to) of @a clip into a fresh buffer and swap it in, playing @a window of it, one checkpoint.
-void swapIn(SampleClip* clip, f_cnt_t from, f_cnt_t to, const SampleWindow& window)
+//! Empty when the swap was written; otherwise the refusal for the caller to return - the Clip checkpoint it would
+//! take cannot restore this source (cluster new-p12-57).
+QString swapIn(SampleClip* clip, f_cnt_t from, f_cnt_t to, const SampleWindow& window)
 {
+	if (const QString refusal = sourceCheckpointRefusal(*clip); !refusal.isEmpty()) { return refusal; }
 	const SampleFrame* data = clip->sample().data();
 	std::vector<SampleFrame> frames(data + from, data + to);
 	const int rate = static_cast<int>(clip->sample().sampleRate());
+	const int channels = clip->sample().channels();
 	clip->addJournalCheckPoint();
-	clip->replaceSample(std::make_shared<SampleBuffer>(std::move(frames), rate), window);  // the window written by its owner
+	clip->replaceSample(std::make_shared<SampleBuffer>(std::move(frames), rate, QString(), channels), window);  // the window written by its owner
 	Engine::getSong()->setModified();
+	return QString();
 }
 
 ControlResult crop(const QJsonObject& args)
@@ -92,7 +99,11 @@ ControlResult crop(const QJsonObject& args)
 		return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("the clip's warp markers pin frames this crop would move or drop "
 			"(warp.remove them first)"));
 	}
-	swapIn(clip, window.sourceIn, window.sourceOut, SampleWindow::full(window.sourceOut - window.sourceIn));
+	if (const QString refusal = swapIn(clip, window.sourceIn, window.sourceOut,
+		SampleWindow::full(window.sourceOut - window.sourceIn)); !refusal.isEmpty())
+	{
+		return ControlResult::failure(ControlErrorKind::Refused, refusal);
+	}
 	return ControlResult::success({{QStringLiteral("clip"), clipId(ref.id)}, {QStringLiteral("frames"), static_cast<double>(window.sourceOut - window.sourceIn)},
 		{QStringLiteral("discarded"), static_cast<double>(size - (window.sourceOut - window.sourceIn))}});
 }
@@ -104,7 +115,11 @@ ControlResult makeUnique(const QJsonObject& args)
 	SampleClip* clip = sampleClipOf(args, &ref, &error);
 	if (clip == nullptr) { return error; }
 	const SampleWindow window = clip->sampleWindow();
-	swapIn(clip, 0, static_cast<f_cnt_t>(clip->sample().sampleSize()), window);
+	if (const QString refusal = swapIn(clip, 0, static_cast<f_cnt_t>(clip->sample().sampleSize()), window);
+		!refusal.isEmpty())
+	{
+		return ControlResult::failure(ControlErrorKind::Refused, refusal);
+	}
 	return ControlResult::success({{QStringLiteral("clip"), clipId(ref.id)}, {QStringLiteral("frames"), static_cast<double>(clip->sample().sampleSize())}});
 }
 
@@ -125,6 +140,35 @@ ControlResult fadeCurve(const QJsonObject& args)
 	return ControlResult::success({{QStringLiteral("clip"), clipId(ref.id)}, {QStringLiteral("curve"), curve}});
 }
 
+/*! A bounded integer argument as this group's schema admits it: any whole number.
+ *  QJsonValue::toInt() answers its default - the value the clip already has - for a whole number
+ *  outside int's range, so a request of 3000000000 on a clip at 100% used to be a silent success
+ *  with nothing changed instead of clamping to 400 (BUG 9, new-p18-9). The request is read as the
+ *  double the wire carries and clamped there, so a value past either limit lands on the limit.
+ *  A NaN cannot pass the schema's integer check; if one reaches here it keeps the current value
+ *  rather than being cast (casting NaN to int is undefined). */
+int boundedInt(const QJsonObject& args, const QString& key, int fallback, int low, int high)
+{
+	const QJsonValue value = args.value(key);
+	const double requested = value.isDouble() ? value.toDouble() : static_cast<double>(fallback);
+	if (std::isnan(requested)) { return fallback; }
+	return static_cast<int>(std::clamp(requested, static_cast<double>(low), static_cast<double>(high)));
+}
+
+//! Write a speed envelope that differs from @a before: one Clip checkpoint (one honest undo step), the song marked
+//! modified. Split out of speed() so that function stays inside the complexity target (tests/complexity-gate.sh).
+void writeSpeedIfChanged(SampleClip* clip, const ClipEdits& before, const ClipEdits& after)
+{
+	if (after.speedFrom == before.speedFrom && after.speedTo == before.speedTo && after.speedInTicks == before.speedInTicks &&
+		after.speedOutTicks == before.speedOutTicks)
+	{
+		return;
+	}
+	clip->addJournalCheckPoint();
+	clip->setClipEdits(after);
+	Engine::getSong()->setModified();
+}
+
 //! ED-152 / ED-179: a sample clip's speed ramp and its tape-start and tape-stop speed fades.
 ControlResult speed(const QJsonObject& args)
 {
@@ -139,17 +183,23 @@ ControlResult speed(const QJsonObject& args)
 	}
 	const ClipEdits before = clip->clipEdits();
 	ClipEdits after = before;
-	after.speedFrom = std::clamp(args.value(QStringLiteral("from")).toInt(after.speedFrom), 25, 400);
-	after.speedTo = std::clamp(args.value(QStringLiteral("to")).toInt(args.contains(QStringLiteral("from")) ? after.speedFrom : after.speedTo), 25, 400);
-	after.speedInTicks = std::clamp(args.value(QStringLiteral("fade_in")).toInt(after.speedInTicks), 0, clip->length().getTicks());
-	after.speedOutTicks = std::clamp(args.value(QStringLiteral("fade_out")).toInt(after.speedOutTicks), 0, clip->length().getTicks());
-	if (after.speedFrom != before.speedFrom || after.speedTo != before.speedTo || after.speedInTicks != before.speedInTicks ||
-		after.speedOutTicks != before.speedOutTicks)
+	const tick_t length = clip->length().getTicks();
+	after.speedFrom = boundedInt(args, QStringLiteral("from"), after.speedFrom, 25, 400);
+	after.speedTo = boundedInt(args, QStringLiteral("to"), args.contains(QStringLiteral("from")) ? after.speedFrom : after.speedTo, 25, 400);
+	after.speedInTicks = boundedInt(args, QStringLiteral("fade_in"), after.speedInTicks, 0, length);
+	after.speedOutTicks = boundedInt(args, QStringLiteral("fade_out"), after.speedOutTicks, 0, length);
+	// The tape start and the tape stop are the clip's two speed ramps: each may be as long as the clip, but the pair
+	// has to fit inside it. Two ramps that overlap leave the clip no stretch playing at the speed asked for and make
+	// its envelope ambiguous - the refusal the gain fades make for the same shape (checkFadesFit), not a clamp (I4).
+	// A pair already stored by a project written before this check is left alone unless the caller sets a fade.
+	const bool setsFade = args.contains(QStringLiteral("fade_in")) || args.contains(QStringLiteral("fade_out"));
+	if (setsFade && static_cast<std::int64_t>(after.speedInTicks) + after.speedOutTicks > length)
 	{
-		clip->addJournalCheckPoint();
-		clip->setClipEdits(after);
-		Engine::getSong()->setModified();
+		return ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("fade_in (%1) + fade_out (%2) do not fit the clip's length (%3 ticks): the tape start and the "
+				"tape stop would overlap. Shorten them.").arg(after.speedInTicks).arg(after.speedOutTicks).arg(length));
 	}
+	writeSpeedIfChanged(clip, before, after);
 	return ControlResult::success({{QStringLiteral("clip"), clipId(ref.id)}, {QStringLiteral("from"), after.speedFrom}, {QStringLiteral("to"), after.speedTo},
 		{QStringLiteral("fade_in"), after.speedInTicks}, {QStringLiteral("fade_out"), after.speedOutTicks}});
 }
@@ -171,6 +221,9 @@ void registerSampleToolCommands(ControlRegistry& registry)
 	add(registry, "sample.make_unique", QStringLiteral("Give an audio clip its own copy of its source, so a later bake of a duplicate "
 		"that shares it cannot change this one. One undo step (Clip checkpoint)."), clip, true, makeUnique);
 	QJsonObject speedArgs = clip;
+	// Unbounded on purpose (the landing port 2aaec3d3f6): the handler's boundedInt
+	// clamp is the single conversion point, so a representable value past the
+	// percent/fade limits clamps exactly as it always did.
 	for (const char* key : {"from", "to", "fade_in", "fade_out"}) { speedArgs.insert(QLatin1String(key), integerProperty()); }
 	add(registry, "clip.speed", QStringLiteral("An audio clip's speed, the pitch going with it (a tape): it ramps from 'from' to 'to' "
 		"percent (25..400; 'to' follows 'from' when only 'from' is given - a fixed varispeed) across the clip, rises from "

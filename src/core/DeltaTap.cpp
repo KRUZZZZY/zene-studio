@@ -44,11 +44,11 @@ void DeltaTap::setEnabled(bool on, f_cnt_t frames)
 		return;
 	}
 	// A larger scratch: allocated while the audio thread is held off, so it never sees it move.
+	// The guard is released on every exit, including the growth throwing (length_error, bad_alloc).
 	AudioEngine* engine = Engine::audioEngine();
-	engine->requestChangeInModel();
+	const auto guard = engine->requestChangesGuard();
 	m_dry.assign(needed, 0.f);
 	m_on.store(true, std::memory_order_release);
-	engine->doneChangeInModel();
 }
 
 bool DeltaTap::process(Effect& effect, AudioBus& bus) noexcept
@@ -57,12 +57,19 @@ bool DeltaTap::process(Effect& effect, AudioBus& bus) noexcept
 	if (!enabled() || count > m_dry.size()) { return effect.processAudioBuffer(bus); }
 	float* samples = bus[0];
 	std::copy(samples, samples + count, m_dry.begin());
-	const bool more = effect.processAudioBuffer(bus);
-	for (std::size_t i = 0; i < count; ++i) { samples[i] -= m_dry[i]; }
-	// The delta of a silent output is the inverted input: never flagged quiet.
-	bus.quietChannels().set(0, false);
-	bus.quietChannels().set(1, false);
-	return more;
+	const bool effectMore = effect.processAudioBuffer(bus);
+	// The caller keeps running the chain on what is handed on, so the answer must describe the delta:
+	// an effect that outputs silence and says "stop" still leaves the inverted input audible.
+	bool audible = false;
+	for (std::size_t i = 0; i < count; ++i)
+	{
+		const float delta = samples[i] - m_dry[i];
+		samples[i] = delta;
+		audible |= (delta != 0.f);
+	}
+	// Measure the delta even when an effect's output-port map does not select this first bus pair.
+	bus.updateAll();
+	return effectMore || audible;
 }
 
 bool DeltaTap::process(Effect& effect, AudioBuffer& buffer) noexcept
@@ -73,15 +80,19 @@ bool DeltaTap::process(Effect& effect, AudioBuffer& buffer) noexcept
 	float* right = buffer.buffer(1).data();
 	std::copy(left, left + frames, m_dry.begin());
 	std::copy(right, right + frames, m_dry.begin() + static_cast<std::ptrdiff_t>(frames));
-	const bool more = effect.processAudioBuffer(buffer);
+	const bool effectMore = effect.processAudioBuffer(buffer);
+	bool audible = false;  // see the bus overload: the result describes the delta handed on
 	for (std::size_t i = 0; i < frames; ++i)
 	{
-		left[i] -= m_dry[i];
-		right[i] -= m_dry[frames + i];
+		const float deltaLeft = left[i] - m_dry[i];
+		const float deltaRight = right[i] - m_dry[frames + i];
+		left[i] = deltaLeft;
+		right[i] = deltaRight;
+		audible |= (deltaLeft != 0.f) || (deltaRight != 0.f);
 	}
-	buffer.assumeNonSilent(0);
-	buffer.assumeNonSilent(1);
-	return more;
+	// Measured like the output: with silence tracking off this assumes non-silence, as before.
+	buffer.updateSilenceFlags(0b11);
+	return effectMore || audible;
 }
 
 } // namespace lmms

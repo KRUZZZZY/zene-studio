@@ -31,6 +31,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <thread>
 #include <vector>
@@ -42,11 +43,14 @@
 #include <QJsonObject>
 #include <QPointer>
 #include <QSignalSpy>
+#include <QTemporaryDir>
 
 #include "AudioEngine.h"
 #include "ControlEdit.h"
+#include "ControlCompSupport.h"
 #include "ControlRegistry.h"
 #include "ProjectJournal.h"
+#include "RecordOptions.h"
 #include "RealtimeScope.h"
 #include "Engine.h"
 #include "SampleClip.h"
@@ -54,9 +58,11 @@
 #include "SampleFrameRingBuffer.h"
 #include "SampleRecordAccumulator.h"
 #include "SampleBuffer.h"
+#include "SamplePlayHandle.h"
 #include "SampleRecordHandle.h"
 #include "SampleTrack.h"
 #include "Song.h"
+#include "SampleWindow.h"
 #include "TakeLane.h"
 #include "TimePos.h"
 #include "Track.h"
@@ -85,6 +91,18 @@ SampleFrame frameAt(std::uint64_t index)
 }
 
 qulonglong asNumber(std::size_t value) { return static_cast<qulonglong>(value); }
+
+//! The SamplePlayHandles the engine holds for @a track right now.
+std::vector<lmms::SamplePlayHandle*> sampleHandlesOf(lmms::SampleTrack* track)
+{
+	std::vector<lmms::SamplePlayHandle*> handles;
+	for (lmms::PlayHandle* handle : lmms::Engine::audioEngine()->playHandles())
+	{
+		auto* sample = dynamic_cast<lmms::SamplePlayHandle*>(handle);
+		if (sample != nullptr && sample->isFromTrack(track)) { handles.push_back(sample); }
+	}
+	return handles;
+}
 
 } // namespace
 
@@ -124,6 +142,113 @@ private:
 			engine->renderNextPeriod();
 			handle->play(emptyBuffer);
 		}
+	}
+
+	// ---- Q050-094: the record mode applied to an audio pass ------------------------------------------
+	//! Frames of earlier audio the clip holds: longer than a pass, so a Replace shows as a shorter buffer.
+	static constexpr std::size_t EarlierFrames = 20000;
+
+	struct ArmedClip
+	{
+		lmms::SampleTrack* track = nullptr;
+		lmms::SampleClip* clip = nullptr;
+		int trackId = 0;
+	};
+
+	//! A track with one clip armed to record; with \a earlier it already holds EarlierFrames frames of that level.
+	ArmedClip armedClip(bool hasEarlier, float earlier = 0.25f)
+	{
+		auto* song = lmms::Engine::getSong();
+		song->stop();
+		ArmedClip armed;
+		armed.track = new lmms::SampleTrack(song);
+		armed.trackId = armed.track->id();
+		armed.clip = dynamic_cast<lmms::SampleClip*>(armed.track->createClip(lmms::TimePos(0)));
+		if (hasEarlier)
+		{
+			std::vector<SampleFrame> old(EarlierFrames, SampleFrame(earlier, earlier));
+			armed.clip->setSampleBuffer(std::make_shared<lmms::SampleBuffer>(old.data(), old.size(),
+				static_cast<int>(lmms::Engine::audioEngine()->outputSampleRate())));
+		}
+		armed.clip->changeLength(lmms::TimePos(song->ticksPerBar()));
+		armed.clip->setAutoResize(false);
+		armed.clip->setRecord(true);
+		return armed;
+	}
+
+	//! One recording pass of constant \a level into the armed clip, ended by Stop and installed.
+	void recordPass(lmms::SampleClip* clip, float level)
+	{
+		auto* song = lmms::Engine::getSong();
+		song->playAndRecord();
+		driveRecordPeriods(30, level);
+		song->stop();
+		QTRY_VERIFY2_WITH_TIMEOUT(!clip->isRecord(), "the pass did not end", 3000);
+		QTest::qWait(50);
+	}
+
+	//! Three loop passes on \a clip (armed, one bar long): the first two loop wraps end passes 1 and 2, the stop ends pass 3.
+	void recordThreeLoopPasses(lmms::SampleClip* clip)
+	{
+		auto* song = lmms::Engine::getSong();
+		song->playAndRecord();
+		driveRecordPeriods(30, 0.05f);
+		clip->playbackPositionChanged();  // loop wrap 1 ends pass 1
+		QTest::qWait(50);
+		driveRecordPeriods(30, 0.1f);
+		clip->playbackPositionChanged();  // loop wrap 2 ends pass 2
+		QTest::qWait(50);
+		driveRecordPeriods(30, 0.2f);
+		song->stop();                     // pass 3 ends with the stop
+		QTRY_VERIFY_WITH_TIMEOUT(!clip->isRecord(), 3000);
+	}
+
+	//! comp.get_state of \a track; empty when the command fails.
+	static QJsonObject compStateOf(lmms::SampleTrack* track)
+	{
+		const auto state = lmms::ControlRegistry::instance()->invoke(QStringLiteral("comp.get_state"),
+			{{QStringLiteral("track"), lmms::control::trackIdOf(track)}});
+		return state.ok ? state.result : QJsonObject();
+	}
+
+	//! The 'audible' flags of \a track's takes in take-group order, as comp.get_state reports them.
+	static std::vector<bool> audibleFlags(lmms::SampleTrack* track)
+	{
+		std::vector<bool> flags;
+		for (const QJsonValue& group : compStateOf(track).value(QStringLiteral("take_groups")).toArray())
+		{
+			for (const QJsonValue& take : group.toObject().value(QStringLiteral("takes")).toArray())
+			{
+				flags.push_back(take.toObject().value(QStringLiteral("audible")).toBool());
+			}
+		}
+		return flags;
+	}
+
+	//! The clips of \a track other than \a shell, in track order.
+	static std::vector<lmms::SampleClip*> others(lmms::Track* track, const lmms::Clip* shell)
+	{
+		std::vector<lmms::SampleClip*> out;
+		for (lmms::Clip* c : track->getClips())
+		{
+			if (c != shell) { if (auto* sc = dynamic_cast<lmms::SampleClip*>(c)) { out.push_back(sc); } }
+		}
+		return out;
+	}
+
+	static lmms::SampleTrack* trackById(int id)
+	{
+		for (lmms::Track* t : lmms::Engine::getSong()->tracks()) { if (t->id() == id) { return dynamic_cast<lmms::SampleTrack*>(t); } }
+		return nullptr;
+	}
+
+	//! Highest and lowest left sample of \a clip's buffer.
+	static std::pair<float, float> extremes(lmms::SampleClip& clip)
+	{
+		float high = -2.f, low = 2.f;
+		const auto* data = clip.sample().buffer()->data();
+		for (std::size_t i = 0; i < clip.sample().sampleSize(); ++i) { high = std::max(high, data[i].left()); low = std::min(low, data[i].left()); }
+		return {high, low};
 	}
 
 private slots:
@@ -179,6 +304,29 @@ private slots:
 		QCOMPARE(asNumber(ring.writeBlock(block.data(), block.size())), asNumber(capacity));
 	}
 
+	//! The consumer half of the null contract: read() refuses a null destination
+	//! with 0 and leaves the staged frames in the ring, as writeBlock() refuses a
+	//! null source. Reading zero frames stays a no-op.
+	void ringBufferReadRefusesNullDestination()
+	{
+		SampleFrameRingBuffer ring{16};
+		const SampleFrame frame = frameAt(7);
+		QCOMPARE(asNumber(ring.writeBlock(&frame, 1)), asNumber(1));
+
+		QCOMPARE(asNumber(ring.read(nullptr, 0)), asNumber(0));
+		QCOMPARE(asNumber(ring.read(nullptr, 1)), asNumber(0));
+		QCOMPARE(asNumber(ring.available()), asNumber(1));
+
+		SampleFrame out;
+		QCOMPARE(asNumber(ring.read(&out, 1)), asNumber(1));
+		QCOMPARE(out.left(), frame.left());
+		QCOMPARE(out.right(), frame.right());
+		QCOMPARE(asNumber(ring.available()), asNumber(0));
+
+		// Empty ring: a null destination is still refused, and nothing is read.
+		QCOMPARE(asNumber(ring.read(nullptr, 1)), asNumber(0));
+	}
+
 	//! The producer/consumer contract pushInputFrames()/drainInputStage() rely on.
 	void ringBufferIsSpscUnderConcurrency()
 	{
@@ -222,6 +370,43 @@ private slots:
 			QVERIFY2(out[i].left() == testValue(i),
 				qPrintable(QString("frame %1 out of order after the SPSC handoff").arg(i)));
 		}
+	}
+
+	//! read() treats a null destination the way writeBlock() treats a null
+	//! source: nothing is written and nothing is consumed. Before the guard,
+	//! read(nullptr, n) dereferenced the null pointer whenever frames were
+	//! queued.
+	void ringBufferReadRejectsNullDestination()
+	{
+		constexpr std::size_t capacity = 64;
+		constexpr std::size_t queued = 8;
+		SampleFrameRingBuffer ring{capacity};
+
+		std::vector<SampleFrame> block;
+		for (std::size_t i = 0; i < queued; ++i) { block.push_back(frameAt(i)); }
+		QCOMPARE(asNumber(ring.writeBlock(block.data(), block.size())), asNumber(queued));
+
+		// Nothing requested, nothing copied: a no-op with or without data queued.
+		QCOMPARE(asNumber(ring.read(nullptr, 0)), asNumber(0));
+		QCOMPARE(asNumber(ring.available()), asNumber(queued));
+
+		// A read into no destination is refused, and the frames stay queued
+		// for a later read that has somewhere to put them.
+		QCOMPARE(asNumber(ring.read(nullptr, 1)), asNumber(0));
+		QCOMPARE(asNumber(ring.read(nullptr, queued)), asNumber(0));
+		QCOMPARE(asNumber(ring.available()), asNumber(queued));
+
+		std::vector<SampleFrame> out(queued);
+		QCOMPARE(asNumber(ring.read(out.data(), out.size())), asNumber(queued));
+		for (std::size_t i = 0; i < queued; ++i)
+		{
+			QCOMPARE(out[i].left(), block[i].left());
+			QCOMPARE(out[i].right(), block[i].right());
+		}
+		QCOMPARE(asNumber(ring.available()), asNumber(0));
+
+		// Empty ring, null destination: still zero, still no dereference.
+		QCOMPARE(asNumber(ring.read(nullptr, 1)), asNumber(0));
 	}
 
 	// -----------------------------------------------------------------------
@@ -748,25 +933,84 @@ private slots:
 		QVERIFY2(installed, "the claimed take that exceeded the 256-slot queue was lost");
 	}
 
-	//! A pass that starts more clips than the per-pass cap defers the rest, and counts them.
-	void clipStartsBeyondThePerPassCapAreDeferredAndCounted()
+	//! new-p12-218: the scheduling storage in SampleTrack::play is a BATCH, not a cap. A pass that
+	//! starts more clips than one batch starts them all, each from the position the pass entered, so
+	//! none loses its opening frames to a retry on a later pass.
+	void clipStartsBeyondOneBatchAllStartInTheSamePass()
 	{
 		auto* song = lmms::Engine::getSong();
 		song->stop();
-		auto* track = new lmms::SampleTrack(song);
+		// Owned: an early return on a failed check still deletes the track and its handles.
+		const auto owned = std::make_unique<lmms::SampleTrack>(song);
+		auto* track = owned.get();
 		const auto before = lmms::SampleTrack::deferredClipStarts();
-		std::vector<lmms::SampleFrame> sample(100, lmms::SampleFrame(0.25f, 0.25f));
-		for (int i = 0; i < 65; ++i)
+		const int rate = static_cast<int>(lmms::Engine::audioEngine()->outputSampleRate());
+		// Half a second of audio, so the handles outlast the single period this test renders.
+		std::vector<lmms::SampleFrame> sample(static_cast<std::size_t>(rate) / 2, lmms::SampleFrame(0.25f, 0.25f));
+		std::vector<lmms::SampleClip*> clips;
+		for (int i = 0; i < 65; ++i)  // one clip past the 64-clip scheduling batch
 		{
 			auto* clip = dynamic_cast<lmms::SampleClip*>(track->createClip(lmms::TimePos(0)));
-			clip->setSampleBuffer(std::make_shared<lmms::SampleBuffer>(sample.data(), sample.size(),
-				static_cast<int>(lmms::Engine::audioEngine()->outputSampleRate())));
+			QVERIFY(clip != nullptr);
+			clip->setSampleBuffer(std::make_shared<lmms::SampleBuffer>(sample.data(), sample.size(), rate));
 			clip->changeLength(lmms::TimePos(song->ticksPerBar()));
+			clips.push_back(clip);
 		}
 		track->play(lmms::TimePos(0), lmms::Engine::audioEngine()->framesPerPeriod(), 0, -1);
-		QCOMPARE(static_cast<qulonglong>(lmms::SampleTrack::deferredClipStarts() - before), static_cast<qulonglong>(1));
-		lmms::Engine::audioEngine()->clear();
-		delete track;
+
+		QCOMPARE(static_cast<qulonglong>(lmms::SampleTrack::deferredClipStarts() - before), static_cast<qulonglong>(0));
+		for (std::size_t i = 0; i < clips.size(); ++i)
+		{
+			QVERIFY2(clips[i]->isPlaying(), qPrintable(QStringLiteral(
+				"clip %1 was deferred past the pass that entered its span").arg(i)));
+		}
+
+		// The engine holds one handle per clip, each rendering the clip's whole window.
+		lmms::Engine::audioEngine()->renderNextPeriod();
+		const auto handles = sampleHandlesOf(track);
+		QVERIFY2(handles.size() == clips.size(), qPrintable(QStringLiteral(
+			"%1 handles were scheduled for %2 clips started in one pass")
+			.arg(static_cast<qulonglong>(handles.size())).arg(static_cast<qulonglong>(clips.size()))));
+		const f_cnt_t whole = handles.front()->totalFrames();
+		QVERIFY2(whole > 0, "the scheduled handles render nothing");
+		for (const auto* handle : handles) { QCOMPARE(handle->totalFrames(), whole); }
+
+		// The next pass starts none of them again: no clip loses its opening frames to a retry.
+		track->play(lmms::TimePos(1), lmms::Engine::audioEngine()->framesPerPeriod(), 0, -1);
+		QCOMPARE(static_cast<qulonglong>(lmms::SampleTrack::deferredClipStarts() - before), static_cast<qulonglong>(0));
+		lmms::Engine::audioEngine()->renderNextPeriod();
+		QCOMPARE(static_cast<qulonglong>(sampleHandlesOf(track).size()),
+			static_cast<qulonglong>(clips.size()));
+	}
+
+	//! new-p12-218: a clip whose span is shorter than the gap between two scheduling passes still
+	//! plays. Deferring its start to the next pass misses it entirely.
+	void shortClipBeyondOneBatchIsNotMissed()
+	{
+		auto* song = lmms::Engine::getSong();
+		song->stop();
+		const auto owned = std::make_unique<lmms::SampleTrack>(song);
+		auto* track = owned.get();
+		const auto before = lmms::SampleTrack::deferredClipStarts();
+		const int rate = static_cast<int>(lmms::Engine::audioEngine()->outputSampleRate());
+		std::vector<lmms::SampleFrame> sample(100, lmms::SampleFrame(0.25f, 0.25f));
+		lmms::SampleClip* shortClip = nullptr;
+		for (int i = 0; i < 65; ++i)  // the short clip is the 65th: past the 64-clip batch
+		{
+			auto* clip = dynamic_cast<lmms::SampleClip*>(track->createClip(lmms::TimePos(0)));
+			QVERIFY(clip != nullptr);
+			clip->setSampleBuffer(std::make_shared<lmms::SampleBuffer>(sample.data(), sample.size(), rate));
+			clip->changeLength(lmms::TimePos(i == 64 ? 1 : song->ticksPerBar()));
+			if (i == 64) { shortClip = clip; }
+		}
+		QVERIFY(shortClip != nullptr);
+		track->play(lmms::TimePos(0), lmms::Engine::audioEngine()->framesPerPeriod(), 0, -1);
+		QVERIFY2(shortClip->isPlaying(),
+			"the clip shorter than one scheduling step was deferred past its own span");
+		QCOMPARE(static_cast<qulonglong>(lmms::SampleTrack::deferredClipStarts() - before), static_cast<qulonglong>(0));
+		// The next pass is already past that span: a deferred start here never happens.
+		track->play(lmms::TimePos(1), lmms::Engine::audioEngine()->framesPerPeriod(), 0, -1);
+		QVERIFY(!shortClip->isPlaying());
 	}
 
 	//! The scheduling pass uses bounded inline storage even when a clip starts but is muted.
@@ -1066,6 +1310,7 @@ private slots:
 	//! Three loop passes make three takes; the newest lane is active, and Play all takes sums them.
 	void onlyTheNewestLoopPassIsAudible()
 	{
+		lmms::recordoptions::setOptions({0, 0, lmms::recordoptions::Mode::Replace});
 		auto* song = lmms::Engine::getSong();
 		song->stop();
 		auto* track = new lmms::SampleTrack(song);
@@ -1075,16 +1320,7 @@ private slots:
 		clip->setAutoResize(false);
 		clip->setRecord(true);
 
-		song->playAndRecord();
-		driveRecordPeriods(30, 0.05f);
-		clip->playbackPositionChanged();  // loop wrap 1 ends pass 1
-		QTest::qWait(50);
-		driveRecordPeriods(30, 0.1f);
-		clip->playbackPositionChanged();  // loop wrap 2 ends pass 2
-		QTest::qWait(50);
-		driveRecordPeriods(30, 0.2f);
-		song->stop();                     // pass 3 ends with the stop
-		QTRY_VERIFY_WITH_TIMEOUT(!clip->isRecord(), 3000);
+		recordThreeLoopPasses(clip);
 
 		QCOMPARE(track->takeLanes().laneCount(), 3);
 		std::vector<lmms::Clip*> takes;
@@ -1128,6 +1364,203 @@ private slots:
 		QVERIFY2(ratio > 1.6f && ratio < 1.9f,
 			qPrintable(QStringLiteral("the earlier passes did not sound in the unmuted render: ratio %1").arg(ratio)));
 		delete track;
+		lmms::recordoptions::setOptions({});
+	}
+
+	//! Loop passes are three take lanes in every record mode: none muted, the newest pass active, and comp.get_state
+	//! reports one take group of three takes.
+	void threeLoopPassesAreThreeTakesInEveryMode()
+	{
+		const lmms::recordoptions::Mode modes[] = {lmms::recordoptions::Mode::Overdub,
+			lmms::recordoptions::Mode::Replace, lmms::recordoptions::Mode::KeepHistory};
+		for (const lmms::recordoptions::Mode mode : modes)
+		{
+			lmms::recordoptions::setOptions({0, 0, mode});
+			ArmedClip armed = armedClip(false);
+			// A previous Overdub loop or an explicit track-wide setting must not make Replace or
+			// Keep History passes audible against the selected record mode.
+			if (mode != lmms::recordoptions::Mode::Overdub) { armed.track->takeLanes().setPlayAllTakes(true); }
+			recordThreeLoopPasses(armed.clip);
+			const int groupId = armed.clip->id();
+			QCOMPARE(armed.track->takeLanes().laneCount(), 3);
+			const std::vector<lmms::SampleClip*> takes = others(armed.track, armed.clip);
+			QCOMPARE(takes.size(), std::size_t{3});
+			for (lmms::SampleClip* take : takes)
+			{
+				QCOMPARE(take->takeGroupId(), groupId);
+				QVERIFY(!take->isMuted());
+			}
+			const int newest = takes.back()->laneIndex();
+			QCOMPARE(armed.track->takeLanes().activeTakeLane(groupId), newest);
+
+			const QJsonObject state = compStateOf(armed.track);
+			QCOMPARE(state.value(QStringLiteral("lane_count")).toInt(), 3);
+			// The top-level take_count also counts the shell clip: a clip with no take
+			// group has the default laneIndex 0, so lane 0 counts it. The three-take proof
+			// is lane_count == 3 plus the take_groups[0].takes size check below.
+			const QJsonArray groups = state.value(QStringLiteral("take_groups")).toArray();
+			QCOMPARE(static_cast<int>(groups.size()), 1);
+			const QJsonObject group = groups.at(0).toObject();
+			QCOMPARE(static_cast<int>(group.value(QStringLiteral("takes")).toArray().size()), 3);
+			QCOMPARE(group.value(QStringLiteral("active_lane")).toInt(), newest);
+			const bool overdub = mode == lmms::recordoptions::Mode::Overdub;
+			const char* modeName = overdub ? "Overdub" : (mode == lmms::recordoptions::Mode::Replace ? "Replace" : "Keep History");
+			const std::vector<bool> expectedAudible = overdub ? std::vector<bool>{true, true, true} : std::vector<bool>{false, false, true};
+			QVERIFY2(audibleFlags(armed.track) == expectedAudible,
+				qPrintable(QStringLiteral("%1: wrong audible flags for the loop passes").arg(modeName)));
+			QVERIFY2(state.value(QStringLiteral("play_all_takes")).toBool() == overdub,
+				qPrintable(QStringLiteral("%1: play_all_takes is not %2").arg(modeName).arg(overdub ? "on" : "off")));
+			lmms::recordoptions::setOptions({});
+			delete armed.track;
+		}
+	}
+
+	//! The record mode decides what plays: Overdub keeps every loop pass audible (Play all takes on); Replace and
+	//! Keep History keep only the newest audible. The Overdub render sums the passes, Replace plays the newest one.
+	void theRecordModeDecidesWhetherEarlierLoopPassesAreMuted()
+	{
+		auto* song = lmms::Engine::getSong();
+		auto* engine = lmms::Engine::audioEngine();
+		const auto peak = [&] {
+			float p = 0.0f;
+			song->playSong();
+			for (int i = 0; i < 10; ++i)  // skip the round trip, then measure
+			{
+				const auto out = engine->renderNextPeriod();
+				if (i < 3) { continue; }
+				for (const auto& f : out) { p = std::max(p, std::abs(f.left())); }
+			}
+			song->stop();
+			return p;
+		};
+		const std::vector<bool> newestOnly{false, false, true};
+		const std::vector<bool> allAudible{true, true, true};
+
+		lmms::recordoptions::setOptions({0, 0, lmms::recordoptions::Mode::Replace});
+		ArmedClip replace = armedClip(false);
+		recordThreeLoopPasses(replace.clip);
+		QVERIFY(!compStateOf(replace.track).value(QStringLiteral("play_all_takes")).toBool());
+		QVERIFY2(audibleFlags(replace.track) == newestOnly, "Replace: an earlier pass is audible");
+		const float replacePeak = peak();
+		QVERIFY2(replacePeak > 0.0f, "the Replace take was silent");
+		lmms::recordoptions::setOptions({});
+		delete replace.track;
+
+		lmms::recordoptions::setOptions({0, 0, lmms::recordoptions::Mode::KeepHistory});
+		ArmedClip kept = armedClip(false);
+		recordThreeLoopPasses(kept.clip);
+		QVERIFY(!compStateOf(kept.track).value(QStringLiteral("play_all_takes")).toBool());
+		QVERIFY2(audibleFlags(kept.track) == newestOnly, "Keep History: an earlier pass is audible");
+		lmms::recordoptions::setOptions({});
+		delete kept.track;
+
+		lmms::recordoptions::setOptions({0, 0, lmms::recordoptions::Mode::Overdub});
+		ArmedClip overdub = armedClip(false);
+		recordThreeLoopPasses(overdub.clip);
+		QVERIFY(compStateOf(overdub.track).value(QStringLiteral("play_all_takes")).toBool());
+		QVERIFY2(audibleFlags(overdub.track) == allAudible, "Overdub: an earlier pass is silent");
+		const float overdubPeak = peak();
+		lmms::recordoptions::setOptions({});
+		delete overdub.track;
+		QVERIFY2(overdubPeak >= 1.6f * replacePeak,
+			qPrintable(QStringLiteral("Overdub peak %1 is not 1.6x the Replace peak %2").arg(overdubPeak).arg(replacePeak)));
+	}
+
+	//! Overdub and Replace loop passes are in the project: after save and reopen the lanes, the active take, Play
+	//! all takes and the audible flags are the same.
+	void loopPassLanesAndModeStateSurviveSaveAndReload()
+	{
+		const lmms::recordoptions::Mode modes[] = {lmms::recordoptions::Mode::Overdub,
+			lmms::recordoptions::Mode::Replace};
+		for (const lmms::recordoptions::Mode mode : modes)
+		{
+			lmms::recordoptions::setOptions({0, 0, mode});
+			ArmedClip armed = armedClip(false);
+			recordThreeLoopPasses(armed.clip);
+			const int groupId = armed.clip->id();
+			const int active = armed.track->takeLanes().activeTakeLane(groupId);
+			const bool playAll = armed.track->takeLanes().playAllTakes();
+			const std::vector<bool> audible = audibleFlags(armed.track);
+			QVERIFY(active >= 0);
+			QCOMPARE(audible.size(), std::size_t{3});
+			const bool overdub = mode == lmms::recordoptions::Mode::Overdub;
+			const char* modeName = overdub ? "Overdub" : "Replace";
+			const std::vector<bool> expectedAudible = overdub ? std::vector<bool>{true, true, true} : std::vector<bool>{false, false, true};
+			QVERIFY2(audible == expectedAudible,
+				qPrintable(QStringLiteral("%1: wrong audible flags before the save").arg(modeName)));
+			QVERIFY2(playAll == overdub,
+				qPrintable(QStringLiteral("%1: Play all takes is not %2 before the save").arg(modeName).arg(overdub ? "on" : "off")));
+
+			QTemporaryDir dir;
+			QVERIFY(dir.isValid());
+			const QString project = dir.filePath(QStringLiteral("loop-passes.mmp"));
+			auto* song = lmms::Engine::getSong();
+			QVERIFY2(song->saveProjectFile(project, false), "project save failed");
+			song->loadProject(project);
+
+			lmms::SampleTrack* reopened = trackById(armed.trackId);
+			QVERIFY2(reopened != nullptr, "reopen lost the track");
+			QCOMPARE(reopened->takeLanes().laneCount(), 3);
+			QCOMPARE(reopened->takeLanes().activeTakeLane(groupId), active);
+			QCOMPARE(reopened->takeLanes().playAllTakes(), playAll);
+			int inGroup = 0;
+			for (lmms::Clip* c : reopened->getClips())
+			{
+				auto* sc = dynamic_cast<lmms::SampleClip*>(c);
+				if (sc != nullptr && sc->takeGroupId() == groupId) { ++inGroup; }
+			}
+			QCOMPARE(inGroup, 3);
+			QVERIFY2(audibleFlags(reopened) == audible, "the audible flags changed over the reload");
+			lmms::recordoptions::setOptions({});
+			delete reopened;
+		}
+	}
+
+	//! All takes from an armed three-pass loop recording, including Play all takes, are restored by one undo step.
+	void loopPassRecordingAndModeStateAreOneUndoStep()
+	{
+		lmms::recordoptions::setOptions({0, 0, lmms::recordoptions::Mode::Overdub});
+		auto* song = lmms::Engine::getSong();
+		song->stop();
+		auto* track = new lmms::SampleTrack(song);
+		const int trackId = track->id();
+		auto* clip = dynamic_cast<lmms::SampleClip*>(track->createClip(lmms::TimePos(0)));
+		QVERIFY(clip != nullptr);
+		clip->changeLength(lmms::TimePos(song->ticksPerBar()));
+		clip->setAutoResize(false);
+
+		auto* journal = lmms::Engine::projectJournal();
+		const int depthBeforeArm = journal->undoDepth();
+		clip->setRecord(true);
+		QCOMPARE(journal->undoDepth(), depthBeforeArm + 1);
+
+		recordThreeLoopPasses(clip);
+		QCOMPARE(track->takeLanes().laneCount(), 3);
+		QVERIFY(track->takeLanes().playAllTakes());
+		QCOMPARE(journal->undoDepth(), depthBeforeArm + 1);
+		journal->undo();
+		QCOMPARE(journal->undoDepth(), depthBeforeArm);
+
+		lmms::SampleTrack* restored = trackById(trackId);
+		QVERIFY(restored != nullptr);
+		QCOMPARE(restored->takeLanes().laneCount(), 0);
+		QVERIFY(!restored->takeLanes().playAllTakes());
+		QCOMPARE(restored->getClips().size(), std::size_t{1});
+		lmms::recordoptions::setOptions({});
+		delete restored;
+	}
+
+	//! A plain recording (no loop pass) over an empty clip in Overdub is the clip's own content, as before: no
+	//! take lanes, and Play all takes stays off.
+	void aPlainRecordingInOverdubIsNotALoopPass()
+	{
+		lmms::recordoptions::setOptions({0, 0, lmms::recordoptions::Mode::Overdub});
+		ArmedClip armed = armedClip(false);
+		recordPass(armed.clip, 0.25f);
+		QCOMPARE(armed.track->takeLanes().laneCount(), 0);
+		QVERIFY(!armed.track->takeLanes().playAllTakes());
+		lmms::recordoptions::setOptions({});
+		delete armed.track;
 	}
 
 	//! The transport starts a pass on an armed clip whose takes are all in use: the pass is
@@ -1602,9 +2035,225 @@ private slots:
 		QTest::qWait(10);
 	}
 
+
+	// ---- Q050-094: Overdub, Replace and Keep History for an audio pass ---------------------------------
+	//! Overdub: the earlier audio stays, the pass is mixed into it (0.25 + 0.125 where both sound), and one
+	//! undo brings the clip back as it was.
+	void anOverdubPassIsMixedIntoTheEarlierAudio()
+	{
+		lmms::recordoptions::setOptions({0, 0, lmms::recordoptions::Mode::Overdub});
+		ArmedClip armed = armedClip(true);
+		recordPass(armed.clip, 0.125f);
+		QCOMPARE(armed.clip->sample().sampleSize(), EarlierFrames);  // the earlier audio's length
+		QCOMPARE(armed.track->takeLanes().laneCount(), 0);
+		const auto range = extremes(*armed.clip);
+		QVERIFY2(range.second >= 0.25f - 1e-6f, "the earlier audio was lost where the pass sounds");
+		QVERIFY2(std::abs(range.first - 0.375f) < 1e-6f, qPrintable(QStringLiteral("no frame holds earlier + pass: %1").arg(range.first)));
+
+		QVERIFY(lmms::ControlRegistry::instance()->invoke(QStringLiteral("control.undo"), {}).ok);
+		lmms::SampleTrack* restored = trackById(armed.trackId);
+		QVERIFY(restored != nullptr);
+		auto* back = dynamic_cast<lmms::SampleClip*>(restored->getClips().front());
+		QCOMPARE(back->sample().sampleSize(), EarlierFrames);
+		const auto undone = extremes(*back);
+		QVERIFY(std::abs(undone.first - 0.25f) < 1e-6f && std::abs(undone.second - 0.25f) < 1e-6f);  // exactly the earlier audio
+		delete restored;
+		lmms::recordoptions::setOptions({});
+	}
+
+	//! Replace: the pass is the clip's audio (shorter than the earlier audio, none of it left); undo restores it.
+	void aReplacePassReplacesTheEarlierAudio()
+	{
+		lmms::recordoptions::setOptions({0, 0, lmms::recordoptions::Mode::Replace});
+		ArmedClip armed = armedClip(true);
+		recordPass(armed.clip, 0.125f);
+		QVERIFY2(armed.clip->sample().sampleSize() < EarlierFrames, "the pass did not replace the earlier audio");
+		QVERIFY(armed.clip->sample().sampleSize() > 0);
+		QCOMPARE(armed.track->takeLanes().laneCount(), 0);
+		QVERIFY2(extremes(*armed.clip).first <= 0.125f + 1e-6f, "earlier audio is still in the clip");
+
+		QVERIFY(lmms::ControlRegistry::instance()->invoke(QStringLiteral("control.undo"), {}).ok);
+		lmms::SampleTrack* restored = trackById(armed.trackId);
+		QVERIFY(restored != nullptr);
+		auto* back = dynamic_cast<lmms::SampleClip*>(restored->getClips().front());
+		QCOMPARE(back->sample().sampleSize(), EarlierFrames);
+		QVERIFY(std::abs(extremes(*back).first - 0.25f) < 1e-6f);
+		delete restored;
+		lmms::recordoptions::setOptions({});
+	}
+
+	//! Keep History: the earlier audio and the pass are two take lanes of the clip's group, the pass is active,
+	//! the earlier one can be chosen again, and the next pass is active again; one undo restores the clip.
+	void aKeepHistoryPassKeepsTheEarlierAudioAsATakeLane()
+	{
+		lmms::recordoptions::setOptions({0, 0, lmms::recordoptions::Mode::KeepHistory});
+		ArmedClip armed = armedClip(true);
+		const int groupId = armed.clip->id();
+		recordPass(armed.clip, 0.125f);
+
+		QCOMPARE(armed.track->takeLanes().laneCount(), 2);
+		QCOMPARE(armed.clip->sample().sampleSize(), std::size_t{0});  // the shell the lanes hang from
+		QCOMPARE(armed.clip->length(), lmms::TimePos(lmms::Engine::getSong()->ticksPerBar()));  // and it keeps its length
+		const auto takes = others(armed.track, armed.clip);
+		QCOMPARE(takes.size(), std::size_t{2});
+		lmms::SampleClip* history = nullptr;
+		lmms::SampleClip* pass = nullptr;
+		for (auto* take : takes)
+		{
+			QCOMPARE(take->takeGroupId(), groupId);
+			QVERIFY(!take->isMuted());
+			(take->sample().sampleSize() == EarlierFrames ? history : pass) = take;
+		}
+		QVERIFY2(history != nullptr && pass != nullptr, "the earlier audio and the pass are not two separate takes");
+		QVERIFY(history->laneIndex() != pass->laneIndex());
+		QVERIFY(std::abs(extremes(*history).first - 0.25f) < 1e-6f && std::abs(extremes(*history).second - 0.25f) < 1e-6f);
+		QVERIFY(extremes(*pass).first <= 0.125f + 1e-6f);
+		QCOMPARE(armed.track->takeLanes().activeTakeLane(groupId), pass->laneIndex());  // the new pass is active
+
+		// The earlier audio is recoverable: choose its lane through the take-group command.
+		const auto chosen = lmms::ControlRegistry::instance()->invoke(QStringLiteral("comp.take_select"),
+			{{QStringLiteral("clip"), lmms::control::takeClipId(history)}, {QStringLiteral("lane"), history->laneIndex()}});
+		QVERIFY2(chosen.ok, qPrintable(chosen.errorMessage));
+		QCOMPARE(armed.track->takeLanes().activeTakeLane(groupId), history->laneIndex());
+
+		// Arm and record again: a third lane, active even though the user chose the earlier one.
+		armed.clip->setRecord(true);
+		recordPass(armed.clip, 0.0625f);
+		QCOMPARE(armed.track->takeLanes().laneCount(), 3);
+		QCOMPARE(armed.clip->sample().sampleSize(), std::size_t{0});
+		const auto all = others(armed.track, armed.clip);
+		QCOMPARE(all.size(), std::size_t{3});
+		int newest = -1;
+		for (auto* take : all) { newest = std::max(newest, take->laneIndex()); }
+		QCOMPARE(armed.track->takeLanes().activeTakeLane(groupId), newest);
+		delete armed.track;
+		lmms::recordoptions::setOptions({});
+	}
+
+	//! One undo takes a Keep History recording back to the clip as it was, and redo brings the lanes back.
+	void oneUndoRestoresTheClipAKeepHistoryPassSplit()
+	{
+		lmms::recordoptions::setOptions({0, 0, lmms::recordoptions::Mode::KeepHistory});
+		ArmedClip armed = armedClip(true);
+		recordPass(armed.clip, 0.125f);
+		QCOMPARE(armed.track->takeLanes().laneCount(), 2);
+
+		QVERIFY(lmms::ControlRegistry::instance()->invoke(QStringLiteral("control.undo"), {}).ok);
+		lmms::SampleTrack* restored = trackById(armed.trackId);
+		QVERIFY(restored != nullptr);
+		QCOMPARE(restored->takeLanes().laneCount(), 0);
+		QCOMPARE(restored->getClips().size(), 1);
+		auto* back = dynamic_cast<lmms::SampleClip*>(restored->getClips().front());
+		QCOMPARE(back->sample().sampleSize(), EarlierFrames);
+		QVERIFY(!back->isRecord());
+		QVERIFY(std::abs(extremes(*back).first - 0.25f) < 1e-6f);
+
+		QVERIFY(lmms::ControlRegistry::instance()->invoke(QStringLiteral("control.redo"), {}).ok);
+		restored = trackById(armed.trackId);
+		QVERIFY(restored != nullptr);
+		QCOMPARE(restored->takeLanes().laneCount(), 2);
+		delete restored;
+		lmms::recordoptions::setOptions({});
+	}
+
+	//! The kept lanes and the active take are in the project: save, reopen, and they are still two takes.
+	void keepHistoryLanesSurviveSaveAndReopen()
+	{
+		lmms::recordoptions::setOptions({0, 0, lmms::recordoptions::Mode::KeepHistory});
+		ArmedClip armed = armedClip(true);
+		const int groupId = armed.clip->id();
+		recordPass(armed.clip, 0.125f);
+		const int active = armed.track->takeLanes().activeTakeLane(groupId);
+		QVERIFY(active >= 0);
+
+		QCOMPARE(others(armed.track, armed.clip).size(), std::size_t{2});
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString project = dir.filePath(QStringLiteral("keep-history.mmp"));
+		auto* song = lmms::Engine::getSong();
+		QVERIFY2(song->saveProjectFile(project, false), "project save failed");
+		song->loadProject(project);
+
+		lmms::SampleTrack* reopened = trackById(armed.trackId);
+		QVERIFY2(reopened != nullptr, "reopen lost the track");
+		QCOMPARE(reopened->takeLanes().laneCount(), 2);
+		QCOMPARE(reopened->takeLanes().activeTakeLane(groupId), active);
+		std::size_t earlierFound = 0;
+		int inGroup = 0;
+		for (lmms::Clip* c : reopened->getClips())
+		{
+			auto* sc = dynamic_cast<lmms::SampleClip*>(c);
+			if (sc == nullptr || sc->takeGroupId() != groupId) { continue; }
+			++inGroup;
+			if (sc->sample().sampleSize() == EarlierFrames) { ++earlierFound; }
+		}
+		QCOMPARE(inGroup, 2);
+		QCOMPARE(earlierFound, std::size_t{1});  // the earlier audio is back, whole
+		lmms::recordoptions::setOptions({});
+	}
+
+	//! Overdub over a clip that does not play as recorded (here a trimmed one) cannot be mixed in place: the
+	//! clip is left exactly as it was and the pass sounds beside it as a clip of its own.
+	void anOverdubOverATrimmedClipAddsTheLayerWithoutTouchingIt()
+	{
+		lmms::recordoptions::setOptions({0, 0, lmms::recordoptions::Mode::Overdub});
+		ArmedClip armed = armedClip(true);
+		armed.clip->setSampleWindow(lmms::SampleWindow(10, 15000));
+		recordPass(armed.clip, 0.125f);
+		QCOMPARE(armed.clip->sample().sampleSize(), EarlierFrames);
+		QVERIFY(std::abs(extremes(*armed.clip).first - 0.25f) < 1e-6f);  // untouched
+		QCOMPARE(armed.track->takeLanes().laneCount(), 0);
+		const auto layers = others(armed.track, armed.clip);
+		QCOMPARE(layers.size(), std::size_t{1});
+		QVERIFY(layers.front()->sample().sampleSize() > 0);
+		QCOMPARE(layers.front()->takeGroupId(), 0);  // it always sounds, whatever take is active
+		QVERIFY(!layers.front()->isMuted());
+		delete armed.track;
+		lmms::recordoptions::setOptions({});
+	}
+
+	//! A pitched or gain-adjusted source is not a raw, sample-aligned mix target: keep it intact and add the pass as a layer.
+	void anOverdubOverAPitchedAndAmplifiedClipAddsTheLayerWithoutTouchingIt()
+	{
+		lmms::recordoptions::setOptions({0, 0, lmms::recordoptions::Mode::Overdub});
+		ArmedClip armed = armedClip(true);
+		const auto original = armed.clip->sample().buffer();
+		armed.clip->sample().setFrequency(880.0f);
+		armed.clip->sample().setAmplification(2.0f);
+		recordPass(armed.clip, 0.125f);
+
+		QVERIFY(armed.clip->sample().buffer() == original);
+		QCOMPARE(armed.clip->sample().frequency(), 880.0f);
+		QCOMPARE(armed.clip->sample().amplification(), 2.0f);
+		QVERIFY(std::abs(extremes(*armed.clip).first - 0.25f) < 1e-6f);
+		const auto layers = others(armed.track, armed.clip);
+		QCOMPARE(layers.size(), std::size_t{1});
+		QCOMPARE(layers.front()->sample().frequency(), 440.0f);
+		QCOMPARE(layers.front()->sample().amplification(), 1.0f);
+		QVERIFY(std::abs(extremes(*layers.front()).first - 0.125f) < 1e-6f);
+		delete armed.track;
+		lmms::recordoptions::setOptions({});
+	}
+
+	//! Keep History on a clip with no audio yet: the first pass is a lane too (every kept pass is one).
+	void aKeepHistoryPassOnAnEmptyClipIsALane()
+	{
+		lmms::recordoptions::setOptions({0, 0, lmms::recordoptions::Mode::KeepHistory});
+		ArmedClip armed = armedClip(false);
+		recordPass(armed.clip, 0.125f);
+		QCOMPARE(armed.track->takeLanes().laneCount(), 1);
+		QCOMPARE(armed.clip->sample().sampleSize(), std::size_t{0});
+		const auto takes = others(armed.track, armed.clip);
+		QCOMPARE(takes.size(), std::size_t{1});
+		QVERIFY(takes.front()->sample().sampleSize() > 0);
+		delete armed.track;
+		lmms::recordoptions::setOptions({});
+	}
+
 	//! clip.set_record has its own undo step (an action keyed by the clip's id): control.undo disarms the
-	//! clip it armed. (Its redo does not re-arm: the flag is not in the clip's serialised state - a known
-	//! limit, recorded in the report, and not asserted here.)
+	//! clip it armed, and control.redo re-arms it (cluster new-p14-238). The flag is not in the clip's
+	//! serialised state, so redo replays the arming action against the clip re-resolved by id; the
+	//! capture taken for the redo side must still hold the clip, or that re-resolution finds nothing.
 	void clipSetRecordIsUndoneAndRedoneByControl()
 	{
 		auto* song = lmms::Engine::getSong();
@@ -1635,10 +2284,50 @@ private slots:
 		QVERIFY2(undo.ok, qPrintable(undo.errorMessage));
 		QVERIFY2(!armedOf(), "control.undo did not disarm the clip that clip.set_record armed");
 
+		// Redo restores the armed state (cluster new-p14-238): the clip must still exist and be armed.
+		const auto redo = lmms::ControlRegistry::instance()->invoke(QStringLiteral("control.redo"), {});
+		QVERIFY2(redo.ok, qPrintable(redo.errorMessage));
+		QVERIFY2(armedOf(), "control.redo did not re-arm the clip that clip.set_record armed");
+
+		// A second undo disarms again: the redone step is one honest undo step.
+		const auto undoAgain = lmms::ControlRegistry::instance()->invoke(QStringLiteral("control.undo"), {});
+		QVERIFY2(undoAgain.ok, qPrintable(undoAgain.errorMessage));
+		QVERIFY2(!armedOf(), "a second control.undo did not disarm the clip that control.redo re-armed");
+
 		// Leave it disarmed for the next test.
 		QVERIFY(lmms::ControlRegistry::instance()->invoke(QStringLiteral("clip.set_record"),
 			{{QStringLiteral("clip"), id}, {QStringLiteral("record"), false}}).ok);
 		delete track;
+	}
+
+	//! new-p17-24: the route recorder's audio-thread entry allocates nothing.
+	//! The take path is allocated ONCE on the control thread at arm time; the
+	//! callback (processInputInterleaved) only demuxes into the ring.
+	void routeRecorderCallbackAllocatesNothing()
+	{
+		auto* engine = lmms::Engine::audioEngine();
+		QVERIFY(engine != nullptr);
+		auto& recorder = engine->recorder();
+		QTemporaryDir dir;
+		QVERIFY(dir.isValid());
+		const QString take = dir.filePath(QStringLiteral("route.wav"));
+		const int sampleRate = static_cast<int>(engine->baseSampleRate());
+		QVERIFY(recorder.armTrack(0, take.toStdString(), sampleRate, 0));
+		const int channels = recorder.inputChannelCapacity();
+		std::vector<sample_t> input(static_cast<std::size_t>(channels) * 128, 0.5f);
+
+		lmms::test::resetAllocationCount();
+		lmms::test::tlCountAllocations = true;
+		{
+			const lmms::RealtimeScope realtime;
+			for (int i = 0; i < 8; ++i)
+			{
+				recorder.processInputInterleaved(input.data(), channels, 128);
+			}
+		}
+		lmms::test::tlCountAllocations = false;
+		QCOMPARE(asNumber(lmms::test::tlAllocationCount), asNumber(0));
+		recorder.disarmAll();
 	}
 
 	//! The control id ("clip-N") of a clip.

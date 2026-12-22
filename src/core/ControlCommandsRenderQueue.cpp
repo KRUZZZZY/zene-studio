@@ -30,6 +30,8 @@
  *    library scan, stem separation and auto-mastering - and cancelling one from it.
  *  Output artefacts and session state, not project state: nothing is journalled. */
 
+#include <algorithm>
+
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
@@ -37,6 +39,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QSet>
+#include <QUuid>
 #include <QVector>
 
 #include "BounceInPlace.h"
@@ -49,6 +52,7 @@
 #include "Engine.h"
 #include "RenderQueue.h"
 #include "Song.h"
+#include "TaskCenter.h"
 
 namespace lmms
 {
@@ -68,7 +72,7 @@ QJsonObject jobJson(const RenderJob& job)
 {
 	QJsonArray targetIds;
 	for (const int id : job.targetIds) { targetIds.append(id); }
-	return {{QStringLiteral("job"), job.id}, {QStringLiteral("kind"), RenderQueue::kindName(job.kind)},
+	QJsonObject row{{QStringLiteral("job"), job.id}, {QStringLiteral("task"), QStringLiteral("render-%1").arg(job.id)}, {QStringLiteral("kind"), RenderQueue::kindName(job.kind)},
 		{QStringLiteral("state"), RenderQueue::stateName(job.state)}, {QStringLiteral("source"), job.source}, {QStringLiteral("out"), job.out},
 		{QStringLiteral("operation"), job.operation}, {QStringLiteral("target_ids"), targetIds},
 		{QStringLiteral("phase"), job.phase}, {QStringLiteral("progress"), job.progress},
@@ -76,6 +80,21 @@ QJsonObject jobJson(const RenderJob& job)
 		{QStringLiteral("queued_ms"), static_cast<double>(job.queuedMs)}, {QStringLiteral("started_ms"), static_cast<double>(job.startedMs)},
 		{QStringLiteral("finished_ms"), static_cast<double>(job.finishedMs)},
 		{QStringLiteral("report"), job.report}};
+	if (job.kind == RenderJob::Kind::Render)
+	{
+		controlInsertEncoderJson(&row, job.settings.options, job.format);
+		row.insert(QStringLiteral("loop_repeats"), job.settings.options.loopRepeats);
+		row.insert(QStringLiteral("as_loop"), job.settings.options.asLoop);
+	}
+	return row;
+}
+
+//! The arguments of render.queue_add that only a project render has.
+const QStringList& renderOptionKeys()
+{
+	static const QStringList keys{QStringLiteral("bit_rate"), QStringLiteral("compression_level"), QStringLiteral("loop_repeats"),
+		QStringLiteral("as_loop")};
+	return keys;
 }
 
 //! The project a render job reads: 'project' (absolute, existing) or a snapshot of the session now.
@@ -94,8 +113,9 @@ bool renderSource(const QJsonObject& args, RenderJob* job, ControlResult* error)
 		*error = ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("the session is empty: there is nothing to render"));
 		return false;
 	}
-	job->source = QDir::tempPath() + QStringLiteral("/zene-queue-%1-%2.mmp").arg(QCoreApplication::applicationPid())
-		.arg(QDateTime::currentMSecsSinceEpoch());
+	// Process id and clock alone are not unique: two jobs queued in the same millisecond would share one snapshot file.
+	job->source = QDir::tempPath() + QStringLiteral("/zene-queue-%1-%2-%3.mmp").arg(QCoreApplication::applicationPid())
+		.arg(RenderQueue::snapshotClockMs()).arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
 	job->ownsSource = true;
 	if (Engine::getSong()->saveProjectFile(job->source)) { return true; }
 	*error = ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("could not snapshot the session for the queue"));
@@ -128,23 +148,37 @@ ControlResult queued(const RenderJob& job, bool start)
 	return ControlResult::success(jobJson(*queue().job(id)));
 }
 
+//! The range a render job covers, or why it is none: refused here, not by the render child after the queue took it.
+QString readRange(const QJsonObject& args, RenderJob* job)
+{
+	const bool hasStart = args.contains(QStringLiteral("start_ticks"));
+	if (hasStart != args.contains(QStringLiteral("end_ticks"))) { return QStringLiteral("a range needs both start_ticks and end_ticks"); }
+	if (!hasStart) { return QString(); }
+	job->rangeBegin = args.value(QStringLiteral("start_ticks")).toInt();
+	job->rangeEnd = args.value(QStringLiteral("end_ticks")).toInt();
+	return job->rangeEnd > job->rangeBegin ? QString() : QStringLiteral("end_ticks must be after start_ticks");
+}
+
+//! The encoder and loop options a render job is queued with, or why its format cannot have them.
+QString readOptions(const QJsonObject& args, RenderJob* job)
+{
+	for (const QString& key : renderOptionKeys())
+	{
+		if (args.contains(key)) { job->options.insert(key, args.value(key)); }
+	}
+	ControlRenderOptions options;
+	return controlReadRenderOptions(job->options, job->format, &options);
+}
+
 ControlResult queueSessionRender(const QJsonObject& args)
 {
 	RenderJob job;
 	job.out = args.value(QStringLiteral("out")).toString();
 	job.format = args.value(QStringLiteral("format")).toString(QStringLiteral("wav"));
 	if (!QFileInfo(job.out).isAbsolute()) { return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("'out' must be absolute")); }
-	const bool hasStart = args.contains(QStringLiteral("start_ticks"));
-	if (hasStart != args.contains(QStringLiteral("end_ticks")))
-	{
-		return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("a range needs both start_ticks and end_ticks"));
-	}
-	job.rangeBegin = hasStart ? args.value(QStringLiteral("start_ticks")).toInt() : -1;
-	job.rangeEnd = hasStart ? args.value(QStringLiteral("end_ticks")).toInt() : -1;
-	if (hasStart && job.rangeEnd <= job.rangeBegin)  // refused here, not by the render child after the queue took it
-	{
-		return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("end_ticks must be after start_ticks"));
-	}
+	QString refused = readRange(args, &job);
+	if (refused.isEmpty()) { refused = readOptions(args, &job); }
+	if (!refused.isEmpty()) { return ControlResult::failure(ControlErrorKind::InvalidArgs, refused); }
 	ControlResult error;
 	if (!renderSource(args, &job, &error)) { return error; }
 	return queued(job, args.value(QStringLiteral("start")).toBool(true));
@@ -152,6 +186,13 @@ ControlResult queueSessionRender(const QJsonObject& args)
 
 ControlResult queueTrackBounceOutput(const QJsonObject& args)
 {
+	const bool hasOptions = std::any_of(renderOptionKeys().begin(), renderOptionKeys().end(),
+		[&args](const QString& key) { return args.contains(key); });
+	if (hasOptions)
+	{
+		return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("a track output bounce is a WAV of the track: %1 are "
+			"for a project render").arg(renderOptionKeys().join(QStringLiteral(", "))));
+	}
 	if (args.value(QStringLiteral("track")).toString().isEmpty()
 		|| !QFileInfo(args.value(QStringLiteral("out")).toString()).isAbsolute()
 		|| args.value(QStringLiteral("format")).toString(QStringLiteral("wav")) != QLatin1String("wav")
@@ -182,11 +223,18 @@ bool writableDepth(int bits, const QString& format)
 	return bits == 16 || bits == 24 || (bits == 32 && format == QLatin1String("wav"));
 }
 
-//! Each of @a files with the file it converts to in @a dir - all checked before any is queued: refused for a missing
-//! source, an output that is its own source, or two sources that would write one output.
+//! Each of @a files with the file it converts to in @a dir - all checked before any is queued: refused for an empty
+//! list (a conversion of nothing is not a conversion that succeeded), a missing source, an output that is its own
+//! source, or two sources that would write one output.
 bool convertTargets(const QJsonArray& files, const QString& dir, const QString& format, QVector<QPair<QString, QString>>* out,
 	ControlResult* error)
 {
+	if (files.isEmpty())
+	{
+		*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
+			QStringLiteral("'files' is empty: a batch conversion needs at least one file to convert"));
+		return false;
+	}
 	QSet<QString> outputs;
 	for (const QJsonValue& value : files)
 	{
@@ -293,6 +341,53 @@ void addStemTasks(QJsonArray* tasks)
 	}
 }
 
+//! The app.tasks id of a job only the task area knows: its prefix plus the TaskCenter id, or empty for other kinds.
+QString taskAreaId(const TaskInfo& info)
+{
+	if (info.kind == QLatin1String("plugin_scan")) { return QStringLiteral("plugin-scan-%1").arg(info.id); }
+	if (info.kind == QLatin1String("browser_peak")) { return QStringLiteral("peak-%1").arg(info.id); }
+	if (info.kind == QLatin1String("stem_prepare")) { return QStringLiteral("stem-prepare-%1").arg(info.id); }
+	if (info.kind == QLatin1String("model_download")) { return QStringLiteral("model-download-%1").arg(info.id); }
+	return QString();
+}
+
+/*! Q050-010: plug-in scans and browser peak reads keep their lifecycle in the task area, so their rows, ended ones
+ *  included, are read from it, and the row's id carries the same number task_id reports at the start. */
+void addTaskAreaTasks(QJsonArray* tasks)
+{
+	for (const TaskInfo& info : TaskCenter::instance().tasks())
+	{
+		const QString id = taskAreaId(info);
+		if (id.isEmpty()) { continue; }
+		QJsonObject row = task(id, info.kind, TaskCenter::stateName(info.state), info.title, std::max(info.progress, 0.0));
+		row.insert(QStringLiteral("status"), info.status);
+		tasks->append(row);
+	}
+}
+
+//! Whether a stem job was ever started: reading stem.job_status wakes the stem engine, far too much for listing nothing.
+bool anyStemTask()
+{
+	const std::vector<TaskInfo> all = TaskCenter::instance().tasks();
+	return std::any_of(all.begin(), all.end(), [](const TaskInfo& info) { return info.kind == QLatin1String("stem_split"); });
+}
+
+//! Cancels the plug-in scan or peak job @a id names, through the task area, which holds its one cancel function.
+ControlResult cancelTaskAreaTask(const QString& id)
+{
+	const QString number = id.mid(id.lastIndexOf(QLatin1Char('-')) + 1);
+	for (const TaskInfo& info : TaskCenter::instance().tasks())
+	{
+		if (taskAreaId(info) != id || QString::number(info.id) != number) { continue; }
+		if (!TaskCenter::instance().cancel(info.id))
+		{
+			return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("task '%1' already ended (%2)").arg(id, TaskCenter::stateName(info.state)));
+		}
+		return ControlResult::success({{QStringLiteral("cancelled"), id}});
+	}
+	return ControlResult::failure(ControlErrorKind::NotFound, QStringLiteral("no task '%1'").arg(id));
+}
+
 double renderTaskProgress(const RenderJob& job)
 {
 	if (job.state == RenderJob::State::Done) { return 1.0; }
@@ -312,7 +407,8 @@ ControlResult tasks(const QJsonObject& args)
 	const BrowserIndex::Status scan = BrowserIndex::instance().status();
 	if (scan.running) { all.append(task(QStringLiteral("library-scan"), QStringLiteral("library_scan"), QStringLiteral("running"),
 		QStringLiteral("%1 files scanned").arg(scan.scanned), 0.0)); }
-	addStemTasks(&all);
+	if (anyStemTask()) { addStemTasks(&all); }
+	addTaskAreaTasks(&all);
 	const QString mastering = ControlRegistry::instance()->invoke(QStringLiteral("mastering.get_state")).result.value(QStringLiteral("state")).toString();
 	if (mastering == QLatin1String("running")) { all.append(task(QStringLiteral("mastering"), QStringLiteral("mastering"), mastering, QStringLiteral("auto-master"), 0.0)); }
 	QJsonArray out;
@@ -337,10 +433,12 @@ ControlResult taskCancel(const QJsonObject& args)
 		BrowserIndex::instance().cancel();
 		return ControlResult::success({{QStringLiteral("cancelled"), id}});
 	}
-	if (id.startsWith(QStringLiteral("stem-")))
+	if (id.startsWith(QStringLiteral("stem-")) && !id.startsWith(QStringLiteral("stem-prepare-")))
 	{
 		return ControlRegistry::instance()->invoke(QStringLiteral("stem.job_cancel"), {{QStringLiteral("job_id"), id.mid(5).toInt()}});
 	}
+	if (id.startsWith(QStringLiteral("plugin-scan-")) || id.startsWith(QStringLiteral("peak-")) || id.startsWith(QStringLiteral("stem-prepare-"))
+		|| id.startsWith(QStringLiteral("model-download-"))) { return cancelTaskAreaTask(id); }
 	return ControlResult::failure(ControlErrorKind::Refused, QStringLiteral("'%1' cannot be cancelled from here").arg(id));
 }
 
@@ -355,16 +453,19 @@ void add(ControlRegistry& registry, const char* id, const QString& description, 
 void registerRenderQueueCommands(ControlRegistry& registry)
 {
 	const QJsonObject formats = enumProperty(controlRenderableFormats());
+	QJsonObject queueProperties{
+		{QStringLiteral("out"), stringProperty()}, {QStringLiteral("format"), formats}, {QStringLiteral("project"), stringProperty()},
+		{QStringLiteral("start_ticks"), tickProperty()}, {QStringLiteral("end_ticks"), tickProperty()}, {QStringLiteral("start"), booleanProperty()},
+		{QStringLiteral("operation"), enumProperty({QStringLiteral("bounce")})}, {QStringLiteral("track"), stringProperty()},
+		{QStringLiteral("loop_repeats"), controlLoopRepeatsProperty()}, {QStringLiteral("as_loop"), booleanProperty()}};
+	controlAddEncoderProperties(&queueProperties);
 	add(registry, "render.queue_add", QStringLiteral("Queue a render to 'out' (absolute) as 'format': of the session as it is NOW "
 		"(a snapshot is taken, so later edits do not change it), another project file ('project'), or one track as an output-only "
 		"bounce ('operation':'bounce' with 'track'). Project renders may cover one range ('start_ticks' and 'end_ticks' together) "
-		"with the export settings in force. Jobs run one after another in a child "
+		"with the export settings in force; 'bit_rate', 'compression_level', 'loop_repeats' and 'as_loop' are render.render's. Jobs run one after another in a child "
 		"process without holding this surface ('start' false queues it without starting the queue now - it runs when the queue next runs); render.queue_list follows them and each ends "
 		"with a report (bytes, sha256, time, loudness)."),
-		{{QStringLiteral("out"), stringProperty()}, {QStringLiteral("format"), formats}, {QStringLiteral("project"), stringProperty()},
-			{QStringLiteral("start_ticks"), tickProperty()}, {QStringLiteral("end_ticks"), tickProperty()}, {QStringLiteral("start"), booleanProperty()},
-			{QStringLiteral("operation"), enumProperty({QStringLiteral("bounce")})}, {QStringLiteral("track"), stringProperty()}},
-		{QStringLiteral("out")}, queueAdd);
+		queueProperties, {QStringLiteral("out")}, queueAdd);
 	add(registry, "render.convert", QStringLiteral("Batch conversion: queue every audio file of 'files' (absolute) to be written "
 		"into 'out_dir' as 'format' (wav or flac), at 'sample_rate' (left out: the file's own) and 'bit_depth' (16, 24 - the "
 		"default - or 32 float, wav only). Runs in the render queue, off the control thread, each with its report."),
@@ -383,10 +484,10 @@ void registerRenderQueueCommands(ControlRegistry& registry)
 		"report: bytes, sha256, seconds taken and the loudness meter's reading of the file (meter.measure_file's payload)."),
 		{{QStringLiteral("job"), integerProperty()}}, {QStringLiteral("job")}, queueReport);
 	add(registry, "app.tasks", QStringLiteral("Every background task in one list - render-queue jobs, the library scan, stem "
-		"separation jobs and auto-mastering - each with an id, kind, state, label and progress (0..1 where it is known); "
+		"separation jobs, plug-in scans, browser peak reads, stem model downloads and auto-mastering - each with an id, kind, state, label and progress (0..1 where it is known); "
 		"'active_only' keeps the queued and running ones."), {{QStringLiteral("active_only"), booleanProperty()}}, {}, tasks);
 	add(registry, "app.task_cancel", QStringLiteral("Cancel background task 'id' (as app.tasks lists it): a render-queue job, the "
-		"library scan or a stem separation job."), {{QStringLiteral("id"), stringProperty()}}, {QStringLiteral("id")}, taskCancel);
+		"library scan, a stem separation job, a plug-in scan, a browser peak read or a stem model download."), {{QStringLiteral("id"), stringProperty()}}, {QStringLiteral("id")}, taskCancel);
 	registerRenderBounceCommand(registry);
 }
 
@@ -402,7 +503,7 @@ void registerRenderBounceCommand(ControlRegistry& registry)
 		{QStringLiteral("track"), stringProperty()}, {QStringLiteral("out"), stringProperty()},
 		{QStringLiteral("start"), integerProperty()}, {QStringLiteral("end"), integerProperty()},
 		{QStringLiteral("mute_sources"), booleanProperty()}}, {QStringLiteral("operation")});
-	cmd.resultSchema = objectSchema({{QStringLiteral("job"), integerProperty()}, {QStringLiteral("kind"), stringProperty()},
+	cmd.resultSchema = objectSchema({{QStringLiteral("job"), integerProperty()}, {QStringLiteral("task"), stringProperty()}, {QStringLiteral("kind"), stringProperty()},
 		{QStringLiteral("operation"), stringProperty()}, {QStringLiteral("state"), stringProperty()}, {QStringLiteral("out"), stringProperty()}});
 	cmd.mutating = true;
 	cmd.handler = queueRenderBounce;

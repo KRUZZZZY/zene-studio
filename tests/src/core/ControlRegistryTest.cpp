@@ -26,6 +26,7 @@
 
 #include "lmmsconfig.h"
 #include "ControlRegistry.h"
+#include "ControlRegistryCommandCount.h"
 #ifdef ZENE_TELEMETRY_ENABLED
 #include "ConfigManager.h"
 #include <QJsonDocument>
@@ -144,6 +145,32 @@ private slots:
 			if (id == QLatin1String("control.ping")) { sawPing = true; }
 		}
 		QVERIFY(sawPing);
+	}
+
+	//! Q050-343: sample.generate's help names BOTH routes - the command surface an
+	//! agent uses and the sample track's More menu, where the same registered id is
+	//! offered as Insert Test Signal... - and rejects the stale "Socket-only / no
+	//! interface reaches this verb" claim the description carried while the menu
+	//! action already existed. A description is what `control.commands_list`, the
+	//! MCP tool text and the CommandForm's about line all show, so this is the one
+	//! place the route can drift.
+	void sampleGenerateHelpNamesItsTrackMenuRoute()
+	{
+		const ControlCommand* command =
+			ControlRegistry::instance()->command(QStringLiteral("sample.generate"));
+		QVERIFY(command != nullptr);
+		const QString help = command->description;
+		QVERIFY2(help.contains(QStringLiteral("Insert Test Signal...")) &&
+			help.contains(QStringLiteral("More")) && help.contains(QStringLiteral("sample track")),
+			qPrintable(QStringLiteral("sample.generate does not name its menu route: %1").arg(help)));
+		QVERIFY2(help.contains(QStringLiteral("control socket")) && help.contains(QStringLiteral("MCP")),
+			qPrintable(QStringLiteral("sample.generate dropped its command-surface route: %1").arg(help)));
+		QVERIFY2(!help.contains(QStringLiteral("Socket-only"), Qt::CaseInsensitive) &&
+			!help.contains(QStringLiteral("no interface reaches")),
+			qPrintable(QStringLiteral("sample.generate still denies an interface: %1").arg(help)));
+		QVERIFY2(help.contains(QStringLiteral("NEW audio clip")),
+			qPrintable(QStringLiteral("sample.generate stopped describing the generated clip: %1").arg(help)));
+		QCOMPARE(command->id, QStringLiteral("sample.generate"));  // the id the snapshot carries
 	}
 
 	//! An unknown command id is the typed not_found error, never an empty success.
@@ -640,15 +667,16 @@ private slots:
 		{
 			QVERIFY2(!id.startsWith(QStringLiteral("telemetry.")), qPrintable(id));
 		}
-		// 85 is the product surface this instance reports here (87 with the
-		// telemetry.* pair), plus the five synthetic commands the slots above
-		// declare. rack.* (#599) and transport.tempo_map_* (D11) are in the 85;
-		// script.set_memory_budget (CODE-6) is new.
-		//   + 7 (feature row 19, board task #651): the controller.* ids -
-		//   surface_state, soft_takeover, feedback, template_save,
-		//   template_list, template_apply, template_delete.
-		// MEASUREMENT, re-taken by the merge train: base 102 + sample 5 + livecode 3 + 3 feedback = 113, + 7 mts (#712) = 120; mismatch at tip = finding. LANE-LOCAL, board cards #709/#712: the merge tip must re-measure.
-		QCOMPARE(registry->commandCount(), 85 + 7 + 5 + 5 + 5 + 3 + 3 + 7);
+		// The count half of the contract, in the configuration that removes the
+		// group. The figure is the measurement recorded in
+		// ControlRegistryCommandCount.h (938 there, 940 with the client), and
+		// ControlRegistryCommandCountTest asserts the same number in the release
+		// configuration every lane builds - it used to be checked only here, in
+		// a configuration no gate builds, so the 0.5.0 command groups left it
+		// stale with nothing failing (cluster 4999).
+		// A mismatch at the tip is a finding: re-measure and update the numbers
+		// in that header, not the assertions.
+		QCOMPARE(registry->commandCount(), kTelemetryOffCommandCount);
 	}
 #endif
 };

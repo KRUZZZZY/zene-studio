@@ -119,3 +119,32 @@ device). `ControlMixingRouting` drives it over the socket; its first run caught 
 `window.phase_scope` call re-pointed the tap and so reset its count to 0 (EXIT=8) - fixed by keeping the
 tap when the same channel is asked for again (green, EXIT=0).
 
+
+## One read for a front end's frame: `mixer.meters` (Q050-519)
+
+A front end in another process (the Rune UI) draws every strip's meters and the play head each frame.
+Reading them through `mixer.strip_get` is one round trip per strip plus `transport.get_state`: 42 calls
+a frame at 41 strips, and past a 60 Hz frame at 161 (Phase 0, S2). `mixer.meters` takes no arguments and
+answers all of it at once:
+
+```
+{"channels": [{"channel": "ch-1", "rms_left": 0.31, "rms_right": 0.30, "pre_peak_left": 0.52,
+               "pre_peak_right": 0.51, "clipped": false, "gain_reduction_db": 0.0}, ...],
+ "count": 200,
+ "transport": {"playing": true, "paused": false, "position_ticks": 381, "position": 381.42, "tempo": 140}}
+```
+
+- `channels` is every mixer channel in mixer order, the master first; the readings are the ones
+  `mixer.strip_get` reports under `meters` that change every period (RMS after the fader, the held
+  pre-fader peak, the latched clip light, the deepest gain reduction). The VU needle, the per-strip
+  loudness and the strip's settings stay in `mixer.strip_get`: they are not per-frame data.
+- `transport.position` is the play head between ticks: `position_ticks` plus the fraction of the
+  current tick already played. It is always in `[position_ticks, position_ticks + 1)`.
+  `transport.get_state` reports the same field.
+- It is a read: nothing is cleared (the held peak and the clip light are cleared by `mixer.clear_clips`).
+
+Measured with 200 strips, 600 reads paced at 60 Hz (`tests/control-meters-frame.py`, ctest
+`ControlMetersFrame`): round trip p50 1.3 ms, p95 1.7 ms, against 34 ms for 200 `mixer.strip_get`
+calls on the same instance. The test holds p95 under 4 ms.
+
+Not built: pushing the frame on the events connection at a requested rate. A front end polls it.

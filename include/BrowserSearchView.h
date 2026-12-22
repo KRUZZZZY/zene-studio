@@ -24,6 +24,8 @@
 #ifndef LMMS_GUI_BROWSER_SEARCH_VIEW_H
 #define LMMS_GUI_BROWSER_SEARCH_VIEW_H
 
+#include <functional>
+
 #include <QElapsedTimer>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -36,7 +38,9 @@ class QComboBox;
 class QLabel;
 class QLineEdit;
 class QMenu;
+class QPushButton;
 class QListWidget;
+class QSpinBox;
 class QTimer;
 class QTreeWidget;
 class QTreeWidgetItem;
@@ -91,8 +95,15 @@ public:
 	void removeCollection(const QString& name);
 	//! The indexed sounds most like the file at @a path.
 	void findSimilar(const QString& path);
-	//! List the project's media.
+	//! List the project's media with its usage counts, unused local assets and
+	//! distinct missing/external states (project.media_usage).
 	void showProjectMedia();
+	//! In Project Media, show the non-used rows: unused candidates beside the
+	//! missing and external references that are not candidates.
+	void setShowUnused(bool on);
+	//! Remove the selected still-unused local media files after a preview and a
+	//! confirmation (project.media_cleanup). Cancel changes nothing.
+	void cleanupSelectedMedia();
 	//! Step @a step entries back (negative) or forward through the view's history.
 	void goHistory(int step);
 	//! Thumbnails instead of columns.
@@ -108,10 +119,20 @@ public:
 	QListWidget* galleryView() const { return m_gallery; }
 	//! The category facet (Any category + the catalog's own), for tests and the panel.
 	QComboBox* categoryFilter() const { return m_category; }
+	//! 0.5.0 L11 (Q050-316.1): the tempo and key facets, for tests and the panel.
+	//! A tempo bound of 0 is open on that side (both 0 = any tempo); the key
+	//! filter's first entry is Any key.
+	QSpinBox* tempoMinFilter() const { return m_tempoMin; }
+	QSpinBox* tempoMaxFilter() const { return m_tempoMax; }
+	QComboBox* keyFilter() const { return m_key; }
 	class BrowserResultActions* actions() const { return m_actions; }
 
 private:
 	void buildActionRow();
+	//! The tempo range and key row (0.5.0 L11, Q050-316.1): both feed queryArgs()
+	//! and so run through the SAME browser.query / browser.index_query a caller
+	//! reaches over the control socket.
+	void buildTempoKeyRow();
 	void connectLists();
 	//! A collection picked in the list: run once per gesture (a click and an activation can both come).
 	void pickCollection(const QString& name);
@@ -135,11 +156,26 @@ private:
 	void saveCollection();
 	void showRowMenu(QWidget* view, const QPoint& at, const QString& path, const QString& kind);
 	void addPreviewEntries(QMenu* menu, const QString& path);
+	//! The rows Project Media shows: every file, or - with the Unused switch on -
+	//! the unused candidates and the missing/external references kept distinct.
+	QJsonArray mediaItems() const;
+	void showMediaColumns(bool on);
+	QStringList selectedUnusedPaths() const;
+
+	QVBoxLayout* m_filterRows = nullptr;  //!< the filter rows' layout, inside their scroll area
+	QPushButton* m_unused = nullptr;
+	QPushButton* m_cleanup = nullptr;
 
 	QLineEdit* m_search = nullptr;
 	QComboBox* m_kind = nullptr;
 	QComboBox* m_root = nullptr;
 	QComboBox* m_category = nullptr;  //!< the category facet (Any category + the catalog's own)
+	//! 0.5.0 L11 (Q050-316.1): the tempo range in whole BPM, 0 = open on that
+	//! side, and the key facet (Any key + C..B). Both are the SAME measurement
+	//! browser.query and browser.index_query filter on.
+	QSpinBox* m_tempoMin = nullptr;
+	QSpinBox* m_tempoMax = nullptr;
+	QComboBox* m_key = nullptr;
 	QCheckBox* m_indexed = nullptr;
 	QCheckBox* m_probe = nullptr;
 	QLabel* m_status = nullptr;
@@ -151,10 +187,19 @@ private:
 	QTimer* m_live = nullptr;  //!< the pause in typing before a live search runs
 	bool m_liveEntry = false;  //!< the current history entry is a live search (the next one replaces it)
 	QJsonArray m_items;
+	QJsonArray m_mediaFiles;  //!< the project.media_usage files, for the Unused switch and refresh
 	bool m_showingMedia = false;  //!< the list is Project Media, not a history entry
+	int m_mediaUnusedCount = 0;
+	int m_mediaMissingCount = 0;
+	int m_mediaExternalCount = 0;
 	QString m_lastPicked;  //!< pickCollection's last name and when, so one gesture runs it once
 	QElapsedTimer m_lastPickedAt;
 };
+
+/*! Q050-121: tests replace the cleanup confirmation (default: a question box
+ *  naming every path). Passing an empty function restores the default. */
+using BrowserMediaCleanupConfirm = std::function<bool(const QStringList& paths)>;
+LMMS_EXPORT void setBrowserMediaCleanupConfirm(BrowserMediaCleanupConfirm confirm);
 
 } // namespace lmms::gui
 

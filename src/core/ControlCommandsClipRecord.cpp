@@ -87,13 +87,23 @@ void registerClipSetRecord(ControlRegistry& registry)
 				{QStringLiteral("record_before"), before},
 				{QStringLiteral("song_recording"), Engine::getSong()->isRecording()}});
 		}
-		const auto apply = [id](bool on) {
+		// Set when the recording this arm starts has landed its take (SampleClip::setArmEndWitness). The step's
+		// redo then leaves the clip disarmed, as the recording left it: the track capture the arm journals has
+		// already put the take back, and arming the clip again would make the redo a new arm - one that drops
+		// the steps after it from the redo stack and keeps the clip out of every save while it stays armed
+		// (the Q050-514 data loss: a take recorded, then undone and redone, missing from the saved file).
+		auto ended = std::make_shared<bool>(false);
+		const auto apply = [id, ended](bool on) {
 			ClipRef again;
 			ControlResult ignored;
 			if (!resolveClip(id, &again, &ignored)) { return; }
-			if (auto* audio = dynamic_cast<SampleClip*>(again.clip)) { audio->setRecord(on); }
+			auto* audio = dynamic_cast<SampleClip*>(again.clip);
+			if (audio == nullptr) { return; }
+			if (on) { audio->setArmEndWitness(ended); }
+			audio->setRecord(on);
 		};
-		addUndoStep([apply, before] { apply(before); }, [apply, wanted] { apply(wanted); });
+		addUndoStep([apply, before] { apply(before); }, [apply, wanted, ended] { apply(wanted && !*ended); });
+		if (wanted) { clip->setArmEndWitness(ended); }
 		clip->setRecord(wanted);
 
 		QJsonObject result;

@@ -253,6 +253,8 @@ public:
 	void deleteValue(const QString & cls, const QString & attribute);
 
 	void loadConfigFile(const QString & configFile = "");
+	//! The config file this instance reads and writes (--config, or the default one).
+	const QString & configFile() const { return m_configFile; }
 	void saveConfigFile();
 
 
@@ -303,6 +305,9 @@ private:
 	QString m_themeDir;
 	QString m_backgroundPicFile;
 	QString m_configFile;
+	// Set when the config file exists but does not parse; saveConfigFile() then
+	// leaves the file alone instead of replacing the user's settings with defaults.
+	bool m_configUnreadable = false;
 	QString m_version;
 	unsigned int m_configVersion;
 	QStringList m_recentlyOpenedProjects;

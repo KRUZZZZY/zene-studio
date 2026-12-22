@@ -62,9 +62,9 @@ namespace lmms::gui
  *
  *  0.5.0 THEME 14 (DESIGN-DECISIONS.md; Bitwig's launcher is the model). Each column is headed by its track's name
  *  (numbered when it has none); each filled cell and each scene button carries a play mark whose shape says its state
- *  (SessionGridCells.h), and a scene's mark is its row's state - playing, queued, stopped or empty (empty also in
- *  italics). A cell's tooltip and accessible description say what launching it replaces in its track. An audio file
- *  dragged over a filled cell marks it "Replace" (a dashed outline and the text, so not by colour alone) and the
+ *  (SessionGridCells.h), and a scene's mark is its row's state - playing, queued, stopping, stopped or empty (empty
+ *  also in italics). A cell's tooltip and accessible description say what launching it replaces in its track. An audio
+ *  file dragged over a filled cell marks it "Replace" (a dashed outline and the text, so not by colour alone) and the
  *  status line says what the drop will replace; the drop is one session.set_slot - one undo step - and afterwards the
  *  status line says what it replaced, beside an Undo Replace button (control.undo, refused when something else was
  *  edited since). Direct replace with Undo, no confirmation: the research's industry default (theme14.md).
@@ -74,6 +74,7 @@ class LMMS_EXPORT SessionGridView : public QWidget
 	Q_OBJECT
 public:
 	explicit SessionGridView(QWidget* parent = nullptr);
+	~SessionGridView() override;
 
 	//! Re-reads session.get_state and redraws; the timer calls it. Public for tests.
 	void refresh();
@@ -117,6 +118,8 @@ private:
 	//! After a button's command: keep a refusal in the status line until an action succeeds, then redraw.
 	void report(const ControlResult& result);
 	void launchCell(int track, int scene);
+	//! WF-063: the release half of a cell press (session.release_slot); a refusal is reported like a press's.
+	void releaseCell(int track, int scene);
 	//! 0.5.0 L02 (WF-053): an audio file dropped on a cell (from the browser or the desktop) becomes its
 	//! clip - session.set_slot - and true when @a event was a drag or drop this handled (SessionGridDrop.cpp).
 	//! 0.5.0 theme 14: a drag over a cell previews the drop, and a drop that replaced a clip says so.
@@ -129,14 +132,40 @@ private:
 	void undoReplace();
 	//! control.undo_depth's depth and evictions: what the Undo Replace button checks nothing has moved since.
 	QJsonObject undoMark() const;
+	//! The journal's newest step serial (0 without a journal): the drop step's stable identity, which a
+	//! depth can repeat after an undo and a fresh edit but a serial never does (SessionGridDrop.cpp).
+	quint64 topUndoSerial() const;
 	void stopColumn(int track);
 	QToolButton* makeButton(const QString& command);
+	//! A launcher button's real hit rectangle for the workspace in force (tokens::tapTargetSize).
+	static void sizeButton(QToolButton* button);
+	//! The workspace changed (Appearance.h): size every button already built again, in either direction.
+	void applyTapTargets();
 	void readColumns(const QJsonArray& columns);
 	//! A cell's Ctrl+click or Ctrl+Space: true when @a event on @a button was one (the selection changed).
 	bool selectOnCell(QToolButton* button, QEvent* event);
+	//! Cluster new-p15-201: the keyboard's half of a cell's hold. Return or Enter on @a button is the cell's
+	//! own press while the key is down and its release when it comes up, so a Gate or Repeat cell plays for the
+	//! whole hold; the cell that was pressed is the one let go, wherever the focus is by then, and a focus-out
+	//! does that too. Auto-repeat does neither twice, a scene or stop button's whole action is its press, and
+	//! false is every other event.
+	bool keyboardButton(QToolButton* button, QEvent* event);
+	//! Cluster new-p15-201: the press half of Enter - a cell is held from here until it is let go.
+	void pressKey(QToolButton* button);
+	//! Cluster new-p15-201: the release half - let go of the cell Enter pressed, once, and forget it.
+	//! @a throughButton emits that cell's own release signal (the mouse's path, which redraws); a rebuild
+	//! passes false, because the button it is holding is being replaced and must not refresh mid-rebuild.
+	void releaseHeldCell(bool redraw, bool throughButton = true);
 	std::vector<QString> cellNames(const QJsonArray& slotList) const;
+	//! Q050-493: each audio cell's playback settings off their defaults into m_badges and m_playback (cellNames' order).
+	void readPlayback(const QJsonArray& slotList);
+	void readAuthoredClips(const QJsonArray& slotList);  //!< cluster 5360: what the cap hides still counts
+	bool sceneHoldsClip(int scene) const;  //!< any authored track, drawn or not, holds a clip in drawn scene @a scene
 	void paintHeaders();
 	void paintCell(int track, int scene);
+	//! Q050-493: an audio cell's playback settings off their defaults after its name ("-6.0dB +12st W128"), and in
+	//! words in its accessible name and tooltip. Called by paintCell after the cell's own text and tip.
+	void paintPlayback(QToolButton* cell, int index);
 	//! What launching cell (@a track, @a scene) replaces in its track, for its tooltip; empty when nothing.
 	QString launchNote(int track, int scene) const;
 	void paintScenes(const QJsonArray& sceneStates);
@@ -152,6 +181,7 @@ private:
 	QToolButton* m_gridButton = nullptr;
 	QToolButton* m_undoReplace = nullptr;  //!< shown after a drop replaced a clip, until the next action
 	QJsonObject m_undoAt;                  //!< undoMark() just after that drop
+	quint64 m_undoSerial = 0;              //!< topUndoSerial() just after that drop: the step Undo Replace may undo
 	QString m_notice;          //!< the last button command's refusal, until one succeeds
 	QJsonArray m_slots;        //!< session.get_state's slots, from the last refresh
 	QJsonArray m_sceneStates;  //!< and its scenes
@@ -162,13 +192,23 @@ private:
 	std::vector<QToolButton*> m_stopButtons;
 	std::vector<QLabel*> m_headers;    //!< per column: its track's name
 	std::vector<QString> m_names;      //!< each cell's name from the last refresh, empty for an empty cell
+	std::vector<QString> m_badges;     //!< Q050-493: each cell's playback badge (sessiongrid::playbackBadge)
+	std::vector<QString> m_playback;   //!< Q050-493: the same settings in words (sessiongrid::playbackWords)
 	int m_dropCell = -1;               //!< the cell a drag is over (track * scenes + scene)
 	QString m_dropFile;                //!< and the audio file it carries
+	//! Cluster new-p15-201: the cell Enter is holding down, by address, so the release goes to the cell that
+	//! was pressed and not to whatever has the focus when the key comes up; -1 when nothing is held.
+	int m_heldTrack = -1;
+	int m_heldScene = -1;
 	std::vector<int> m_playingScene;  //!< per column, from the last refresh; -1 when idle
-	std::vector<QString> m_phases;    //!< per column: launching, playing, stopping or empty
+	std::vector<QString> m_phases;    //!< per column: launching, playing, stopping or empty (every authored track, cluster 5360)
+	std::vector<bool> m_sceneHasClip;  //!< per drawn scene: any authored track, drawn or not, holds a clip (cluster 5360)
+	std::vector<QString> m_playingName;  //!< per drawn track: the name of the clip it plays, even in a scene row not drawn
 	QJsonObject m_take;                //!< session.record_slot_status, from the last refresh
 	mutable bool m_landTake = false;   //!< a record entry of this grid's menu started the take in hand
-	int m_tracks = -1;
+	int m_gridTracks = -1;             //!< the authored grid, from session.get_state
+	int m_gridScenes = -1;
+	int m_tracks = -1;                 //!< the columns and scenes this view draws: at most 64 x 64 (cluster 5360)
 	int m_scenes = -1;
 	QTimer m_timer;
 };

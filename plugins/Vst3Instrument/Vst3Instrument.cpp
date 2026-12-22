@@ -37,6 +37,7 @@
 #include "AudioEngine.h"
 #include "DeviceOptions.h"
 #include "Engine.h"
+#include "HostedTrackChannels.h"
 #include "InstrumentPlayHandle.h"
 #include "LmmsCommonMacros.h"
 #include "MidiEvent.h"
@@ -48,30 +49,6 @@
 
 namespace lmms
 {
-
-namespace
-{
-
-void applyParameterFallback(vst3::HostedPlugin& plugin, const QDomElement& element)
-{
-	const auto parameters = element.firstChildElement(QStringLiteral("parameters"));
-	for (auto parameter = parameters.firstChildElement(QStringLiteral("parameter"));
-		!parameter.isNull(); parameter = parameter.nextSiblingElement(QStringLiteral("parameter")))
-	{
-		bool idOk = false;
-		bool valueOk = false;
-		const auto id = parameter.attribute(QStringLiteral("id")).toUInt(&idOk);
-		const float value = parameter.attribute(QStringLiteral("value")).toFloat(&valueOk);
-		const int index = idOk ? plugin.paramIndex(id) : -1;
-		if (valueOk && std::isfinite(value) && index >= 0
-			&& !plugin.parameters()[static_cast<std::size_t>(index)].readOnly)
-		{
-			plugin.notifyController(id, value);
-		}
-	}
-}
-
-} // namespace
 
 extern "C"
 {
@@ -141,13 +118,22 @@ Vst3Instrument::Vst3Instrument(InstrumentTrack* parent,
 		// MX-114/MX-120: the output buses a route can send to a channel, and the note expressions.
 		m_outputBuses.setLayout(vst3::outputBusesOf(m_plugin.outputBusDescriptors()));
 		m_outputBuses.setEnableHook([this](int bus) { return enableOutputBus(bus); });
+		m_outputBuses.setDisableHook([this](int bus) { return disableOutputBus(bus); });
 		m_plugin.refreshNoteExpressions();
 		m_noteIds.store(m_plugin.hasNoteExpressions(), std::memory_order_relaxed);
 
 		if (auto* engine = Engine::audioEngine())
 		{
-			m_plugin.prepare(engine->outputSampleRate(), engine->framesPerPeriod(),
-				&error);
+			// A refused preparation is reported, not left as a silent instrument (cluster stress-2).
+			if (!m_plugin.prepare(engine->outputSampleRate(), engine->framesPerPeriod(), &error))
+			{
+				m_prepareFailed.store(true, std::memory_order_relaxed);
+				qWarning() << "VST3:" << modulePath << classId << "could not be prepared:" << error;
+			}
+			else
+			{
+				m_everPrepared.store(true, std::memory_order_relaxed);
+			}
 		}
 		cacheLatency();  // MX-157
 		m_plugin.setLatencyChangedCallback([this] { m_latencyChanged.store(true, std::memory_order_relaxed); });
@@ -183,6 +169,36 @@ Vst3Instrument::Vst3Instrument(InstrumentTrack* parent,
 	{
 		engine->addPlayHandle(new InstrumentPlayHandle(this, parent));
 	}
+}
+
+auto Vst3Instrument::unavailableReason() const -> QString
+{
+	if (!m_plugin.isLoaded())
+	{
+		return QStringLiteral("the VST3 module or class was not found or could not be loaded");
+	}
+	// BUGS 5 (cluster new-p17-199): the class loaded but it is an effect. The constructor gives such a
+	// plug-in no channel layout and no event input, so the track's MIDI goes nowhere; a track in that
+	// state is a placeholder, not the instrument the project asked for (include/Instrument.h:258-260).
+	if (!m_plugin.isInstrument())
+	{
+		return QStringLiteral("the loaded VST3 class is not an instrument, so it receives no MIDI");
+	}
+	// The plug-in is loaded and is an instrument, but the host could not set it up: it renders nothing
+	// until a later prepare() succeeds, which clears this.
+	if (m_prepareFailed.load(std::memory_order_relaxed))
+	{
+		return QStringLiteral("the VST3 instrument could not be prepared for this sample rate and block size");
+	}
+	return {};
+}
+
+auto Vst3Instrument::keepPlaceholderOnSave() const -> bool
+{
+	// The track's load-time XML may stand in for the live instrument only while this session has never had the
+	// plug-in working. After the first successful prepare the live state is the better record: a later prepare
+	// failure must not put the snapshot back over what the user changed in between (cluster new-p17-199).
+	return !m_everPrepared.load(std::memory_order_relaxed) && !unavailableReason().isEmpty();
 }
 
 bool Vst3Instrument::openNativeEditor(QString* error)
@@ -232,8 +248,7 @@ void Vst3Instrument::applyChannelCounts()
 	const auto mainInputs = static_cast<ch_cnt_t>(std::max(0, layout.inputs));
 	const auto mainOutputs = std::max<ch_cnt_t>(ch_cnt_t{2},
 		static_cast<ch_cnt_t>(std::max(0, layout.outputs)));
-	audioPorts().setAllChannelCounts(std::max(mainInputs, mainOutputs),
-		mainInputs, mainOutputs);
+	audioPorts().setAllChannelCounts(hostedTrackChannels(mainInputs, mainOutputs), mainInputs, mainOutputs);
 }
 
 bool Vst3Instrument::enableOutputBus(int bus)
@@ -249,7 +264,13 @@ bool Vst3Instrument::enableOutputBus(int bus)
 	QString error;
 	if (!m_plugin.prepare(engine->outputSampleRate(), engine->framesPerPeriod(), &error))
 	{
+		m_prepareFailed.store(true, std::memory_order_relaxed);
 		qWarning() << "VST3: re-prepare after activating output bus" << bus << "failed:" << error;
+	}
+	else
+	{
+		m_prepareFailed.store(false, std::memory_order_relaxed);
+		m_everPrepared.store(true, std::memory_order_relaxed);
 	}
 	applyChannelCounts();
 	m_outputBuses.setLayout(vst3::outputBusesOf(m_plugin.outputBusDescriptors()));
@@ -257,6 +278,29 @@ bool Vst3Instrument::enableOutputBus(int bus)
 	cacheLatency();  // MX-157
 	m_processGate.endReconfigure();
 	return activated;
+}
+
+bool Vst3Instrument::disableOutputBus(int bus)
+{
+	auto* engine = Engine::audioEngine();
+	if (engine == nullptr || !m_plugin.isInstrument()) { return false; }
+	// The same bracket as enableOutputBus: a VST3 bus is (de)activated on an inactive component, and the
+	// transport's channel count follows the new layout before the next block.
+	engine->requestChangeInModel();
+	m_processGate.beginReconfigure();
+	m_plugin.release();
+	const bool deactivated = m_plugin.deactivateOutputBuses(bus);
+	QString error;
+	if (!m_plugin.prepare(engine->outputSampleRate(), engine->framesPerPeriod(), &error))
+	{
+		qWarning() << "VST3: re-prepare after deactivating output bus" << bus << "failed:" << error;
+	}
+	applyChannelCounts();
+	m_outputBuses.setLayout(vst3::outputBusesOf(m_plugin.outputBusDescriptors()));
+	engine->doneChangeInModel();
+	cacheLatency();  // MX-157
+	m_processGate.endReconfigure();
+	return deactivated;
 }
 
 void Vst3Instrument::cacheLatency()
@@ -323,12 +367,15 @@ void Vst3Instrument::reprepare()
 			// waits for a different sample rate or block size
 			// (mayPrepareAgain()), so the failure is not repeated on every
 			// poll tick.
+			m_prepareFailed.store(true, std::memory_order_relaxed);
 			qWarning() << "VST3: re-prepare failed:" << error;
 		}
 		else
 		{
-			// The configuration works again: the budget is refreshed.
+			// The configuration works again: the budget is refreshed, and the instrument is usable again.
 			m_attemptCount = 0;
+			m_prepareFailed.store(false, std::memory_order_relaxed);
+			m_everPrepared.store(true, std::memory_order_relaxed);
 		}
 	}
 	m_needsReprepare.store(false, std::memory_order_relaxed);
@@ -442,6 +489,11 @@ auto Vst3Instrument::processImpl(PlanarBufferView<const float, DynamicChannelCou
 		m_plugin.setTempo(song->getTempo());
 		m_plugin.setTransportPlaying(song->isPlaying());
 	}
+	// Song resolves the first sample before the engine dispatches the render jobs.
+	if (auto* engine = Engine::audioEngine())
+	{
+		m_plugin.setTransportPosition(engine->periodStartProjectFrame());
+	}
 
 	// An instrument with no audio input has nothing to mix with a dry signal,
 	// so the plug-in's output is the output - unlike the effect host, there is
@@ -452,7 +504,7 @@ auto Vst3Instrument::processImpl(PlanarBufferView<const float, DynamicChannelCou
 	forwardOutputEvents();
 	// MX-114: the output buses past the main one, into the mixer channels they are routed to.
 	m_outputBuses.deliver(out.data(), static_cast<int>(out.channels()), out.frames(),
-		instrumentTrack() != nullptr && instrumentTrack()->isMuted());
+		InstrumentOutputBuses::trackGain(instrumentTrack()));
 	m_processGate.leaveAudioProcess();
 
 	return lmms::ProcessStatus::Continue;
@@ -525,10 +577,9 @@ void Vst3Instrument::loadSettings(const QDomElement& element)
 		qWarning() << "VST3: instrument state chunks could not be restored; applying parameter fallback";
 	}
 
-	if (!stateRestored || (componentState.isEmpty() && controllerState.isEmpty()))
-	{
-		applyParameterFallback(m_plugin, element);
-	}
+	// The host's saved values of the writable parameters: all of them when the chunks could not be applied
+	// (or there were none), and after a successful load each one the plug-in did not bring back (stress-4).
+	restoreSavedParameters(m_plugin, element);
 
 	// reflect the restored state in the models
 	m_syncing = true;
@@ -551,14 +602,12 @@ void Vst3Instrument::poll()
 
 	if (m_syncing) { return; }
 	m_syncing = true;
+	PluginParamGesture::Edits edits;
 	for (auto* model : m_paramModels)
 	{
 		const auto id = model->paramId();
-		const auto value = m_plugin.paramNormalized(id);
-		if (std::abs(model->value() - value) > 1e-4f)
-		{
-			model->setValue(value);
-		}
+		m_plugin.readParamEdits(id, &edits);
+		model->pullFromPlugin(edits, 1e-4f);
 		// keep the edit controller's GUI-side mirror in sync (GUI thread only)
 		m_plugin.notifyController(id, model->value());
 	}

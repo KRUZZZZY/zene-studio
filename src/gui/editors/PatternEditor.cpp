@@ -25,6 +25,8 @@
 #include "PatternEditor.h"
 
 #include <QAction>
+#include <QStatusBar>
+#include <new>
 #include <QVBoxLayout>
 
 #include "ClipView.h"
@@ -32,6 +34,7 @@
 #include "ControlTrackCreation.h"
 #include "DataFile.h"
 #include "embed.h"
+#include "GuiApplication.h"
 #include "MainWindow.h"
 #include "PatternStore.h"
 #include "PatternTrack.h"
@@ -51,8 +54,8 @@ PatternEditor::PatternEditor(PatternStore* ps) :
 	TrackContainerView(ps),
 	m_ps(ps),
 	m_trackHeadWidth(ConfigManager::inst()->value("ui", "compacttrackbuttons").toInt() == 1
-		? DEFAULT_SETTINGS_WIDGET_WIDTH_COMPACT + TRACK_OP_WIDTH_COMPACT
-		: DEFAULT_SETTINGS_WIDGET_WIDTH + TRACK_OP_WIDTH),
+		? trackSettingsWidth(true) + trackOperationsWidth(true)
+		: trackSettingsWidth(false) + trackOperationsWidth(false)),
 	m_maxClipLength(TimePos::ticksPerBar())
 {
 	// R8.5: what a screen reader announces when Tab reaches it.
@@ -107,9 +110,33 @@ void PatternEditor::removeSteps()
 
 
 
+namespace
+{
+
+//! One of the toolbar's "add track" buttons. Track::create gives the model-change lock back and removes a half-made
+//! row when it fails (cluster gui-1105), so a failed allocation reaches here with the project as it was: the button
+//! says so in the status bar instead of letting the exception leave the Qt slot and end the application.
+void addTrackFromButton(Track::Type type, TrackContainer* container)
+{
+	try
+	{
+		(void) Track::create(type, container);
+	}
+	catch (const std::bad_alloc&)
+	{
+		MainWindow* window = getGUI() != nullptr ? getGUI()->mainWindow() : nullptr;
+		if (window != nullptr)
+		{
+			window->statusBar()->showMessage(PatternEditor::tr("Could not add the track: the application is out of memory."), 8000);
+		}
+	}
+}
+
+} // namespace
+
 void PatternEditor::addSampleTrack()
 {
-	(void) Track::create( Track::Type::Sample, model() );
+	addTrackFromButton(Track::Type::Sample, model());
 }
 
 
@@ -117,7 +144,7 @@ void PatternEditor::addSampleTrack()
 
 void PatternEditor::addAutomationTrack()
 {
-	(void) Track::create( Track::Type::Automation, model() );
+	addTrackFromButton(Track::Type::Automation, model());
 }
 
 
@@ -127,7 +154,7 @@ void PatternEditor::removeViewsForPattern(int pattern)
 {
 	for( TrackView* view : trackViews() )
 	{
-		view->getTrackContentWidget()->removeClipView(pattern);
+		view->getTrackContentWidget()->removeClipViewForPattern(pattern);
 	}
 }
 
@@ -238,9 +265,14 @@ void PatternEditor::updatePosition()
 
 void PatternEditor::updatePixelsPerBar()
 {
-	setPixelsPerBar(m_maxClipLength != 0
-		? (width() - m_trackHeadWidth) * TimePos::ticksPerBar() / m_maxClipLength
-		: (width() - m_trackHeadWidth));
+	// A view narrower than its track head has no content width, and the old
+	// division truncated the scale to 0 pixels per bar. Drop code divides by
+	// that scale, so keep it at least one pixel per bar.
+	const int contentWidth = width() - m_trackHeadWidth;
+	const int ppb = m_maxClipLength != 0
+		? static_cast<int>(contentWidth * TimePos::ticksPerBar() / m_maxClipLength)
+		: contentWidth;
+	setPixelsPerBar(std::max(1, ppb));
 	m_timeLine->setPixelsPerBar(pixelsPerBar());
 }
 
@@ -326,11 +358,11 @@ PatternEditorWindow::PatternEditorWindow(PatternStore* ps) :
 	// TODO: Use style sheet
 	if (ConfigManager::inst()->value("ui", "compacttrackbuttons").toInt())
 	{
-		setMinimumWidth(TRACK_OP_WIDTH_COMPACT + DEFAULT_SETTINGS_WIDGET_WIDTH_COMPACT + 2 * ClipView::BORDER_WIDTH + 384);
+		setMinimumWidth(trackOperationsWidth(true) + trackSettingsWidth(true) + 2 * ClipView::BORDER_WIDTH + 384);
 	}
 	else
 	{
-		setMinimumWidth(TRACK_OP_WIDTH + DEFAULT_SETTINGS_WIDGET_WIDTH + 2 * ClipView::BORDER_WIDTH + 384);
+		setMinimumWidth(trackOperationsWidth(false) + trackSettingsWidth(false) + 2 * ClipView::BORDER_WIDTH + 384);
 	}
 
 	m_playAction->setToolTip(tr("Play/pause current pattern (Space)"));

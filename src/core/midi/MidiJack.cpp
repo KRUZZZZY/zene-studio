@@ -38,8 +38,21 @@
 #include "Engine.h"
 #include "MainWindow.h"
 
+//! The worker's wait on its stop event. A weak seam so a test can hold the wait and see
+//! which semaphore it was handed and how it ended (cluster new-p9-279).
+extern "C" bool zeneJackStopWait( QSemaphore*, int );
+
 namespace lmms
 {
+
+//! How long stopWorker() waits for the worker before it says so; it then keeps waiting,
+//! because the worker is only ever joined, never terminated (cluster new-p9-279).
+static constexpr unsigned long StopWarnAfterMs = 2000;
+
+/*! The worker's wait slice. The stop event wakes it at once; this bound is the backstop,
+ *  so a lost wake-up can never leave the worker asleep through a close (cluster
+ *  new-p9-279). */
+static constexpr int StopWaitSliceMs = 1000;
 
 /* callback functions for jack */
 static int JackMidiProcessCallback(jack_nframes_t nframes, void *arg)
@@ -64,6 +77,41 @@ static void JackMidiShutdown(void *arg)
 	QMessageBox::information(gui::getGUI()->mainWindow(), msg_short, msg_long);
 }
 
+namespace
+{
+
+#ifdef LMMS_TESTING
+// cluster new-p9-275: the seam behind usePortStandInForNextConstruction() below. A test cannot
+// make jack_port_register() fail on demand - the host may run a JACK server - so it supplies the
+// ports the constructor is to treat as registered.
+jack_port_t* g_standInInput = nullptr;
+jack_port_t* g_standInOutput = nullptr;
+AudioJack* g_standInAudioJack = nullptr;
+bool g_standInPending = false;
+void (*g_publicationProbe)( void*, jack_port_t*, jack_port_t* ) = nullptr;
+void* g_publicationProbeContext = nullptr;
+#endif
+
+//! True when a test installed a construction stand-in; consumes it and hands its parts back.
+bool takeConstructionStandIn( jack_port_t*& input, jack_port_t*& output, AudioJack*& audioJack )
+{
+#ifdef LMMS_TESTING
+	if( !g_standInPending ) { return false; }
+	g_standInPending = false;
+	input = g_standInInput;
+	output = g_standInOutput;
+	audioJack = g_standInAudioJack;
+	return true;
+#else
+	(void)input;
+	(void)output;
+	(void)audioJack;
+	return false;
+#endif
+}
+
+} // namespace
+
 MidiJack::MidiJack() :
 	MidiClientRaw(),
 	m_jackClient( nullptr ),
@@ -77,12 +125,15 @@ MidiJack::MidiJack() :
 	// so that we can also process during the callback
 
 	m_jackAudio = dynamic_cast<AudioJack*>(Engine::audioEngine()->audioDev());
-	if( m_jackAudio )
+
+	jack_port_t* standInInput = nullptr;
+	jack_port_t* standInOutput = nullptr;
+	AudioJack* standInAudioJack = nullptr;
+	const bool hasStandIn = takeConstructionStandIn( standInInput, standInOutput, standInAudioJack );
+	if( standInAudioJack != nullptr ) { m_jackAudio = standInAudioJack; }
+
+	if( !hasStandIn && m_jackAudio == nullptr )
 	{
-		// if a jack connection has been created for audio we use that
-		m_jackAudio->addMidiClient(this);
-	}else{
-		m_jackAudio = nullptr;
 		m_jackClient = jack_client_open(probeDevice().toLatin1().data(),
 										JackNoStartServer, nullptr);
 
@@ -95,7 +146,15 @@ MidiJack::MidiJack() :
 		}
 	}
 
-	if(jackClient())
+	if( hasStandIn )
+	{
+		// cluster new-p9-275: stand-ins take the place of what the registrations below return,
+		// at the same point in this constructor - which is what the publication order is held
+		// against - but without a client, so a test needs no JACK server.
+		m_output_port = standInOutput;
+		m_input_port = standInInput;
+	}
+	else if( jackClient() )
 	{
 		// 0.5.0 (engine audit E25): MIDI out - the messages processOutEvent() queues are
 		// written to this port by JackMidiWrite() in the JACK process callback.
@@ -113,7 +172,43 @@ MidiJack::MidiJack() :
 			start( QThread::LowPriority );
 		}
 	}
+
+	// cluster new-p9-275: last, so AudioJack's process callback cannot reach a port that is not
+	// there yet. The destructor has always had the matching order - removeMidiClient() first,
+	// then unregister.
+	publishToAudioJack();
 }
+
+void MidiJack::publishToAudioJack()
+{
+#ifdef LMMS_TESTING
+	if( g_publicationProbe != nullptr )
+	{
+		g_publicationProbe( g_publicationProbeContext, m_input_port, m_output_port );
+	}
+#endif
+	if( m_jackAudio != nullptr )
+	{
+		// if a jack connection has been created for audio we use that
+		m_jackAudio->addMidiClient( this );
+	}
+}
+
+#ifdef LMMS_TESTING
+void MidiJack::useStandInForNextConstruction( jack_port_t* input, jack_port_t* output, AudioJack* audioJack )
+{
+	g_standInInput = input;
+	g_standInOutput = output;
+	g_standInAudioJack = audioJack;
+	g_standInPending = true;
+}
+
+void MidiJack::setPublicationProbeForTesting( void (*probe)( void*, jack_port_t*, jack_port_t* ), void* context )
+{
+	g_publicationProbe = probe;
+	g_publicationProbeContext = context;
+}
+#endif
 
 MidiJack::~MidiJack()
 {
@@ -146,9 +241,26 @@ MidiJack::~MidiJack()
 	}
 	if( isRunning() )
 	{
-		m_quit.store(true, std::memory_order_relaxed);
-		wait( 1000 );
-		terminate();
+		// Joined, never terminated (cluster new-p9-279).
+		stopWorker();
+	}
+}
+
+
+void MidiJack::stopWorker()
+{
+	if( !isRunning() )
+	{
+		return;
+	}
+	m_quit.store( true, std::memory_order_relaxed );
+	m_stopEvent.release( 1 );
+	if( !wait( StopWarnAfterMs ) )
+	{
+		// Never terminated: the worker is waited out, so it can leave its wait and its
+		// clean-up runs (cluster new-p9-279).
+		qWarning( "MidiJack: the worker did not stop within %lu ms; waiting for it", StopWarnAfterMs );
+		wait();
 	}
 }
 
@@ -182,6 +294,16 @@ QString MidiJack::probeDevice()
 // we read data from jack
 void MidiJack::JackMidiRead(jack_nframes_t nframes)
 {
+	const MidiInputGate::Scope dispatch(m_inputGate);
+	if (!dispatch) { return; }
+	// cluster new-p9-275: never hand JACK a port we do not have. AudioJack's process callback
+	// reaches this from the moment the client is published, and jack_port_register() can fail,
+	// so there may be no input port. This runs on the realtime thread: one compare, no lock.
+	if (m_input_port == nullptr) { return; }
+#ifdef LMMS_TESTING
+	m_inputReadsForTesting.fetch_add(1);
+#endif
+
 	void* port_buf = jack_port_get_buffer(m_input_port, nframes);
 	jack_midi_event_t in_event;
 	jack_nframes_t event_index = 0;
@@ -271,14 +393,25 @@ void MidiJack::JackMidiWrite(jack_nframes_t nframes)
 
 void MidiJack::run()
 {
+	// The stop event is the shutdown path: the destructor stores the flag and releases
+	// one permit, so an idle worker leaves the wait at once. The slice is the backstop,
+	// so a lost wake-up still ends within it (cluster new-p9-279).
 	while( !m_quit.load(std::memory_order_relaxed) )
 	{
-		// we sleep the thread to keep it alive
 		// midi processing is handled by jack server callbacks
-		sleep(1);
+		zeneJackStopWait( &m_stopEvent, StopWaitSliceMs );
 	}
 }
 
 } // namespace lmms
+
+extern "C"
+#ifndef _MSC_VER  // MSVC has no weak functions; the test that replaces this one is UNIX only
+__attribute__((weak))
+#endif
+bool zeneJackStopWait( QSemaphore* stopEvent, int sliceMs )
+{
+	return stopEvent->tryAcquire( 1, sliceMs );
+}
 
 #endif // LMMS_HAVE_JACK

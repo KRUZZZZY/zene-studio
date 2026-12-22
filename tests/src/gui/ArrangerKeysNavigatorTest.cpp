@@ -34,10 +34,15 @@
 #include <QAbstractSlider>
 #include <QJsonObject>
 #include <QKeyEvent>
+#include <QLineEdit>
 #include <QTemporaryDir>
 #include <QToolBar>
 #include <QToolTip>
 #include <QWheelEvent>
+
+#include <cmath>
+
+#include "../core/AudioBurstSupport.h"
 
 #include "AccessibleWidgets.h"
 #include "ArrangementSections.h"
@@ -213,6 +218,20 @@ private slots:
 		QCOMPARE(clip->length().getTicks(), 1);
 	}
 
+	void nearestClipStaysRightWhenTheDistanceExceedsTickRange()
+	{
+		// The play head is 2e9 ticks before the origin, so the clip at 5e8 is 2.5e9 away: more than a tick_t holds.
+		// Subtracted in tick_t it wraps to about -1.79e9, which reads as nearer than the origin's 2e9 and wins.
+		Track* t = track();
+		Clip* origin = clipAt(t, 0, Bar);
+		clipAt(t, 500'000'000, Bar);
+		QCoreApplication::processEvents();
+		Engine::getSong()->setPlayPos(-2'000'000'000, Song::PlayMode::Song);
+		QVERIFY(press(Qt::Key_Down, Qt::ShiftModifier | Qt::AltModifier));
+		QCOMPARE(ShellSelection::instance()->clip(), origin);
+		Engine::getSong()->setPlayPos(0, Song::PlayMode::Song);
+	}
+
 	void ctrlShiftLOpensTheClipList()
 	{
 		clipAt(track(), 0, Bar);
@@ -346,6 +365,33 @@ private slots:
 		QCOMPARE(positionNow(), stays);
 	}
 
+	//! End stops on the navigator's own last position - the span its frame is drawn against - not a bar short of it.
+	void endStopsAtTheNavigatorsEnd()
+	{
+		prepareSong();
+		QAbstractSlider* nav = navigator();
+		QVERIFY(nav != nullptr);
+		nav->setFocus();
+		scrollTo(0);
+		QVERIFY2(nav->maximum() > 2 * Bar, qPrintable(QStringLiteral("range %1 ticks").arg(nav->maximum())));
+		const int end = nav->maximum();
+		proofShot(QStringLiteral("ZENE_NAVIGATOR_SHOT_BEFORE"));  // the strip and the arranger before the key
+		QTest::keyClick(nav, Qt::Key_End);
+		QCOMPARE(positionNow(), end);
+		proofShot(QStringLiteral("ZENE_NAVIGATOR_SHOT_AFTER"));  // and the state End leaves
+		// Pressed again it stays there: the end is derived from where the view is now.
+		QTest::keyClick(nav, Qt::Key_End);
+		QCOMPARE(positionNow(), end);
+		// The song grows: the strip's end moves out with it, and End still reaches it.
+		clipAt(track(), 60 * Bar, Bar);
+		QCoreApplication::processEvents();
+		scrollTo(0);
+		const int grown = nav->maximum();
+		QVERIFY2(grown > end, qPrintable(QStringLiteral("range %1 ticks, was %2").arg(grown).arg(end)));
+		QTest::keyClick(nav, Qt::Key_End);
+		QCOMPARE(positionNow(), grown);
+	}
+
 	void theWheelZoomsAroundThePointerAndASidewaysTurnGoesOn()
 	{
 		prepareSong();
@@ -427,6 +473,76 @@ private slots:
 		installArrangerNavigator(nullptr);
 	}
 
+	void tabMovesToNextTransientAndShiftTabToPrevious()
+	{
+		test::sampleClipOf(test::burstAudio(200, {10, 58, 106, 154}));
+		restorePlayPos(30);
+		QVERIFY2(focusArranger(), "the arranger could not take the focus");
+		QTest::keyClick(m_editor, Qt::Key_Tab);
+		const int next = playPos();
+		QVERIFY2(next > 30, qPrintable(QStringLiteral("Tab went to %1, not forward").arg(next)));
+		QVERIFY2(std::abs(next - 58) <= 6, qPrintable(QStringLiteral("next transient at %1, burst at 58").arg(next)));
+		// The key is a second path to the command, not a second implementation: same result from the same start.
+		restorePlayPos(30);
+		const ControlResult direct = run(QStringLiteral("arrangement.next_transient"));
+		QVERIFY2(direct.ok, qPrintable(direct.errorMessage));
+		QCOMPARE(next, direct.result.value(QStringLiteral("position_ticks")).toInt());
+
+		restorePlayPos(next);
+		QTest::keyClick(m_editor, Qt::Key_Backtab, Qt::ShiftModifier);
+		const int previous = playPos();
+		QVERIFY2(previous < next, qPrintable(QStringLiteral("Shift+Tab went to %1, not backward").arg(previous)));
+		QVERIFY2(std::abs(previous - 10) <= 6, qPrintable(QStringLiteral("previous transient at %1, burst at 10").arg(previous)));
+		restorePlayPos(next);
+		QTest::keyClick(m_editor, Qt::Key_Tab, Qt::ShiftModifier);
+		QCOMPARE(playPos(), previous);  // Tab with Shift is the same backward move
+	}
+
+	// cluster gui-1202: Tab / Shift+Tab with a clip focused are the arranger's keys; the two slots are defined in
+	// ArrangerKeysNavigatorTestParts1.h, which keeps this file under the 500-code-line ratchet.
+	void tabWithAClipFocusedReachesTheTransients();
+	void tabAtTheLastTransientKeepsThePositionAndTheFocus();
+
+	void tabWithNoTransientLeavesPositionAndSays()
+	{
+		restorePlayPos(500);  // an empty song: nothing to find either way
+		QVERIFY2(focusArranger(), "the arranger could not take the focus");
+		QTest::keyClick(m_editor, Qt::Key_Tab);
+		QCOMPARE(playPos(), 500);
+		QVERIFY(!a11y::lastAnnouncement().isEmpty());
+	}
+
+	void tabDoesNotTouchTextEntry()
+	{
+		test::sampleClipOf(test::burstAudio(200, {10, 58, 106, 154}));
+		restorePlayPos(30);
+		auto* edit = new QLineEdit(getGUI()->mainWindow());
+		edit->show();
+		edit->setFocus();
+		QVERIFY(QTest::qWaitFor([&] { return QApplication::focusWidget() == edit; }, 5000));
+		QTest::keyClick(edit, Qt::Key_Tab);
+		QCOMPARE(playPos(), 30);
+		edit->setFocus();
+		QVERIFY(QTest::qWaitFor([&] { return QApplication::focusWidget() == edit; }, 5000));
+		QVERIFY(QApplication::focusWidget() != m_editor);
+		QKeyEvent tab(QEvent::KeyPress, Qt::Key_Tab, Qt::NoModifier);
+		QVERIFY(!arrangerkeys::handleTransientKey(m_editor, &tab));
+		QTest::keyClick(m_editor, Qt::Key_Tab);
+		QCOMPARE(playPos(), 30);
+		delete edit;
+	}
+
+	void otherChordsAreNotClaimed()
+	{
+		test::sampleClipOf(test::burstAudio(200, {10, 58, 106, 154}));
+		restorePlayPos(30);
+		QVERIFY2(focusArranger(), "the arranger could not take the focus");
+		QTest::keyClick(m_editor, Qt::Key_Tab, Qt::ControlModifier);
+		QCOMPARE(playPos(), 30);
+		QTest::keyClick(m_editor, Qt::Key_Tab, Qt::AltModifier);
+		QCOMPARE(playPos(), 30);
+	}
+
 private:
 	Track* track()
 	{
@@ -461,6 +577,25 @@ private:
 		if (navigator() != nullptr) { navigator()->resize(600, navigator()->height()); }
 	}
 
+	int playPos() const { return static_cast<int>(Engine::getSong()->getPlayPos().getTicks()); }
+	void restorePlayPos(int ticks) { Engine::getSong()->setPlayPos(ticks); }
+
+	//! The window as the control socket's window.screenshot renders it, when a proof run names the path.
+	void proofShot(const QString& variable)
+	{
+		const QString path = qEnvironmentVariable(variable.toUtf8().constData());
+		if (path.isEmpty()) { return; }
+		const ControlResult shot = run(QStringLiteral("window.screenshot"), {{QStringLiteral("path"), path}});
+		QVERIFY2(shot.ok, qPrintable(shot.errorMessage));
+	}
+
+	bool focusArranger()
+	{
+		getGUI()->mainWindow()->activateWindow();
+		m_editor->setFocus();
+		return QTest::qWaitFor([this] { return QApplication::focusWidget() == m_editor; }, 5000);
+	}
+
 	bool press(int key, Qt::KeyboardModifiers mods)
 	{
 		QKeyEvent event(QEvent::KeyPress, key, mods);
@@ -473,6 +608,8 @@ private:
 	SongEditor* m_editor = nullptr;
 	std::vector<Track*> m_tracks;
 };
+
+#include "ArrangerKeysNavigatorTestParts1.h"
 
 QTEST_MAIN(ArrangerKeysNavigatorTest)
 #include "ArrangerKeysNavigatorTest.moc"

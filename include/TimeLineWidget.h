@@ -34,6 +34,8 @@
 #include "embed.h"
 
 
+class QKeyEvent;
+class QMenu;
 class QToolBar;
 
 namespace lmms {
@@ -147,6 +149,13 @@ public:
 
 	inline void setPixelsPerBar( float ppb )
 	{
+		// A scale below one pixel per bar truncates to a zero int divisor in
+		// paintEvent, and a non-positive scale would hang its bar loops and
+		// divide by zero in getClickedTime. Keep the previous valid value.
+		if (ppb < 1.f)
+		{
+			return;
+		}
 		m_ppb = ppb;
 		update();
 	}
@@ -172,6 +181,11 @@ public:
 	bool isPlayheadVisible() const { return m_isPlayheadVisible; }
 	void setPlayheadVisible(bool visible) { m_isPlayheadVisible = visible; }
 
+	//! Q050-322: whether this key event asks for the ruler's loop menu.
+	static bool isMenuKey(int key, Qt::KeyboardModifiers modifiers);
+	//! Open the loop menu at the play position (the mouse and keyboard paths share buildLoopMenu).
+	void openRulerMenu();
+
 signals:
 	void regionSelectedFromPixels( int, int );
 	void selectionFinished();
@@ -189,6 +203,7 @@ protected:
 	void mouseMoveEvent( QMouseEvent * _me ) override;
 	void mouseReleaseEvent( QMouseEvent * _me ) override;
 	void contextMenuEvent(QContextMenuEvent* event) override;
+	void keyPressEvent(QKeyEvent* event) override;
 
 private:
 	enum class Action
@@ -205,6 +220,8 @@ private:
 	};
 
 	auto getClickedTime(int xPosition) const -> TimePos;
+	//! Q050-322: the loop menu for @a at, snapped unless @a snap is false; the mouse and keyboard both use it.
+	QMenu* buildLoopMenu(const TimePos& at, bool snap);
 	auto getLoopAction(QMouseEvent* event) const -> Action;
 	//! 0.5.0 L03 (Q050-147): a press in the punch band grabs a handle (or the whole range).
 	auto getPunchAction(QMouseEvent* event) const -> Action;
@@ -239,7 +256,7 @@ private:
 
 	// Width of the unused region on the widget's left (above track labels or piano)
 	int m_xOffset;
-	float m_ppb;
+	float m_ppb = 1.f; // pixels per bar, always >= 1
 	float m_snapSize = 1.f;
 	Timeline* m_timeline;
 	// Leftmost position visible in parent editor
@@ -264,6 +281,14 @@ private:
 
 	TextFloat* m_hint = nullptr;
 	int m_initalXSelect;
+
+	//! gui-1201: a press on the edge of a loop brace narrower than its two handles is only a CANDIDATE
+	//! drag until the pointer moves horizontally: mouseMoveEvent takes it up then, and a
+	//! release that never gets there was a click on the ruler, which seeks. A brace that narrow covers
+	//! the bar lines beside it at low zoom, so a click there has to reach the playhead while a drag of
+	//! the same edge still moves the loop.
+	bool m_loopEdgeCandidate = false;
+	int m_loopCandidateX = 0;
 
 	Action m_action = Action::NoAction;
 };

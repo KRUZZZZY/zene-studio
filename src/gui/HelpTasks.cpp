@@ -24,6 +24,7 @@
 
 #include "HelpTasks.h"
 
+#include <algorithm>
 #include <array>
 #include <utility>
 
@@ -58,9 +59,15 @@ struct Task
 	const char* groups;
 };
 
-const std::array<Task, 12>& tasks()
+const std::array<Task, 13>& tasks()
 {
-	static const std::array<Task, 12> list{{
+	static const std::array<Task, 13> list{{
+		// Q050-323: the task-indexed quick start leads the manual; it owns no command group.
+		{"quickstart", QT_TRANSLATE_NOOP("HelpTasks", "Quick start"), "quick start first beat task how to begin "
+			"getting started launch launcher cells save share script agent customise appearance mouse access keyboard "
+			"task-first-beat task-arrange-clips task-edit-notes task-instrument-effect task-record-comp "
+			"task-mix-export task-launch-cells task-save-share task-agent-script task-customise-look "
+			"task-access-keyboard", ""},
 		{"window", QT_TRANSLATE_NOOP("HelpTasks", "The window"), "header browser inspector panel view zoom", "window view"},
 		{"arrange", QT_TRANSLATE_NOOP("HelpTasks", "Arranging"), "arranger playlist timeline clip track automation marker "
 			"loop tempo transport", "arrangement clip track automation range section selection marker location warp video "
@@ -206,7 +213,11 @@ bool referenceMatches(const ControlCommand& command, const QString& needle, cons
 	const QString topic = commandTopic(command.id);
 	const QString words = QStringList{command.id, commandName(command.id), command.description, shortcut, topicTitle(topic),
 		topicWords(topic)}.join(QLatin1Char(' '));
-	return words.contains(needle, Qt::CaseInsensitive);
+	if (words.contains(needle, Qt::CaseInsensitive)) { return true; }
+	// Q050-323: a task phrase ("launch cells") finds its area when every word is among them.
+	const QStringList parts = needle.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+	return parts.size() > 1 && std::all_of(parts.begin(), parts.end(),
+		[&words](const QString& part) { return words.contains(part, Qt::CaseInsensitive); });
 }
 
 } // namespace
@@ -317,6 +328,13 @@ QString referenceHtml(const QString& filter, const QHash<QString, QString>& shor
 			commandEntry(*command, shortcuts.value(id)));
 	}
 	QString html;
+	// Q050-323: the quick start owns no command group, so a task search ("task-launch-cells") still
+	// shows its heading and the link into the manual when it matches the filter.
+	if (topicWords(QStringLiteral("quickstart")).contains(needle, Qt::CaseInsensitive))
+	{
+		html += QStringLiteral("<h2>%1 <small><a href=\"topic:%2\">%3</a></small></h2>").arg(topicTitle(QStringLiteral("quickstart")),
+			QStringLiteral("quickstart"), tr("read the manual"));
+	}
 	for (auto task = byTask.begin(); task != byTask.end(); ++task)
 	{
 		const bool known = task.key() < topics().size();

@@ -27,14 +27,23 @@
 #include "ClipEdits.h"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
+#include <span>
 
 #include <QApplication>
 #include <QHashFunctions>
+#include <QActionGroup>
 #include <QMenu>
 #include <QPainter>
+#include <QStatusBar>
 
 #include "ArrangementEdits.h"
 #include "ClipEditsMenu.h"
+#include "ClipEffectsDialog.h"
+#include "SampleEditorDialog.h"
+#include "EffectChain.h"
 #include "ClipTransients.h"
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
@@ -51,15 +60,121 @@
 #include "SampleClip.h"
 #include "SampleThumbnail.h"
 #include "Song.h"
+#include "SongEditor.h"
 #ifdef LMMS_HAVE_STEM_SPLIT
 #include "StemSplitController.h"
 #endif
 #include "StringPairDrag.h"
+#include "WcagContrast.h"
+#include "TextFloat.h"
 #include "TrackContainerView.h"
 #include "TrackView.h"
 
 namespace lmms::gui
 {
+
+namespace
+{
+
+//! gui-1202: the name's plate is held this far clear of a fade handle, and the letters this far inside
+//! their own plate.
+constexpr int LabelHandleGap = 2;
+constexpr int LabelTextInset = 3;
+//! gui-1202: the narrowest plate worth a name. Below it the name is unreadable anyway and the clip's
+//! tooltip still carries it (SampleClipView::updateSample).
+constexpr int LabelMinWidth = 24;
+//! gui-1202: what the name is held to against its plate - the AA bar the theme's own text pairs use
+//! (tokens::contrastPairs, held by DesignTokensTest), measured with the one implementation of it.
+constexpr qreal LabelContrastTarget = 4.5;
+
+//! gui-1202: the widget's own font, fully hinted - the font the shared ClipView::paintTextLabel uses.
+QFont labelFont(const QWidget& widget)
+{
+	QFont font = widget.font();
+	font.setHintingPreference(QFont::PreferFullHinting);
+	return font;
+}
+
+/*! gui-1202: @a colour as it is seen under a fade's shaded region - paintRamp paints the region above
+ *  its curve with the ink at FadeShadeAlpha over whatever is already there. */
+QColor shadedByFade(const QColor& colour, const QColor& ink)
+{
+	const qreal wash = FadeShadeAlpha / 255.0;
+	return QColor::fromRgbF(colour.redF() * (1.0 - wash) + ink.redF() * wash,
+		colour.greenF() * (1.0 - wash) + ink.greenF() * wash,
+		colour.blueF() * (1.0 - wash) + ink.blueF() * wash);
+}
+
+/*! gui-1202: the opaque plate the clip's name is drawn on. It starts as the clip's own body colour and
+ *  is moved away from the ink until the name reaches the AA ratio, so the letters read on the body of a
+ *  selected or muted clip too (both are darker) and on any theme whose body is too close to its ink.
+ *  @a underFade asks for the colour the plate will be SEEN as: where it is placed outside the two fade
+ *  handles it lies in a fade's own region, and paintRamp's shade is painted over it (gui-1202 round 3),
+ *  so the plate is taken far enough from the ink that the shaded plate still reaches the bar. */
+QColor labelPlateColour(const QColor& body, const QColor& ink, bool underFade = false)
+{
+	const auto seen = [&ink, underFade](const QColor& plate) { return underFade ? shadedByFade(plate, ink) : plate; };
+	QColor plate = body;
+	plate.setAlpha(255);
+	const bool awayIsLighter = a11y::relativeLuminance(ink) < a11y::relativeLuminance(plate);
+	while (!a11y::meetsTextContrast(seen(plate), ink, LabelContrastTarget)
+		&& plate.lightness() > 4 && plate.lightness() < 251)
+	{
+		plate = awayIsLighter ? plate.lighter(110) : plate.darker(110);
+	}
+	if (a11y::meetsTextContrast(seen(plate), ink, LabelContrastTarget)) { return plate; }
+	// A body no shade of which reaches the bar (a degenerate sheet): the far end of the scale always does.
+	return a11y::contrastRatio(Qt::white, ink) >= a11y::contrastRatio(Qt::black, ink) ? QColor(Qt::white)
+		: QColor(Qt::black);
+}
+
+/*! gui-1202: one candidate interval of the clip's body for the name's plate - trimmed by
+ *  LabelHandleGap and clamped to the body inside the clip's borders - or an empty rect when it cannot
+ *  hold a name. */
+QRect labelStrip(const ClipOverlayFrame& frame, const QFontMetrics& metrics, int left, int right)
+{
+	const int bodyLeft = frame.xOrigin + ClipView::BORDER_WIDTH;
+	const int bodyRight = frame.xOrigin + frame.width - ClipView::BORDER_WIDTH - 1;
+	const int from = std::max(left, bodyLeft);
+	const int to = std::min(right, bodyRight);
+	if (to - from + 1 < LabelMinWidth) { return QRect(); }
+	return QRect(from, frame.top, to - from + 1, metrics.height() + 1);
+}
+
+/*! gui-1202: where the name's plate goes. The preferred place is the room BETWEEN the two fade handles -
+ *  the placement this fix has always used, so every clip whose handles leave a name's width there is
+ *  unchanged. The handles can be dragged until they meet, though, and a fade pair whose sum equals the
+ *  clip's length is a valid clip (`clip.set_fade` refuses only a pair that does not fit end to end,
+ *  ControlCommandsClipEdits.cpp:252-260): the room between them is then gone while the clip has plenty
+ *  elsewhere. The plate therefore falls back to the wider of the two intervals left of the left handle
+ *  and right of the right one - ties to the right, clear of the gain handle at the clip's left edge - and
+ *  is suppressed only when no interval on the clip reaches LabelMinWidth. */
+QRect labelPlateRect(const ClipOverlayFrame& frame, const QFontMetrics& metrics, const QRect& fadeIn,
+	const QRect& fadeOut)
+{
+	const bool inFirst = fadeIn.left() <= fadeOut.left();
+	const QRect& left = inFirst ? fadeIn : fadeOut;
+	const QRect& right = inFirst ? fadeOut : fadeIn;
+	const QRect between = labelStrip(frame, metrics, left.right() + 1 + LabelHandleGap,
+		right.left() - 1 - LabelHandleGap);
+	if (!between.isEmpty()) { return between; }
+	const QRect before = labelStrip(frame, metrics, frame.xOrigin + ClipView::BORDER_WIDTH,
+		left.left() - 1 - LabelHandleGap);
+	const QRect after = labelStrip(frame, metrics, right.right() + 1 + LabelHandleGap,
+		frame.xOrigin + frame.width - ClipView::BORDER_WIDTH - 1);
+	return after.width() >= before.width() ? after : before;
+}
+
+//! gui-1202: whether @a plate lies outside the two fade handles - in a fade's own region, where
+//! paintRamp's shade is painted over it.
+bool plateUnderFade(const QRect& plate, const QRect& fadeIn, const QRect& fadeOut)
+{
+	const int handlesLeft = std::min(fadeIn.left(), fadeOut.left());
+	const int handlesRight = std::max(fadeIn.right(), fadeOut.right());
+	return plate.left() < handlesLeft || plate.right() > handlesRight;
+}
+
+} // namespace
 
 
 
@@ -76,6 +191,8 @@ SampleClipView::SampleClipView( SampleClip * _clip, TrackView * _tv ) :
 	connect(m_clip, SIGNAL(sampleChanged()), this, SLOT(updateSample()));
 
 	connect(m_clip, SIGNAL(wasReversed()), this, SLOT(update()));
+	// Q050-111: the "FX" badge follows the clip's own effects.
+	connect(m_clip->clipEffects(), &EffectChain::dataChanged, this, [this] { update(); });
 
 	setStyle( QApplication::style() );
 }
@@ -106,6 +223,11 @@ void SampleClipView::constructContextMenu(QMenu* cm)
 				tr( "Set/clear record" ),
 						m_clip, SLOT(toggleRecord()));*/
 
+	// gui-1201: the documented entry ("Sample Editor (a clip's menu, Sample Editor...)", manual)
+	// on the menu a person actually right-clicks. The Inspector's clip menu calls the same
+	// function, so both offer one entry.
+	SampleEditorDialog::addOpenAction(cm, m_clip);
+
 	cm->addAction(
 		embed::getIconPixmap("flip_x"),
 		tr("Reverse sample"),
@@ -129,14 +251,15 @@ void SampleClipView::constructContextMenu(QMenu* cm)
 	addClipRecordAction(cm, m_clip);
 	// Trim to the playhead and slip the content by a beat (clip.trim / clip.slip).
 	addClipTrimActions(cm, m_clip);
+	// Q050-111: the clip's own realtime effects (plugin.* with the clip as the target).
+	addClipEffectsAction(cm, m_clip);
 
 #ifdef LMMS_HAVE_STEM_SPLIT
-	cm->addAction(
-		tr("Split to stems"),
-		this,
-		SLOT(splitToStems())
-	);
+	// Split to stems at a chosen quality (stem.job_start's `quality`, Q050-062.2).
+	StemSplitController::addSplitToStemsMenu(cm, m_clip);
 #endif
+	// Author warp markers directly over the waveform (warp.add / warp.move / warp.remove).
+	addWarpEditMenu(cm);
 
 }
 
@@ -207,6 +330,57 @@ ClipOverlayFrame SampleClipView::overlayFrame(int xOrigin)
 {
 	const int spacing = BORDER_WIDTH + 1;
 	return {pixelsPerTickNow(), xOrigin, rect().width(), spacing, height() - 2 * spacing};
+}
+
+void SampleClipView::clipNameLayout(QRect* plate, QString* shown, bool* underFade)
+{
+	plate->setRect(0, 0, 0, 0);
+	shown->clear();
+	if (underFade != nullptr) { *underFade = false; }
+	const QString name = PathUtil::cleanName(m_clip->m_sample.sampleFile());
+	if (name.trimmed().isEmpty()) { return; }  // no sample file: nothing to name, and nothing to cover
+	const ClipOverlayFrame frame = overlayFrame(static_cast<int>(-m_paintPixmapXPosition));
+	const int ticks = m_clip->length().getTicks();
+	const ClipEdits& edits = shownEdits();
+	const QFontMetrics metrics(labelFont(*this));
+	const QRect fadeIn = fadeHandleRect(FadeHandle::In, edits, ticks, frame);
+	const QRect fadeOut = fadeHandleRect(FadeHandle::Out, edits, ticks, frame);
+	const QRect strip = labelPlateRect(frame, metrics, fadeIn, fadeOut);
+	if (strip.isEmpty()) { return; }
+	const QString elided = metrics.elidedText(name, Qt::ElideMiddle,
+		strip.width() - 2 * LabelTextInset);
+	if (elided.trimmed().isEmpty()) { return; }
+	// The plate hugs the letters: the waveform keeps its room everywhere the name does not reach.
+	const int width = std::min(strip.width(), metrics.horizontalAdvance(elided) + 2 * LabelTextInset);
+	*plate = QRect(strip.left(), strip.top(), width, strip.height());
+	*shown = elided;
+	if (underFade != nullptr) { *underFade = plateUnderFade(*plate, fadeIn, fadeOut); }
+}
+
+void SampleClipView::paintNamePlate(QPainter& p, const QColor& body)
+{
+	QRect plate;
+	QString shown;
+	bool underFade = false;
+	clipNameLayout(&plate, &shown, &underFade);
+	if (plate.isEmpty()) { return; }
+	p.fillRect(plate, labelPlateColour(body, textColor(), underFade));
+}
+
+void SampleClipView::paintNameLabel(QPainter& p)
+{
+	QRect plate;
+	QString shown;
+	clipNameLayout(&plate, &shown);
+	if (plate.isEmpty()) { return; }
+	const QFont font = labelFont(*this);
+	const QRect text = plate.adjusted(LabelTextInset, 0, -LabelTextInset, 0);
+	p.setRenderHint(QPainter::TextAntialiasing, true);
+	p.setFont(font);
+	p.setPen(textShadowColor());
+	p.drawText(text.translated(1, 1), Qt::AlignLeft | Qt::AlignVCenter, shown);
+	p.setPen(textColor());
+	p.drawText(text, Qt::AlignLeft | Qt::AlignVCenter, shown);
 }
 
 const std::vector<int>& SampleClipView::transientTicks()
@@ -391,6 +565,7 @@ void SampleClipView::mouseMoveEvent(QMouseEvent* me)
 	}
 	if (m_fadeDrag == FadeHandle::None)
 	{
+		if (m_warpDrag >= 0) { dragWarpMarker(me); return; }
 		ClipView::mouseMoveEvent(me);
 		// Over a fade handle the pointer shows that it drags sideways, as over a resize edge (UX ux06 #27);
 		// over the clip-gain handle or an envelope point it shows that it drags a level.
@@ -420,6 +595,7 @@ void SampleClipView::mouseMoveEvent(QMouseEvent* me)
 
 void SampleClipView::mousePressEvent( QMouseEvent * _me )
 {
+	if (startWarpDrag(_me)) { return; }
 	if (startFadeDrag(_me)) { return; }
 	// The Smart tool already owns a left press in a clip's upper half for range selection. Let its
 	// hand-off run before the new gain handle and envelope targets can consume that same press.
@@ -501,6 +677,11 @@ void SampleClipView::mouseReleaseEvent(QMouseEvent *_me)
 		update();
 		return;
 	}
+	if (m_warpDrag >= 0)
+	{
+		finishWarpDrag();
+		return;
+	}
 	if( _me->button() == Qt::MiddleButton && !_me->modifiers() )
 	{
 		auto sClip = dynamic_cast<SampleClip*>(getClip());
@@ -515,8 +696,19 @@ void SampleClipView::mouseReleaseEvent(QMouseEvent *_me)
 
 
 
-void SampleClipView::mouseDoubleClickEvent( QMouseEvent * )
+void SampleClipView::mouseDoubleClickEvent( QMouseEvent * me )
 {
+	// gui-1211: enabled warp editing wins over the Knife guard. The guard exists so a knife click does not
+	// also open the sample picker / editor, but it ran first here, so with Knife active a double-click added
+	// and removed nothing even though Edit warp markers was on.
+	if (m_warpEditing)
+	{
+		if (me->button() != Qt::LeftButton) { return; }
+		if (warpGuideAt(warpGuides(m_clip->warpMarkers(), warpShift()), overlayFrame(0), me->pos()) >= 0) { removeWarpMarkerAt(me->pos()); }
+		else { addWarpMarkerAt(me->pos().x()); }
+		return;
+	}
+
 	if (m_trackView->trackContainerView()->knifeMode()) { return; }
 
 	const QString selectedAudioFile = FileDialog::openAudioFile();
@@ -569,7 +761,11 @@ void SampleClipView::paintEvent( QPaintEvent * pe )
 	QLinearGradient lingrad(0, 0, 0, height());
 	QColor c = painter.background().color();
 	if (muted) { c = c.darker(150); }
-	if (selected) { c = c.darker(150); }
+	// The selected body is darkened less than a muted one (120, not 150): the waveform is the clip's
+	// content and has to stay legible ON that body, and at 150 the theme's clip ink reaches only 2.2:1
+	// there, 3.0:1 at 130 (GUI SWEEP 050/m0-train-56). Still darker than an unselected clip, so
+	// selection reads, and muted clips keep their own, deader shade.
+	if (selected) { c = c.darker(120); }
 
 	lingrad.setColorAt( 1, c.darker( 300 ) );
 	lingrad.setColorAt( 0, c );
@@ -596,10 +792,9 @@ void SampleClipView::paintEvent( QPaintEvent * pe )
 		penColor.setHsv(penColor.hsvHue(), penColor.hsvSaturation() / 4, penColor.value());
 		p.setPen(penColor.darker(250));
 	}
-	if (selected)
-	{
-		p.setPen(p.pen().brush().color().darker(150));
-	}
+	// A selected clip's body above is already darker than an unselected one. Darkening the waveform's
+	// ink WITH it (the inherited behaviour) moves the content towards its own background and was the
+	// second half of the sweep failure, so the ink keeps the colour it has on an unselected clip.
 
 	const int spacing = BORDER_WIDTH + 1;
 	const float ppb = fixedClips() ?
@@ -626,11 +821,18 @@ void SampleClipView::paintEvent( QPaintEvent * pe )
 			.reversed = sample.reversed(),
 			// Q050-125: the drawn amplitude follows the effective gain (clip gain, envelope, fades)
 			// and the polarity sign, so the waveform shows the level the clip renders at.
-			.gainAt = [this](float t) { return gainAtNormalised(t); }
+			.gainAt = [this](float t) { return gainAtNormalised(t); },
+			.envelopeOutline = true  // gui-1201: a steady tone keeps its peak edges instead of one flat slab
 		};
 
-		m_sampleThumbnail.visualize(param, p);
+		// Q050-063: a warped clip draws each stretch between markers at its own width (SampleClipWarpEdit.cpp).
+		if (!paintWarpedWaveform(p, viewPortRect, spacing, -m_paintPixmapXPosition)) { m_sampleThumbnail.visualize(param, p); }
 	}
+	// gui-1202 (flip b-split-to-stems-quality-menu, D-WAV "illegible name"): the name's plate lies over the
+	// waveform BEFORE the overlays, so the clip's own content never runs under the letters while the fade
+	// and gain handles stay on top of it - and stay grabbable where they are drawn. The letters follow the
+	// overlays below, so a gain line or a warp guide cannot bury them.
+	paintNamePlate(p, c);
 	// The gain envelope, the clip-gain line and handle, the fades and their handles (SampleClipOverlays.cpp).
 	const ClipOverlayFrame frame = overlayFrame(static_cast<int>(-m_paintPixmapXPosition));
 	paintClipGain(p, shownEdits(), frame, textColor());  // Q050-125: the level line and its drag handle
@@ -638,9 +840,9 @@ void SampleClipView::paintEvent( QPaintEvent * pe )
 	paintFades(p, shownEdits(), m_clip->length().getTicks(), frame, textColor());
 	if (arrangement::modes().showTransients) { paintTransients(p, transientTicks(), frame, textColor()); }
 	paintSnapPoint(p, shownEdits(), frame, textColor());  // ED-022
+	paintWarpGuides(p, shownWarpGuides(), frame, QColor(0xff, 0xb0, 0x00), m_warpDrag);  // Q050-063
 
-	QString name = PathUtil::cleanName(m_clip->m_sample.sampleFile());
-	paintTextLabel(name, p);
+	paintNameLabel(p);
 
 	// disable antialiasing for borders, since its not needed
 	p.setRenderHint( QPainter::Antialiasing, false );
@@ -686,6 +888,9 @@ void SampleClipView::paintEvent( QPaintEvent * pe )
 		p.drawEllipse( 4, 5, 4, 4 );
 	}
 
+	// Q050-111: a clip with effects of its own says so, bottom right.
+	paintClipEffectsBadge(p, rect(), *m_clip, textColor(), textShadowColor());
+
 	p.end();
 
 	painter.drawPixmap(m_paintPixmapXPosition, 0, m_paintPixmap);
@@ -696,6 +901,12 @@ void SampleClipView::paintEvent( QPaintEvent * pe )
 
 void SampleClipView::reverseSample()
 {
+	// Cluster 1652: the reversal (the flag and the mirrored start offset below) is one
+	// user edit, so it is ONE journal step. The clip's checkpoint captures both values
+	// (SampleClip::saveSettings writes `off` and the `reversed` attribute, and
+	// loadSettings reads both back), so a single pre-change checkpoint undoes the
+	// whole action.
+	m_clip->addJournalCheckPoint();
 	m_clip->m_sample.setReversed(!m_clip->m_sample.reversed());
 	// The direction decides WHICH audio the clip plays, so the analysed range moves with it: the
 	// analysis cache is dropped and the next paint analyses the new audible window (the mirror of
@@ -704,6 +915,9 @@ void SampleClipView::reverseSample()
 	m_transientAudioKey.clear();
 	m_transientKey.clear();
 	m_clip->setStartTimeOffset(m_clip->length() - m_clip->startTimeOffset() - m_clip->sampleLength());
+	// Q050-162: the clip's own announcement of a direction change (the one its load
+	// path already makes), so a Repeat / Gate clip re-reads its transients.
+	emit m_clip->wasReversed();
 	Engine::getSong()->setModified();
 	update();
 }
@@ -715,6 +929,180 @@ void SampleClipView::setAutomationGhost()
 	auto aEditor = gui::getGUI()->automationEditor();
 	aEditor->setGhostSample(m_clip);
 	gui::getGUI()->mainWindow()->revealPanel(QStringLiteral("automation"));
+}
+
+int SampleClipView::warpShift() const
+{
+	return m_clip->startTimeOffset().getTicks();
+}
+
+namespace
+{
+
+/*! A warp gesture the engine refused: the command's own words, on the status bar and floating over the editor.
+ *  The gesture handlers used to drop the command's result, so a refusal left the musician with no marker and no
+ *  reason (cluster gui-1201). GUI thread only. */
+void reportWarpRefusal(const QString& title, const ControlResult& result)
+{
+	if (result.ok || getGUI() == nullptr || getGUI()->mainWindow() == nullptr) { return; }
+	getGUI()->mainWindow()->statusBar()->showMessage(result.errorMessage, 8000);
+	TextFloat::displayMessage(title, result.errorMessage, embed::getIconPixmap("error", 24, 24), 6000);
+}
+
+} // namespace
+
+void SampleClipView::setWarpEditing(bool editing)
+{
+	m_warpEditing = editing;
+	m_warpDrag = -1;
+	setNeedsUpdate(true);
+	update();
+}
+
+WarpMarkers SampleClipView::shownWarpMap() const
+{
+	WarpMarkers shown = m_clip->warpMarkers();
+	if (m_warpDrag < 0 || m_warpDrag >= shown.size()) { return shown; }
+	std::array<WarpMarker, WarpMarkers::MaxMarkers> moved{};
+	for (int i = 0; i < shown.size(); ++i) { moved[static_cast<std::size_t>(i)] = shown[i]; }
+	moved[static_cast<std::size_t>(m_warpDrag)].offsetTicks = m_warpDragOffset;
+	WarpMarkers preview;
+	// The drag keeps the marker between its neighbours, so this holds; if it ever did not, the committed map is shown.
+	return preview.set(std::span<const WarpMarker>(moved.data(), static_cast<std::size_t>(shown.size()))) ? preview : shown;
+}
+
+std::vector<WarpGuide> SampleClipView::shownWarpGuides() const
+{
+	return warpGuides(shownWarpMap(), warpShift());
+}
+
+std::vector<WarpWaveformSegment> SampleClipView::shownWarpSegments(int xOrigin)
+{
+	const WarpMarkers map = shownWarpMap();
+	if (map.empty() || m_clip->sample().reversed()) { return {}; }
+	const SampleWindow window = m_clip->sampleWindow();
+	ClipOverlayFrame frame = overlayFrame(xOrigin);
+	return warpWaveformSegments(map, window.sourceIn, window.sourceOut, static_cast<f_cnt_t>(m_clip->sample().sampleSize()),
+		m_clip->clipFramesPerTick(), warpShift(), frame);
+}
+
+bool SampleClipView::paintWarpedWaveform(QPainter& p, const QRect& viewPortRect, int spacing, int xOrigin)
+{
+	const std::vector<WarpWaveformSegment> segments = shownWarpSegments(xOrigin);
+	if (segments.empty()) { return false; }
+	const auto& sample = m_clip->m_sample;
+	for (const WarpWaveformSegment& segment : segments)
+	{
+		// The whole buffer's rectangle at this stretch's scale; the viewport cuts out the stretch itself.
+		const double whole = (segment.x1 - segment.x0) / (segment.end - segment.start);
+		if (whole > 1.0e8) { continue; }  // a few frames stretched across the clip: nothing to draw but a smear
+		const int left = segment.x0 - static_cast<int>(std::lround(segment.start * whole));
+		const auto param = SampleThumbnail::VisualizeParameters{
+			.sampleRect = QRect(left, spacing, static_cast<int>(std::lround(whole)), height() - spacing),
+			.viewportRect = QRect(segment.x0, viewPortRect.y(), segment.x1 - segment.x0, viewPortRect.height()),
+			.amplification = sample.amplification(),
+			.reversed = false,
+			.gainAt = {},
+			.envelopeOutline = true  // gui-1201: the same look as the unwarped waveform
+		};
+		m_sampleThumbnail.visualize(param, p);
+	}
+	return true;
+}
+
+void SampleClipView::addWarpEditMenu(QMenu* cm)
+{
+	QMenu* warp = cm->addMenu(tr("Warp markers"));
+	QAction* editing = warp->addAction(tr("Edit warp markers"));
+	editing->setCheckable(true);
+	editing->setChecked(m_warpEditing);
+	editing->setToolTip(tr("Double-click the waveform to add a marker, drag one to move it, double-click one to remove it"));
+	connect(editing, &QAction::toggled, this, &SampleClipView::setWarpEditing);
+
+	warp->addSeparator();
+	auto* group = new QActionGroup(warp);
+	const std::pair<QString, WarpSnap> choices[] = {
+		{tr("Snap to grid"), WarpSnap::Grid}, {tr("Snap to transients"), WarpSnap::Transient}, {tr("No snap"), WarpSnap::Off}};
+	for (const auto& [text, snap] : choices)
+	{
+		QAction* action = warp->addAction(text);
+		action->setCheckable(true);
+		action->setChecked(m_warpSnap == snap);
+		group->addAction(action);
+		connect(action, &QAction::triggered, this, [this, snap = snap]() { m_warpSnap = snap; });
+	}
+}
+
+bool SampleClipView::startWarpDrag(QMouseEvent* me)
+{
+	if (!m_warpEditing || me->button() != Qt::LeftButton || EditLocks::instance().locks(m_clip)) { return false; }
+	const std::vector<WarpGuide> guides = warpGuides(m_clip->warpMarkers(), warpShift());
+	const int index = warpGuideAt(guides, overlayFrame(0), me->pos());
+	if (index < 0) { return false; }
+	m_warpDrag = index;
+	m_warpDragFrame = guides[static_cast<std::size_t>(index)].sourceFrame;
+	m_warpDragStart = m_warpDragOffset = guides[static_cast<std::size_t>(index)].offsetTicks;
+	setNeedsUpdate(true);
+	update();
+	return true;
+}
+
+void SampleClipView::dragWarpMarker(QMouseEvent* me)
+{
+	const WarpMarkers& committed = m_clip->warpMarkers();
+	// A marker stays strictly between its neighbours in timeline position - warp.move's own rule.
+	const tick_t low = m_warpDrag > 0 ? committed[m_warpDrag - 1].offsetTicks + 1 : std::numeric_limits<tick_t>::min();
+	const tick_t high = m_warpDrag + 1 < committed.size() ? committed[m_warpDrag + 1].offsetTicks - 1
+		: std::numeric_limits<tick_t>::max();
+	const ClipOverlayFrame frame = overlayFrame(0);
+	const tick_t wanted = warpOffsetAtX(me->pos().x(), frame, warpShift());
+	// Alt drags without snapping, as it does for a clip's own move.
+	const WarpSnap snap = me->modifiers() & Qt::AltModifier ? WarpSnap::Off : m_warpSnap;
+	const float snapBars = getGUI()->songEditor()->m_editor->getSnapSize();
+	const int gridTicks = std::max(1, static_cast<int>(std::lround(snapBars * TimePos::ticksPerBar())));
+	const tick_t origin = m_clip->startPosition().getTicks() + warpShift();
+	const int reach = static_cast<int>(8 / std::max(0.001f, frame.pixelsPerTick));  // eight pixels
+	m_warpDragOffset = snapWarpOffset(wanted, snap, origin, gridTicks, snap == WarpSnap::Transient ? transientTicks() : std::vector<int>(),
+		reach, low, high);
+	setNeedsUpdate(true);
+	update();
+}
+
+void SampleClipView::finishWarpDrag()
+{
+	const tick_t offset = m_warpDragOffset;
+	const bool moved = offset != m_warpDragStart;
+	// Keep showing the dragged position until the command has landed: the map it writes is the one shown.
+	if (moved)
+	{
+		const ControlResult result = ControlRegistry::instance()->invoke(QStringLiteral("warp.move"), {{QStringLiteral("clip"), control::clipIdOf(m_clip)},
+			{QStringLiteral("source_frame"), static_cast<qint64>(m_warpDragFrame)}, {QStringLiteral("offset_ticks"), static_cast<qint64>(offset)}});
+		reportWarpRefusal(tr("Warp marker not moved"), result);
+	}
+	m_warpDrag = -1;
+	setNeedsUpdate(true);
+	update();
+}
+
+void SampleClipView::addWarpMarkerAt(int x)
+{
+	if (EditLocks::instance().locks(m_clip)) { return; }
+	// The marker pins the frame heard at the click, where it is heard: adding changes no sound, dragging then does.
+	const tick_t offset = warpOffsetAtX(x, overlayFrame(0), warpShift());
+	const f_cnt_t frame = m_clip->sourceFrameAt(TimePos(m_clip->startPosition().getTicks() + warpShift() + static_cast<int>(offset)));
+	const ControlResult added = ControlRegistry::instance()->invoke(QStringLiteral("warp.add"), {{QStringLiteral("clip"), control::clipIdOf(m_clip)},
+		{QStringLiteral("source_frame"), static_cast<qint64>(frame)}, {QStringLiteral("offset_ticks"), static_cast<qint64>(offset)}});
+	reportWarpRefusal(tr("Warp marker not added"), added);
+}
+
+void SampleClipView::removeWarpMarkerAt(const QPoint& pos)
+{
+	const std::vector<WarpGuide> guides = warpGuides(m_clip->warpMarkers(), warpShift());
+	const int index = warpGuideAt(guides, overlayFrame(0), pos);
+	if (index < 0 || EditLocks::instance().locks(m_clip)) { return; }
+	const ControlResult removed = ControlRegistry::instance()->invoke(QStringLiteral("warp.remove"), {{QStringLiteral("clip"), control::clipIdOf(m_clip)},
+		{QStringLiteral("source_frame"), static_cast<qint64>(guides[static_cast<std::size_t>(index)].sourceFrame)}});
+	reportWarpRefusal(tr("Warp marker not removed"), removed);
 }
 
 } // namespace lmms::gui

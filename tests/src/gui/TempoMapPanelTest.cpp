@@ -37,6 +37,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QLabel>
+#include <QPixmap>
 #include <QPushButton>
 #include <QTableWidget>
 #include <QTemporaryDir>
@@ -54,6 +56,26 @@ namespace
 QJsonObject mapState()
 {
 	return ControlRegistry::instance()->invoke(QStringLiteral("transport.tempo_map_get"), QJsonObject{}).result;
+}
+
+//! The panel's own summary line: the label that reports the map's size and the project tempo, and
+//! where a refused edit leaves the command's message.
+QLabel* summaryLabel(QWidget* panel)
+{
+	for (QLabel* label : panel->findChildren<QLabel*>())
+	{
+		if (label->text().contains(QStringLiteral("the map holds at most"))) { return label; }
+	}
+	return nullptr;
+}
+
+//! Where a driven run keeps the panel's picture: ZENE_SHOT_DIR names the directory the review's
+//! artifact goes to, and a plain run keeps it in @a fallback, a directory it throws away. The same
+//! checks run either way; only the file's home changes.
+QString refusalShotPath(const QString& fallback)
+{
+	const QString dir = qEnvironmentVariable("ZENE_SHOT_DIR");
+	return (dir.isEmpty() ? fallback : dir) + QStringLiteral("/tempo-map-negative-bpm-refused.png");
 }
 
 //! The panel's own "Ramp to Next" button: the only one whose label names a ramp.
@@ -211,6 +233,53 @@ private slots:
 		ControlRegistry::instance()->invoke(QStringLiteral("transport.tempo_map_clear"), QJsonObject{});
 	}
 
+	//! BUG 8 (cluster new-p16-244): the helper documents 0 - and only 0 - as "the tempo the map has in
+	//! force there, else the song's", but treated EVERY non-positive BPM that way: addEvent(tick, -1)
+	//! stored a valid event at the song's current tempo instead of refusing the invalid BPM.
+	void aNegativeTempoIsRefused()
+	{
+		ControlRegistry::instance()->invoke(QStringLiteral("transport.tempo_map_clear"), QJsonObject{});
+		QCOMPARE(mapState().value(QStringLiteral("event_count")).toInt(), 0);
+		QVERIFY(ControlRegistry::instance()->invoke(QStringLiteral("transport.tempo_map_add"),
+			{{QStringLiteral("tick"), 0}, {QStringLiteral("bpm"), 120}}).ok);
+		TempoMapPanel panel;
+		auto* table = panel.findChild<QTableWidget*>();
+		QLabel* summary = summaryLabel(&panel);
+		QVERIFY(table != nullptr);
+		QVERIFY(summary != nullptr);
+		QCOMPARE(panel.rowCount(), 1);
+		// A negative BPM is not the sentinel: no event, and the panel says why.
+		QVERIFY(!panel.addEvent(2 * 192, -1));
+		QCOMPARE(panel.rowCount(), 1);
+		QCOMPARE(mapState().value(QStringLiteral("event_count")).toInt(), 1);
+		QVERIFY2(summary->text().contains(QStringLiteral("below the minimum")), qPrintable(summary->text()));
+		// The picture this cluster's review asks for: the panel AS IT STANDS after that refused call -
+		// the command's message on the summary line, the table still holding its one row. The test that
+		// made the call takes it, so the assertion and the picture cannot drift apart.
+		QTemporaryDir throwaway;
+		QVERIFY(throwaway.isValid());
+		const QString shot = refusalShotPath(throwaway.path());
+		panel.show();
+		QCoreApplication::processEvents();
+		const QPixmap picture = panel.grab();
+		QVERIFY2(!picture.isNull(), "the panel did not render");
+		QVERIFY2(picture.save(shot, "PNG"), qPrintable(shot));
+		// A tempo under the engine's own floor takes the same path (the command refuses it).
+		QVERIFY(!panel.addEvent(2 * 192, 9));
+		QCOMPARE(panel.rowCount(), 1);
+		QCOMPARE(mapState().value(QStringLiteral("event_count")).toInt(), 1);
+		// 0 is still the sentinel: the event takes the tempo the map has in force at its tick ...
+		QVERIFY(panel.addEvent(2 * 192, 0));
+		QCOMPARE(panel.rowCount(), 2);
+		QCOMPARE(mapState().value(QStringLiteral("events")).toArray().at(1).toObject()
+			.value(QStringLiteral("bpm")).toInt(), 120);
+		// ... and a positive BPM is still the event's own.
+		QVERIFY(panel.addEvent(4 * 192, 90));
+		QCOMPARE(panel.rowCount(), 3);
+		QCOMPARE(table->item(2, 2)->text(), QStringLiteral("90"));
+		ControlRegistry::instance()->invoke(QStringLiteral("transport.tempo_map_clear"), QJsonObject{});
+	}
+
 	//! BUG 4 (cluster new-p17-187): the Ramp button was enabled for ANY selected row, but a
 	//! time-signature-only row has no tempo to ramp - the click did nothing and said nothing.
 	void theRampButtonIsOffOnAMetreOnlyRow()
@@ -257,6 +326,32 @@ private slots:
 		QCOMPARE(table->item(0, 0)->text(), QStringLiteral("1"));  // tick 0
 		QCOMPARE(table->item(1, 0)->text(), QStringLiteral("2"));  // tick 100: the 3/4 bar opens here
 		QCOMPARE(table->item(2, 0)->text(), QStringLiteral("3"));  // tick 250: that bar ended at 100+144
+		ControlRegistry::instance()->invoke(QStringLiteral("transport.tempo_map_clear"), QJsonObject{});
+	}
+
+	//! BUG 11 (cluster new-p12-260): the bar column walked the map one bar per iteration. A 1/32 metre
+	//! makes a bar six ticks (DefaultTicksPerBar 192 / 32) and a project file's event may sit at any
+	//! tick, so a row near the last signed tick cost 357,913,941 iterations - the panel froze while
+	//! filling it. The walk must reach the row by the quotient, and must still report the bar a
+	//! bar-at-a-time walk reached.
+	void theBarWalkDoesNotStepOncePerBar()
+	{
+		ControlRegistry::instance()->invoke(QStringLiteral("transport.tempo_map_clear"), QJsonObject{});
+		QCOMPARE(mapState().value(QStringLiteral("event_count")).toInt(), 0);
+		// 1/32 from tick 0, then an event at the last tick the format allows (tickProperty is 0..INT_MAX).
+		QVERIFY(ControlRegistry::instance()->invoke(QStringLiteral("transport.tempo_map_add"),
+			{{QStringLiteral("tick"), 0}, {QStringLiteral("numerator"), 1},
+				{QStringLiteral("denominator"), 32}}).ok);
+		QVERIFY(ControlRegistry::instance()->invoke(QStringLiteral("transport.tempo_map_add"),
+			{{QStringLiteral("tick"), 0x7fffffff}, {QStringLiteral("bpm"), 120}}).ok);
+		// The panel's own refresh does the walk; opening it is where the freeze showed.
+		TempoMapPanel panel;
+		auto* table = panel.findChild<QTableWidget*>();
+		QCOMPARE(panel.rowCount(), 2);
+		// 2147483647 / 6 = 357913941 whole bars after the first: bar 357913942, as the per-bar walk said.
+		QCOMPARE(table->item(1, 0)->text(), QStringLiteral("357913942"));
+		const qint64 steps = TempoMapPanel::barWalkStepsForTest();
+		QVERIFY2(steps <= 4, qPrintable(QStringLiteral("the bar walk took %1 steps").arg(steps)));
 		ControlRegistry::instance()->invoke(QStringLiteral("transport.tempo_map_clear"), QJsonObject{});
 	}
 };

@@ -28,6 +28,7 @@
 #include <QList>
 #include <QVector>
 #include <QMutex>
+#include <array>
 #include <span>
 #include <vector>
 
@@ -46,6 +47,7 @@ namespace lmms
 class Track;
 class AudioBusHandle;
 class SampleFrame;
+class SynthesisLoad;
 
 class LMMS_EXPORT PlayHandle : public ThreadableJob
 {
@@ -66,6 +68,11 @@ public:
 
 	constexpr static std::size_t MaxNumber = 1024;
 
+	//! Frames of period buffer a handle holds inline, so constructing one on the audio thread allocates nothing. The
+	//! engine's period never exceeds AudioEngine.h's DEFAULT_BUFFER_SIZE (checked in PlayHandle.cpp); a longer
+	//! period (a test may ask for one) falls back to a heap buffer.
+	constexpr static f_cnt_t InlineBufferFrames = 256;
+
 	PlayHandle( const Type type, f_cnt_t offset = 0 );
 
 	PlayHandle & operator = ( PlayHandle & p )
@@ -81,6 +88,13 @@ public:
 	virtual ~PlayHandle();
 
 	virtual bool affinityMatters() const
+	{
+		return false;
+	}
+
+	//! True when the handle's owner frees it: the engine then drops its reference without deleting it. Must not
+	//! allocate, lock or block (called on the render path).
+	virtual bool handOverToOwner() noexcept
 	{
 		return false;
 	}
@@ -133,6 +147,10 @@ public:
 
 	virtual bool isFromTrack( const Track * _track ) const = 0;
 
+	//! Q050-074.1: the instrument track's synthesis meter this handle's rendering counts toward, or
+	//! nullptr for a handle that synthesises for no instrument track (samples, previews, monitors).
+	virtual SynthesisLoad* synthesisLoad() noexcept { return nullptr; }
+
 	bool usesBuffer() const
 	{
 		return m_usesBuffer;
@@ -162,7 +180,11 @@ private:
 	f_cnt_t m_offset;
 	QThread* m_affinity;
 	QMutex m_processingLock;
-	std::vector<SampleFrame> m_playHandleBuffer;
+	// The buffer() view points into this object (the inline storage or the overflow vector), so the handle is not
+	// copyable: QMutex already deletes the copy constructor, and operator= above copies no buffer state.
+	std::array<SampleFrame, InlineBufferFrames> m_playHandleStorage{};
+	std::vector<SampleFrame> m_playHandleOverflow;	// only filled for a period longer than InlineBufferFrames
+	std::span<SampleFrame> m_playHandleBuffer;
 	bool m_bufferReleased;
 	bool m_usesBuffer;
 	AudioBusHandle* m_audioBusHandle{nullptr};

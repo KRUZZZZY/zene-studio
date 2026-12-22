@@ -70,6 +70,22 @@ public:
 	QString contextText() const;
 	//! Find @a text in the manual after (or, @a backward, before) the last match, wrapping round; false when absent.
 	bool findInManual(const QString& text, bool backward = false);
+	//! Q050-323: scroll the manual to @a anchor (a task anchor such as "task-mix-export" or an area such
+	//! as "mix") and bring the manual tab forward; false when the anchor is not in the manual.
+	bool scrollManualTo(const QString& anchor);
+	//! Q050-323 (r2): the anchor the manual is currently scrolled to - the named anchor whose rendered
+	//! position is at (or just above) the top of the viewport - or empty when none is named there. This
+	//! is what a navigation check reads instead of searching: it names where the view actually is.
+	QString manualAnchorAtView() const;
+	//! Q050-323 (r2): scroll the manual to the heading whose text is @a title (an <h2>/<h3>), then return
+	//! the anchor the view is at; empty when no heading carries that title. Test support for checking a
+	//! destination without searching for its body text.
+	QString scrollManualToTitle(const QString& title);
+	//! Q050-323 (r2): the anchor of the block that holds the text cursor's position in the manual, by
+	//! walking back through the rendered blocks to the nearest heading anchor; empty at the top.
+	QString manualAnchorAtCursor() const;
+	//! Q050-323: the manual's vertical scrollbar value after the last scroll (0 at its top).
+	int manualScroll() const;
 
 protected:
 	//! Shift+Enter in the manual's find field finds backwards.
@@ -80,6 +96,9 @@ private:
 	QWidget* makeManualTab();
 	//! A "topic:<anchor>" link opens the manual there; any other opens outside.
 	void follow(const QUrl& url);
+	//! A manual link: "tour:<name>" starts that tour over the main window, "topic:<anchor>" opens the manual
+	//! there, a link inside the manual stays in it, and any other opens where it belongs.
+	void followManualLink(const QUrl& url);
 	QTabWidget* m_tabs;
 	QTextBrowser* m_manual;
 	QTextBrowser* m_reference;
@@ -101,6 +120,8 @@ public:
 	//! The usable tours there are: their names (the file names) and titles. A file that is not a usable tour
 	//! (not JSON, no steps, or a step with no title or text) is left out and reported.
 	static QJsonArray tours();
+	//! The usable tour @a name as its file has it (title, steps); an empty object, and @a error, when there is none.
+	static QJsonObject tour(const QString& name, QString* error);
 	//! Start the tour @a name over @a window; nullptr (and @a error) when there is no such usable tour.
 	static GuidedTour* start(const QString& name, QWidget* window, QString* error);
 	int stepCount() const { return static_cast<int>(m_steps.size()); }

@@ -99,17 +99,17 @@ void MixerSendsBanner::fillPicker(int target)
 	// The returns, and the channel shown if it is not one (an agent may pick any channel).
 	Mixer* mixer = Engine::mixer();
 	QList<int> offered;
-	QString signature;
+	QList<QPair<QString, QString>> entries;
 	for (int i = 1; i < mixer->numChannels(); ++i)
 	{
 		if (!mixer->mixerChannel(i)->isBus() && i != target) { continue; }
 		offered << i;
-		signature += control::channelIdOf(mixer->mixerChannel(i)) + QLatin1Char('=') + mixer->mixerChannel(i)->m_name + QLatin1Char(';');
+		entries << qMakePair(control::channelIdOf(mixer->mixerChannel(i)), mixer->mixerChannel(i)->m_name);
 	}
 	const QSignalBlocker blocker(m_picker);
-	if (signature != m_pickerSignature)
+	if (entries != m_pickerEntries)
 	{
-		m_pickerSignature = signature;
+		m_pickerEntries = entries;
 		m_picker->clear();
 		for (const int i : offered) { m_picker->addItem(mixer->mixerChannel(i)->m_name, control::channelIdOf(mixer->mixerChannel(i))); }
 	}

@@ -28,6 +28,7 @@
 
 #include <QtTest>
 
+#include <QDebug>
 #include <QDomDocument>
 #include <QJsonArray>
 
@@ -42,6 +43,7 @@
 #include "InstrumentTrack.h"
 #include "Mixer.h"
 #include "MixerSnapshots.h"
+#include "MixerStrip.h"
 #include "MixerSurround.h"
 #include "ProjectInfo.h"
 #include "ProjectJournal.h"
@@ -75,6 +77,23 @@ void verifyLastUndoTransaction(const QString& command)
 
 //! The send from channel 1 to channel 2 (channel 1 also sends to the master).
 FloatModel* sendLevel() { return control::findMixerRoute(1, 2)->amount(); }
+
+QStringList& capturedWarnings()
+{
+	static QStringList warnings;
+	return warnings;
+}
+
+void captureWarnings(QtMsgType type, const QMessageLogContext&, const QString& message)
+{
+	if (type == QtWarningMsg) { capturedWarnings() << message; }
+}
+
+//! Leaves the singleton empty even when an assertion returns from the test early.
+struct ClearSnapshotsOnExit
+{
+	~ClearSnapshotsOnExit() { MixerSnapshots::instance().clear(); }
+};
 
 } // namespace
 
@@ -176,6 +195,23 @@ private slots:
 		QVERIFY(MixerSnapshots::instance().find(QStringLiteral("Verse")) != nullptr);
 	}
 
+	//! Cluster 5715: a mixer.solo_mode switch records its transaction (the previous mode, the
+	//! control.undo inverse, the mechanism); the mode is put back before asserting on its details
+	//! so a failure cannot cascade into the later slots.
+	void aSoloModeSwitchRecordsItsTransaction()
+	{
+		QVERIFY(!mixerstrip::additiveSolo());
+		QVERIFY(run(QStringLiteral("mixer.solo_mode"), {{QStringLiteral("mode"), QStringLiteral("additive")}}).ok);
+		verifyLastUndoTransaction(QStringLiteral("mixer.solo_mode"));
+		const QJsonArray records = run(QStringLiteral("control.transactions")).result.value(QStringLiteral("transactions")).toArray();
+		const QJsonObject record = records.isEmpty() ? QJsonObject() : records.last().toObject();
+		QVERIFY(run(QStringLiteral("mixer.solo_mode"), {{QStringLiteral("mode"), QStringLiteral("exclusive")}}).ok);
+		QVERIFY(!mixerstrip::additiveSolo());
+		QCOMPARE(record.value(QStringLiteral("before")).toObject().value(QStringLiteral("mode")).toString(), QStringLiteral("exclusive"));
+		QCOMPARE(record.value(QStringLiteral("mechanism")).toString(),
+			QStringLiteral("action checkpoint: the recorded undo step writes the previous solo mode back"));
+	}
+
 	//! A non-finite snapshot float must load as the same default a missing attribute gets.
 	void nonFiniteSnapshotFloatsAreReplaced()
 	{
@@ -209,6 +245,100 @@ private slots:
 		MixerSnapshots::instance().clear();
 	}
 
+	//! A malformed finite-looking value must take the persisted field's default, not QString's 0.
+	void malformedSnapshotFloatsUseFallbacks()
+	{
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("mixer-snapshots"));
+		doc.appendChild(root);
+		QDomElement snapshot = doc.createElement(QStringLiteral("snapshot"));
+		snapshot.setAttribute(QStringLiteral("name"), QStringLiteral("Malformed floats"));
+		root.appendChild(snapshot);
+		QDomElement savedChannel = doc.createElement(QStringLiteral("channel"));
+		savedChannel.setAttribute(QStringLiteral("id"), QStringLiteral("123"));
+		savedChannel.setAttribute(QStringLiteral("volume"), QStringLiteral("not-a-float"));
+		savedChannel.setAttribute(QStringLiteral("pan"), QStringLiteral("not-a-float"));
+		snapshot.appendChild(savedChannel);
+		QDomElement send = doc.createElement(QStringLiteral("send"));
+		send.setAttribute(QStringLiteral("to"), QStringLiteral("456"));
+		send.setAttribute(QStringLiteral("amount"), QStringLiteral("not-a-float"));
+		send.setAttribute(QStringLiteral("pan"), QStringLiteral("not-a-float"));
+		savedChannel.appendChild(send);
+
+		MixerSnapshots::instance().load(root);
+
+		const MixerSnapshot* loaded = MixerSnapshots::instance().find(QStringLiteral("Malformed floats"));
+		QVERIFY(loaded != nullptr);
+		QCOMPARE(loaded->channels.front().volume, 1.f);
+		QCOMPARE(loaded->channels.front().pan, 0.f);
+		QCOMPARE(loaded->channels.front().sends.front().amount, 1.f);
+		QCOMPARE(loaded->channels.front().sends.front().pan, 0.f);
+		MixerSnapshots::instance().clear();
+	}
+
+	//! Duplicate persisted names collapse to the first definition and remain unique on replacement.
+	void duplicateSnapshotNamesKeepTheFirstDefinition()
+	{
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("mixer-snapshots"));
+		doc.appendChild(root);
+		for (float volume : {0.25f, 0.75f})
+		{
+			QDomElement snapshot = doc.createElement(QStringLiteral("snapshot"));
+			snapshot.setAttribute(QStringLiteral("name"), QStringLiteral("Mix"));
+			QDomElement savedChannel = doc.createElement(QStringLiteral("channel"));
+			savedChannel.setAttribute(QStringLiteral("id"), QStringLiteral("123"));
+			savedChannel.setAttribute(QStringLiteral("volume"), volume);
+			snapshot.appendChild(savedChannel);
+			root.appendChild(snapshot);
+		}
+
+		MixerSnapshots::instance().load(root);
+
+		QCOMPARE(MixerSnapshots::instance().snapshots().size(), std::size_t{1});
+		const MixerSnapshot* loaded = MixerSnapshots::instance().find(QStringLiteral("Mix"));
+		QVERIFY(loaded != nullptr);
+		QCOMPARE(loaded->channels.front().volume, 0.25f);
+
+		MixerSnapshot replacement;
+		replacement.name = QStringLiteral("Mix");
+		MixerChannelState channelState;
+		channelState.volume = 0.5f;
+		replacement.channels.push_back(channelState);
+		QVERIFY(MixerSnapshots::instance().store(replacement));
+		QCOMPARE(MixerSnapshots::instance().snapshots().size(), std::size_t{1});
+		QCOMPARE(MixerSnapshots::instance().find(QStringLiteral("Mix"))->channels.front().volume, 0.5f);
+		MixerSnapshots::instance().clear();
+	}
+
+	//! A project carrying more snapshots than the store keeps loads the first MaxSnapshots and says so,
+	//! instead of dropping the rest without a word (a later save would lose them for good).
+	void overLimitSnapshotLoadIsReported()
+	{
+		ClearSnapshotsOnExit clearOnExit;
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("mixer-snapshots"));
+		doc.appendChild(root);
+		for (int i = 0; i <= MixerSnapshots::MaxSnapshots; ++i)
+		{
+			QDomElement snapshot = doc.createElement(QStringLiteral("snapshot"));
+			snapshot.setAttribute(QStringLiteral("name"), QStringLiteral("Over %1").arg(i));
+			root.appendChild(snapshot);
+		}
+
+		capturedWarnings().clear();
+		QtMessageHandler previous = qInstallMessageHandler(&captureWarnings);
+		MixerSnapshots::instance().load(root);
+		qInstallMessageHandler(previous);
+
+		QCOMPARE(MixerSnapshots::instance().snapshots().size(), static_cast<std::size_t>(MixerSnapshots::MaxSnapshots));
+		QVERIFY(MixerSnapshots::instance().find(QStringLiteral("Over 0")) != nullptr);
+		QVERIFY(MixerSnapshots::instance().find(QStringLiteral("Over %1").arg(MixerSnapshots::MaxSnapshots)) == nullptr);
+		const QString reported = capturedWarnings().join(QLatin1Char('\n'));
+		QVERIFY2(reported.contains(QStringLiteral("MixerSnapshots")), qPrintable(reported));
+		QVERIFY2(reported.contains(QStringLiteral("left out")), qPrintable(reported));
+	}
+
 	//! A non-finite downmix coefficient in the project XML must not reach a matrix.
 	void nonFiniteDownmixSettingsAreIgnored()
 	{
@@ -228,6 +358,38 @@ private slots:
 		QVERIFY(std::isfinite(surround::matrix(surround::Format::Surround51, surround::Format::Stereo)[0][2]));
 		QVERIFY(std::isfinite(surround::matrix(surround::Format::Surround51, surround::Format::Stereo)[0][4]));
 		surround::resetMixer();
+	}
+
+	//! A panner value that parses as NaN or infinity in the project XML loads the panner's default, and the
+	//! gains of every format stay finite (NaN in the position or spread would make every gain NaN).
+	void nonFinitePannerAttributesFallBackToTheDefaults()
+	{
+		QDomDocument doc;
+		QDomElement channelElement = doc.createElement(QStringLiteral("channel"));
+		doc.appendChild(channelElement);
+		QDomElement panElement = doc.createElement(QStringLiteral("surround"));
+		panElement.setAttribute(QStringLiteral("format"), QStringLiteral("5.1"));
+		panElement.setAttribute(QStringLiteral("pan"), QStringLiteral("1"));
+		panElement.setAttribute(QStringLiteral("x"), QStringLiteral("nan"));
+		panElement.setAttribute(QStringLiteral("y"), QStringLiteral("inf"));
+		panElement.setAttribute(QStringLiteral("lfe"), QStringLiteral("-inf"));
+		panElement.setAttribute(QStringLiteral("spread"), QStringLiteral("nan"));
+		channelElement.appendChild(panElement);
+
+		ChannelSurround side;
+		side.init(64);
+		side.load(channelElement);  // the reader Mixer::loadSettings() calls for each channel
+
+		const surround::PanPosition defaults{};
+		QVERIFY(side.pan().enabled);
+		QCOMPARE(side.pan().x, defaults.x);
+		QCOMPARE(side.pan().y, defaults.y);
+		QCOMPARE(side.pan().lfe, defaults.lfe);
+		QCOMPARE(side.pan().spread, defaults.spread);
+		for (int k = 0; k < surround::FormatCount; ++k)
+		{
+			for (const float gain : side.gains(static_cast<surround::Format>(k))) { QVERIFY(std::isfinite(gain)); }
+		}
 	}
 
 	void projectSettingsWriteAndUndo()
@@ -266,6 +428,45 @@ private slots:
 		ProjectInfo::instance().load(element);
 		QCOMPARE(ProjectInfo::instance().field(QStringLiteral("title")), QStringLiteral("Night Drive"));
 		ProjectInfo::instance().clear();
+	}
+
+	//! setFields must apply the same validation as setField: unknown names dropped, empty values
+	//! clear, oversized values truncated, and an unknown-only bulk set persists nothing.
+	void setFieldsFiltersUnknownAndTruncates()
+	{
+		ProjectInfo& info = ProjectInfo::instance();
+		info.clear();
+		info.setFields({{QStringLiteral("unknown"), QStringLiteral("x")}});
+		QVERIFY(info.fields().isEmpty());
+		QVERIFY(!info.shouldPersist());
+
+		const QString oversized(ProjectInfo::MaxFieldLength + 10, QLatin1Char('a'));
+		info.setFields({{QStringLiteral("title"), oversized}, {QStringLiteral("unknown"), QStringLiteral("x")},
+			{QStringLiteral("artist"), QStringLiteral("")}, {QStringLiteral("album"), QStringLiteral("Keep")}});
+		QCOMPARE(info.field(QStringLiteral("title")).size(), ProjectInfo::MaxFieldLength);
+		QCOMPARE(info.field(QStringLiteral("title")), QString(ProjectInfo::MaxFieldLength, QLatin1Char('a')));
+		QCOMPARE(info.field(QStringLiteral("album")), QStringLiteral("Keep"));
+		QVERIFY(!info.fields().contains(QStringLiteral("unknown")));
+		QVERIFY(!info.fields().contains(QStringLiteral("artist")));
+		QVERIFY(info.shouldPersist());
+		info.setFields(info.fields());
+		QCOMPARE(info.field(QStringLiteral("album")), QStringLiteral("Keep"));
+		QCOMPARE(info.field(QStringLiteral("title")).size(), ProjectInfo::MaxFieldLength);
+
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("song"));
+		info.save(doc, root);
+		const QDomElement element = root.firstChildElement(QStringLiteral("project-info"));
+		QCOMPARE(element.attribute(QStringLiteral("title")).size(), ProjectInfo::MaxFieldLength);
+		QVERIFY(!element.hasAttribute(QStringLiteral("unknown")));
+
+		// A bulk replace touches only the fields, never the document type.
+		QVERIFY(info.setDocumentType(QStringLiteral("mastering")));
+		info.setFields({});
+		QVERIFY(info.fields().isEmpty());
+		QCOMPARE(info.documentType(), QStringLiteral("mastering"));
+		info.clear();
+		QCOMPARE(info.documentType(), QStringLiteral("production"));
 	}
 
 	void aLockedTrackRefusesEdits()

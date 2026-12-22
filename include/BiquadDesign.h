@@ -107,6 +107,9 @@ struct BiquadSection
 	}
 	float run(float x, int channel) noexcept
 	{
+		// A channel outside the section's state is a caller error: pass the input through and touch
+		// nothing, rather than read or write past the fixed-size arrays.
+		if (channel < 0 || channel >= Channels) { return x; }
 		const float y = c.b0 * x + z1[channel];
 		z1[channel] = c.b1 * x - c.a1 * y + z2[channel];
 		z2[channel] = c.b2 * x - c.a2 * y;
@@ -115,10 +118,13 @@ struct BiquadSection
 };
 
 //! The one-pole smoothing coefficient that settles in @a ms at @a sampleRate (an envelope's
-//! attack or release): y += (1 - k) (x - y), written y = x + k (y - x).
+//! attack or release): y += (1 - k) (x - y), written y = x + k (y - x). A time that is not
+//! positive settles at once, so k is 0; a time shorter than one sample is not floored, so it
+//! settles as fast as the rate allows.
 inline float settleCoefficient(float ms, float sampleRate)
 {
-	return static_cast<float>(std::exp(-1.0 / std::max(1.0, static_cast<double>(ms) * 0.001 * static_cast<double>(sampleRate))));
+	if (!(ms > 0.f)) { return 0.f; }
+	return static_cast<float>(std::exp(-1.0 / (static_cast<double>(ms) * 0.001 * static_cast<double>(sampleRate))));
 }
 
 } // namespace lmms

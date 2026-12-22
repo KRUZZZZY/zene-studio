@@ -29,6 +29,7 @@
 #include "ClipView.h"
 
 #include "SampleClipOverlays.h"
+#include "SampleClipWarpEdit.h"
 #include "SampleThumbnail.h"
 
 namespace lmms
@@ -47,6 +48,22 @@ class SampleClipView : public ClipView
 public:
 	SampleClipView( SampleClip * _clip, TrackView * _tv );
 	~SampleClipView() override = default;
+
+	// Q050-063: warp marker authoring over the waveform. The markers are always drawn; while warp editing is on
+	// a double-click adds one (warp.add), a double-click on one removes it (warp.remove) and a drag moves it
+	// (warp.move on release), snapped to the grid or a transient, with the waveform previewed as it goes.
+	bool warpEditing() const { return m_warpEditing; }
+	void setWarpEditing(bool editing);
+	WarpSnap warpSnap() const { return m_warpSnap; }
+	void setWarpSnap(WarpSnap snap) { m_warpSnap = snap; }
+	//! True between the press on a marker and its release.
+	bool warpDragging() const { return m_warpDrag >= 0; }
+	//! The geometry the overlays are drawn and hit in: ticks to pixels from pixel @a xOrigin.
+	ClipOverlayFrame warpOverlayFrame(int xOrigin) { return overlayFrame(xOrigin); }
+	//! The markers as drawn: the clip's own map, with the marker being dragged at its proposed position.
+	std::vector<WarpGuide> shownWarpGuides() const;
+	//! The waveform stretches as drawn (empty for an unwarped or reversed clip, which draw as ever), from pixel @a xOrigin.
+	std::vector<WarpWaveformSegment> shownWarpSegments(int xOrigin = 0);
 
 public slots:
 	void updateSample();
@@ -82,6 +99,34 @@ private:
 	SampleThumbnail m_sampleThumbnail;
 	QPixmap m_paintPixmap;
 	long m_paintPixmapXPosition;
+	// Q050-063: the warp marker authoring state.
+	bool m_warpEditing = false;
+	WarpSnap m_warpSnap = WarpSnap::Grid;
+	int m_warpDrag = -1;           //!< the index of the marker being dragged, or -1
+	f_cnt_t m_warpDragFrame = 0;   //!< the source frame it pins (identity for warp.move)
+	tick_t m_warpDragStart = 0;    //!< its offset when the drag began
+	tick_t m_warpDragOffset = 0;   //!< the offset the drag proposes
+	int warpShift() const;         //!< the clip's startTimeOffset in ticks: the warp origin from the clip's left edge
+	WarpMarkers shownWarpMap() const;
+	bool startWarpDrag(QMouseEvent* me);
+	void dragWarpMarker(QMouseEvent* me);
+	void finishWarpDrag();
+	void addWarpMarkerAt(int x);
+	void removeWarpMarkerAt(const QPoint& pos);
+	void addWarpEditMenu(QMenu* cm);
+	bool paintWarpedWaveform(QPainter& p, const QRect& viewPortRect, int spacing, int xOrigin);
+	/*! gui-1202 (flip b-split-to-stems-quality-menu, D-WAV "illegible name"): the clip's name is drawn in
+	 *  its own opaque plate - right of the fade-in handle, left of the fade-out one, one text line tall and
+	 *  only as wide as the letters - so neither a handle nor the clip's waveform can sit under the name,
+	 *  while the rest of the waveform stays visible. clipNameLayout() is the one place the letters and
+	 *  their plate are worked out; the plate is filled over the waveform before the overlays and the
+	 *  letters are drawn on it after them. Both draw nothing for a clip with no sample file (no name).
+	 *  When the two fade handles meet, the room between them is gone: labelPlateRect() moves the plate to
+	 *  the room beside the pair instead of dropping the name, and such a plate lies in a fade's own
+	 *  region - so its colour is chosen for the shade paintRamp lays over it (@a underFade). */
+	void clipNameLayout(QRect* plate, QString* shown, bool* underFade = nullptr);
+	void paintNamePlate(QPainter& p, const QColor& body);
+	void paintNameLabel(QPainter& p);
 	// 0.5.0 L05 (ED-173): the fade handle being dragged and the length it shows.
 	FadeHandle m_fadeDrag = FadeHandle::None;
 	int m_fadeDragTicks = 0;

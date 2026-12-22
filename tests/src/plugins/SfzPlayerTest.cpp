@@ -26,7 +26,9 @@
 #include <QPushButton>
 #include <QTemporaryDir>
 
+#include <iostream>
 #include <memory>
+#include <sstream>
 
 #include "AutomatableModel.h"
 #include "ControlRegistry.h"
@@ -39,6 +41,17 @@
 #include "PluginFactory.h"
 #include "../core/ReversibilityTestSupport.h"
 #include "SfzTestSupport.h"
+// The test exercises the vendored Abseil copy through the include root tests/CMakeLists.txt gives this
+// target. The old relative include found this one header by path but left its own `absl/...` includes to the
+// compiler's search order: a host Abseil masked the misconfiguration on Linux, and windows-arm64, which has
+// none, stopped at "absl/meta/type_traits.h file not found".
+#include "absl/base/config.h"
+#include "absl/random/internal/iostream_state_saver.h"
+
+// The save/restore behaviour below is the vendored tree's (sfizz 1.2.3 pins Abseil 20230125.3). If the
+// compiler resolved a host Abseil instead, the test would silently cover the wrong code, so fail the build.
+static_assert(ABSL_LTS_RELEASE_VERSION == 20230125,
+              "SfzPlayerTest must compile against the vendored Abseil 20230125; add its include root to this target");
 
 using namespace lmms;
 using namespace lmms::sfz_test;
@@ -202,6 +215,45 @@ private slots:
 		QDomElement parent2 = doc2.createElement(QStringLiteral("state"));
 		doc2.appendChild(parent2);
 		QVERIFY(third.instrument->saveState(doc2, parent2).attribute(QStringLiteral("src")).endsWith(QStringLiteral("gone.sfz")));
+	}
+
+	//! The non-stream no-op saver does not write a diagnostic to stderr.
+	void nonStreamStateSaversAreSilent()
+	{
+		int value = 7;
+		std::ostringstream capturedStderr;
+		std::streambuf* const originalStderr = std::cerr.rdbuf(capturedStderr.rdbuf());
+		{
+			auto outputSaver = absl::random_internal::make_ostream_state_saver(value);
+			auto inputSaver = absl::random_internal::make_istream_state_saver(value);
+			(void)outputSaver;
+			(void)inputSaver;
+		}
+		std::cerr.rdbuf(originalStderr);
+
+		QVERIFY2(capturedStderr.str().empty(), "non-stream state saver wrote to stderr");
+	}
+
+	//! The stream overload still applies its requested formatting and restores prior stream state.
+	void ostreamStateSaverRestoresFormatting()
+	{
+		std::ostringstream stream;
+		stream.flags(std::ios_base::hex | std::ios_base::right);
+		stream.fill('0');
+		stream.precision(7);
+		const auto originalFlags = stream.flags();
+		const auto originalFill = stream.fill();
+		const auto originalPrecision = stream.precision();
+		{
+			auto saver = absl::random_internal::make_ostream_state_saver(
+				stream, std::ios_base::dec | std::ios_base::left);
+			(void)saver;
+			QCOMPARE(stream.flags(), std::ios_base::dec | std::ios_base::left);
+			QCOMPARE(stream.fill(), ' ');
+		}
+		QCOMPARE(stream.flags(), originalFlags);
+		QCOMPARE(stream.fill(), originalFill);
+		QCOMPARE(stream.precision(), originalPrecision);
 	}
 
 	//! plugin.list shows the instrument and says it loads; plugin.load puts it on a track; plugin.param_* read and set its models.

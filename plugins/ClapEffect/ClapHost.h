@@ -26,6 +26,7 @@
 #define LMMS_CLAP_HOST_H
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -37,6 +38,9 @@
 #include "ClapNoteQueue.h"
 #include "ClapParamDescriptor.h"
 #include "PluginHostChunking.h"
+#include "PluginParamGesture.h"
+
+namespace lmms { enum class PluginWindowSystem; }  // PluginWindowSystem.h
 
 namespace lmms::clap
 {
@@ -137,6 +141,8 @@ public:
 	auto paramsRevision() const -> std::uint32_t;
 	auto paramIndex(std::uint32_t id) const -> int;
 	auto paramPlain(std::uint32_t id) const -> double;
+	//! Lock free, GUI thread only: the plug-in's gesture reports since the last call, and the value (Q050-214)
+	void readParamEdits(std::uint32_t id, PluginParamGesture::Edits* edits);
 	auto paramNormalized(std::uint32_t id) const -> float;
 	auto paramDisplayValue(std::uint32_t id, double plainValue) const -> QString;
 
@@ -152,6 +158,11 @@ public:
 	//! The plug-in asked for a restart (block size/sample rate change).
 	auto needsReprepare() const -> bool;
 	void clearNeedsReprepare();
+	//! The plug-in reported a latency change (clap_host_latency.changed) since the last clear. Any
+	//! thread may have made the report; the owner re-reads latency() on its control thread and lets
+	//! its effect chain re-align - the one place that work may happen.
+	auto latencyChangePending() const -> bool;
+	void clearLatencyChangePending();
 	//! Main thread, from the owner's poll: everything the plug-in asked of the host since the last
 	//! call - its main-thread callback, parameter rescans, a flush while inactive (engine audit
 	//! E8). True when the plug-in marked its state dirty, so the project counts as modified.
@@ -164,8 +175,16 @@ public:
 	// ---- R4.3: the plug-in's own editor, embedded (ClapHostGui.cpp) ---------------------
 	//! 0.5.0 L10 (MX-094): the zoom the next openEditor() asks for (1 = the plug-in's own size).
 	void setEditorScale(double scale);
-	//! Main thread: create the plug-in's X11 gui and embed it in @a parentWindow.
+	//! Main thread: create the plug-in's gui and embed it in @a parentWindow - the platform's native
+	//! window (Q050-490: an X11 window id, an HWND or an NSView*, whatever QWidget::winId() gives there).
 	auto openEditor(void* parentWindow, QString* error) -> bool;
+	//! Q050-490: the window system the next openEditor() embeds in, instead of the running one, so a
+	//! test proves the Windows and macOS selection on any machine. Nothing in the product calls it.
+	void setEditorWindowSystem(PluginWindowSystem system);
+	//! Cluster 5540, main thread: the window that embeds the editor. The plug-in's request_resize is granted
+	//! only when this takes the size (it resizes the window and returns true), so the host window follows the
+	//! editor instead of clipping it. Unset, nothing embeds the editor and the plug-in's own set_size is all.
+	void setEditorResizeHandler(std::function<bool(int width, int height)> handler);
 	void closeEditor();
 	auto editorOpen() const -> bool;
 	//! The plug-in adjusts the size to what it can take (adjust_size), then applies it.

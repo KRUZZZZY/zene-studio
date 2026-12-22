@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 #include <QEvent>
 #include <QJsonArray>
@@ -91,7 +92,9 @@ void ArrangerRangeOverlay::beginRangeFrom(const QPoint& globalPos)
 bool ArrangerRangeOverlay::eventFilter(QObject* watched, QEvent* event)
 {
 	if (event->type() == QEvent::Resize) { setGeometry(static_cast<QWidget*>(watched)->rect()); }
-	if (event->type() == QEvent::Paint) { update(); }
+	// The overlay is a transparent child of the viewport it watches, and repainting it repaints that viewport, so an
+	// unconditional update() here would feed itself forever. Repaint only when the rows it draws have moved.
+	if (event->type() == QEvent::Paint && rangeRows() != m_paintedRows) { update(); }
 	return QWidget::eventFilter(watched, event);
 }
 
@@ -102,12 +105,26 @@ int ArrangerRangeOverlay::contentLeft() const
 	return views.first()->getTrackContentWidget()->mapTo(parentWidget(), QPoint(0, 0)).x();
 }
 
-tick_t ArrangerRangeOverlay::tickAt(int x) const
+double ArrangerRangeOverlay::ticksUnder(int x) const
 {
 	const float ppb = std::max(1.f, m_editor->pixelsPerBar());
-	const double ticks = m_editor->currentPosition().getTicks() + (x - contentLeft()) * TimePos::ticksPerBar() / ppb;
+	return m_editor->currentPosition().getTicks() + (x - contentLeft()) * TimePos::ticksPerBar() / ppb;
+}
+
+tick_t ArrangerRangeOverlay::tickAt(int x) const
+{
 	const double snap = std::max(1.0, static_cast<double>(m_editor->getSnapSize()) * TimePos::ticksPerBar());
-	return static_cast<tick_t>(std::max(0.0, std::round(ticks / snap) * snap));
+	const double rounded = std::round(ticksUnder(x) / snap) * snap;
+	// The view's left edge is a tick itself, so snapping can round an edge past the last tick a tick_t holds, and a
+	// floating to integer conversion out of range is undefined. The mapping stops at the tick domain's ends - no point
+	// is negative, and every point inside the range maps as it did before.
+	return static_cast<tick_t>(std::clamp(rounded, 0.0, static_cast<double>(std::numeric_limits<tick_t>::max())));
+}
+
+tick_t ArrangerRangeOverlay::tickAtUnsnapped(int x) const
+{
+	// Clamped to the tick domain like tickAt: the same floating to integer conversion would be undefined past it.
+	return static_cast<tick_t>(std::clamp(ticksUnder(x), 0.0, static_cast<double>(std::numeric_limits<tick_t>::max())));
 }
 
 Track* ArrangerRangeOverlay::trackAt(int y) const
@@ -160,7 +177,8 @@ void ArrangerRangeOverlay::paintEvent(QPaintEvent*)
 	fill.setAlpha(48);
 	QPainter p(this);
 	p.setPen(QPen(tokens::palette().accent, 1));
-	for (const QRect& row : rangeRows())
+	m_paintedRows = rangeRows();
+	for (const QRect& row : m_paintedRows)
 	{
 		if (row.isEmpty()) { continue; }
 		p.fillRect(row, fill);
@@ -219,8 +237,10 @@ void ArrangerRangeOverlay::finishGesture(const QPoint& to)
 	case Tool::Zoom:
 		if (std::abs(to.x() - m_from.x()) > 4)
 		{
+			// The span the pointer covered, not the grid's: a zoom is a view change, and snapping both ends
+			// collapsed a drag inside one snap interval onto a single tick (BUG 4, new-p12-308).
 			ControlRegistry::instance()->invoke(QStringLiteral("arrangement.zoom"),
-				{{QStringLiteral("start"), std::min(tickAt(m_from.x()), tickAt(to.x()))}, {QStringLiteral("end"), std::max(tickAt(m_from.x()), tickAt(to.x()))}});
+				{{QStringLiteral("start"), std::min(tickAtUnsnapped(m_from.x()), tickAtUnsnapped(to.x()))}, {QStringLiteral("end"), std::max(tickAtUnsnapped(m_from.x()), tickAtUnsnapped(to.x()))}});
 		}
 		break;
 	default: dispatchRange(to); break;

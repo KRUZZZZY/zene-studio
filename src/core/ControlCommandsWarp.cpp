@@ -38,6 +38,7 @@
  */
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <span>
 
@@ -45,9 +46,11 @@
 #include <QJsonObject>
 #include <QString>
 
+#include "AudioEngine.h"
 #include "ControlEdit.h"
 #include "ControlRegistry.h"
 #include "ControlWarpSupport.h"
+#include "Engine.h"
 #include "RubberBandStretch.h"
 
 namespace lmms
@@ -120,8 +123,15 @@ QJsonObject warpState(const ClipRef& ref, const SampleClip& clip)
 	const WarpStretchMode mode = clip.warpStretchMode();
 	out.insert(QStringLiteral("stretch_algorithm"),
 		mode == WarpStretchMode::Resample ? QStringLiteral("resampler")
+		: warpModeRepeatsTransients(mode) ? QStringLiteral("transients")
 		: warpModeUsesRubberBand(mode) && RubberBandPool::available()
 			? QStringLiteral("rubberband") : QStringLiteral("wsola"));
+	// Q050-162: the Repeat / Gate interval (reported in every mode - it is kept
+	// across mode switches) and the transients a Repeat / Gate render segments
+	// the clip at (0 in every other mode: they are only analysed for those two).
+	out.insert(QStringLiteral("repeat_rate"), repeatRateJson(clip.transientRepeatRate()));
+	out.insert(QStringLiteral("transient_count"),
+		warpModeRepeatsTransients(mode) ? clip.transientTable().size() : 0);
 	out.insert(QStringLiteral("renders_linearly"), clip.rendersLinearly());
 	out.insert(QStringLiteral("marker_count"), clip.warpMarkers().size());
 	out.insert(QStringLiteral("max_markers"), WarpMarkers::MaxMarkers);
@@ -137,6 +147,7 @@ QJsonObject warpBefore(const ClipRef& ref, const SampleClip& clip)
 	before.insert(QStringLiteral("tempo_mode"), tempoModeName(clip.warpTempoMode()));
 	before.insert(QStringLiteral("source_tempo"), static_cast<double>(clip.sourceTempo()));
 	before.insert(QStringLiteral("stretch"), warpStretchModeName(clip.warpStretchMode()));
+	before.insert(QStringLiteral("repeat_rate"), clip.transientRepeatRate().name());
 	return before;
 }
 
@@ -173,6 +184,27 @@ SampleClip* resolveSampleClip(const QJsonObject& args, ClipRef* ref, ControlResu
 	return clip;
 }
 
+//! A marker field is a whole number, because both destinations are integers:
+//! sourceFrame is an f_cnt_t and offsetTicks a tick_t. A JSON number is a double,
+//! so a fraction would be truncated into a marker the caller did not ask for.
+//! NaN fails the comparison, which is the other value the casts below cannot take.
+static bool isWholeNumber(const QJsonValue& value)
+{
+	if (!value.isDouble()) { return false; }
+	const double number = value.toDouble();
+	return number == std::floor(number);
+}
+
+//! A marker offset is a tick_t (int32). A JSON number outside that range cannot be cast to
+//! it (a double-to-int conversion out of range is undefined behaviour), so refuse it first.
+static bool offsetIsTickRange(const QJsonValue& offset)
+{
+	if (!isWholeNumber(offset)) { return false; }
+	const double ticks = offset.toDouble();
+	return ticks >= static_cast<double>(std::numeric_limits<tick_t>::min())
+		&& ticks <= static_cast<double>(std::numeric_limits<tick_t>::max());
+}
+
 bool readMarker(const QJsonValue& value, WarpMarker* marker, ControlResult* error)
 {
 	if (!value.isObject())
@@ -186,12 +218,13 @@ bool readMarker(const QJsonValue& value, WarpMarker* marker, ControlResult* erro
 	const QJsonValue frameValue = object.value(QStringLiteral("source_frame"));
 	const QJsonValue offsetValue = object.value(QStringLiteral("offset_ticks"));
 	const double sourceFrame = frameValue.toDouble(-1.0);
-	if (!frameValue.isDouble() || sourceFrame < 0.0
-		|| sourceFrame > static_cast<double>(MaxSchemaInteger) || !offsetValue.isDouble())
+	if (!isWholeNumber(frameValue) || sourceFrame < 0.0
+		|| sourceFrame > static_cast<double>(MaxSchemaInteger) || !offsetIsTickRange(offsetValue))
 	{
 		*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
 			QStringLiteral("a marker needs an integer 'source_frame' in 0..%1 and an integer "
-				"'offset_ticks'").arg(MaxSchemaInteger));
+				"'offset_ticks' in %2..%3").arg(MaxSchemaInteger)
+				.arg(std::numeric_limits<tick_t>::min()).arg(std::numeric_limits<tick_t>::max()));
 		return false;
 	}
 	marker->sourceFrame = static_cast<f_cnt_t>(sourceFrame);
@@ -252,6 +285,9 @@ QJsonObject warpStateSchema(QJsonObject extra)
 		{QStringLiteral("stretch"), stringProperty()},
 		{QStringLiteral("stretch_algorithm"), stringProperty()},
 		{QStringLiteral("renders_linearly"), booleanProperty()},
+		// Q050-162: the Repeat / Gate interval and the transients they segment at.
+		{QStringLiteral("repeat_rate"), objectProperty()},
+		{QStringLiteral("transient_count"), integerProperty(0, TransientTable::MaxTransients)},
 		{QStringLiteral("marker_count"), integerProperty(0, WarpMarkers::MaxMarkers)},
 		{QStringLiteral("max_markers"), integerProperty(0, WarpMarkers::MaxMarkers)},
 		{QStringLiteral("markers"), arrayProperty()},
@@ -277,7 +313,25 @@ QJsonObject stretchModeProperty()
 		{QStringLiteral("enum"), QJsonArray{QStringLiteral("re_pitch"),
 			QStringLiteral("beats"), QStringLiteral("tones"), QStringLiteral("texture"),
 			QStringLiteral("complex"), QStringLiteral("preserve_pitch"),
+			QStringLiteral("repeat"), QStringLiteral("gate"),
 			QStringLiteral("resample"), QStringLiteral("rubberband")}}};
+}
+
+QJsonObject repeatRateJson(const TransientRepeatRate& rate)
+{
+	const double outputRate = Engine::audioEngine()->outputSampleRate();
+	QJsonObject out{{QStringLiteral("name"), rate.name()}, {QStringLiteral("synced"), rate.synced()},
+		{QStringLiteral("interval_ms"),
+			rate.intervalFrames(Engine::framesPerTick(static_cast<sample_rate_t>(outputRate)), outputRate)
+				/ outputRate * 1000.0}};
+	if (rate.synced()) { out.insert(QStringLiteral("division"), rate.divisionName()); }
+	return out;
+}
+
+QJsonObject repeatDivisionProperty()
+{
+	return enumProperty({QStringLiteral("1/1"), QStringLiteral("1/2"), QStringLiteral("1/4"),
+		QStringLiteral("1/8"), QStringLiteral("1/16"), QStringLiteral("1/32")});
 }
 
 QJsonObject markerProperty()

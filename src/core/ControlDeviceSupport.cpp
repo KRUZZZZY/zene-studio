@@ -30,6 +30,7 @@
 #include <QStringList>
 
 #include "AutomatableModel.h"
+#include "ControlEdit.h"
 #include "Effect.h"
 #include "EffectChain.h"
 #include "Engine.h"
@@ -37,8 +38,10 @@
 #include "InstrumentTrack.h"
 #include "LinkedModelGroups.h"
 #include "Mixer.h"
+#include "ParameterReadOnly.h"
 #include "Plugin.h"
 #include "PluginFactory.h"
+#include "SampleClip.h"
 #include "SampleTrack.h"
 #include "Song.h"
 #include "Track.h"
@@ -53,20 +56,7 @@ namespace
 
 QString trackTypeName(Track::Type type)
 {
-	switch (type)
-	{
-		case Track::Type::Instrument: return QStringLiteral("instrument");
-		case Track::Type::Pattern: return QStringLiteral("pattern");
-		case Track::Type::Sample: return QStringLiteral("sample");
-		case Track::Type::Event: return QStringLiteral("event");
-		case Track::Type::Video: return QStringLiteral("video");
-		case Track::Type::Automation: return QStringLiteral("automation");
-		case Track::Type::HiddenAutomation: return QStringLiteral("hidden_automation");
-		// A folder track (owner items 3+20+21).
-		case Track::Type::Folder: return QStringLiteral("folder");
-		case Track::Type::Count: break;
-	}
-	return QStringLiteral("unknown");
+	return control::trackTypeNameOf(type);
 }
 
 bool resolveTrackTarget(const QString& id, ControlTarget* target, ControlResult* error)
@@ -78,20 +68,20 @@ bool resolveTrackTarget(const QString& id, ControlTarget* target, ControlResult*
 			QStringLiteral("'%1' is not a target id of the form trk-<n>").arg(id));
 		return false;
 	}
-	// By id, not by position (SPEC-stable-ids.md): the number names the track
-	// object, so a device chain is still addressable after a sibling moves.
-	const TrackContainer::TrackList& tracks = Engine::getSong()->tracks();
-	Track* track = nullptr;
-	for (Track* candidate : tracks)
-	{
-		if (candidate->id() == wanted) { track = candidate; break; }
-	}
-	if (track == nullptr)
+	// No song yet (or torn down): there is no track to find. remote.target is
+	// engine-free, so it reaches this resolver before a song is open.
+	const Song* song = Engine::getSong();
+	if (song == nullptr)
 	{
 		*error = ControlResult::failure(ControlErrorKind::NotFound,
-			QStringLiteral("no track %1 (the song has %2)").arg(id).arg(tracks.size()));
+			QStringLiteral("no track %1 (no song is open)").arg(id));
 		return false;
 	}
+	// By id, not by position (SPEC-stable-ids.md): the number names the track
+	// object, so a device chain is still addressable after a sibling moves. The
+	// Pattern Editor's own tracks carry devices like the song's (Rune D11).
+	Track* track = control::resolveSongOrPatternTrack(id, error);
+	if (track == nullptr) { return false; }
 
 	target->id = id;
 	target->kind = QStringLiteral("track");
@@ -227,6 +217,28 @@ bool resolvePostInsertsTarget(const QString& id, ControlTarget* target, ControlR
 	return true;
 }
 
+/*! Q050-111: "clip-<n>" - an audio clip's own effects (SampleClip::clipEffects()), addressed like a track's
+ *  chain by every device command. Only an audio clip carries one: a MIDI, pattern or automation clip is a typed
+ *  refusal, not an empty chain that would take a device and never sound it. */
+bool resolveClipTarget(const QString& id, ControlTarget* target, ControlResult* error)
+{
+	ClipRef ref;
+	if (!resolveClip(id, &ref, error)) { return false; }
+	auto* clip = dynamic_cast<SampleClip*>(ref.clip);
+	if (clip == nullptr)
+	{
+		*error = ControlResult::failure(ControlErrorKind::Refused,
+			QStringLiteral("%1 is a %2 clip: clip effects are carried by audio clips only").arg(id, ref.clip->nodeName()));
+		return false;
+	}
+	target->id = id;
+	target->kind = QStringLiteral("clip");
+	target->typeName = QStringLiteral("audio_clip");
+	target->chain = clip->clipEffects();
+	target->instrumentTrack = nullptr;
+	return true;
+}
+
 } // namespace
 
 bool resolveControlTarget(const QString& id, ControlTarget* target, ControlResult* error)
@@ -234,8 +246,9 @@ bool resolveControlTarget(const QString& id, ControlTarget* target, ControlResul
 	if (postinserts::isTarget(id)) { return resolvePostInsertsTarget(id, target, error); }
 	if (id.startsWith(QLatin1String("trk-"))) { return resolveTrackTarget(id, target, error); }
 	if (id.startsWith(QLatin1String("ch-"))) { return resolveChannelTarget(id, target, error); }
+	if (id.startsWith(QLatin1String("clip-"))) { return resolveClipTarget(id, target, error); }
 	*error = ControlResult::failure(ControlErrorKind::InvalidArgs,
-		QStringLiteral("'%1' is not a target id of the form trk-<n> or ch-<n>").arg(id));
+		QStringLiteral("'%1' is not a target id of the form trk-<n>, ch-<n> or clip-<n>").arg(id));
 	return false;
 }
 
@@ -276,25 +289,28 @@ Effect* resolveControlEffect(const ControlTarget& target, const QString& pluginI
 	return nullptr;
 }
 
+QList<EffectChain*> otherDeviceChains(const ControlTarget& target)
+{
+	QList<EffectChain*> chains;
+	if (target.kind != QLatin1String("channel")) { return chains; }
+	for (int i = 0; i < Engine::mixer()->numChannels(); ++i)
+	{
+		MixerChannel* channel = Engine::mixer()->mixerChannel(i);
+		if (&channel->m_fxChain != target.chain) { continue; }
+		for (int c = 1; c < channel->m_rack.chainCount(); ++c) { chains.append(channel->m_rack.chain(c)); }
+		chains.append(&channel->m_postInserts.chain());  // 0.5.0 MX-082
+	}
+	return chains;
+}
+
 namespace
 {
 
 Effect* rackChainEffect(const ControlTarget& target, int id)
 {
-	if (target.kind != QLatin1String("channel")) { return nullptr; }
-	for (int i = 0; i < Engine::mixer()->numChannels(); ++i)
+	for (const EffectChain* chain : otherDeviceChains(target))
 	{
-		const MixerChannel* channel = Engine::mixer()->mixerChannel(i);
-		if (&channel->m_fxChain != target.chain) { continue; }
-		for (int c = 1; c < channel->m_rack.chainCount(); ++c)
-		{
-			for (Effect* effect : channel->m_rack.chain(c)->effects())
-			{
-				if (effect->id() == id) { return effect; }
-			}
-		}
-		// 0.5.0 MX-082: and so are its post-fader inserts.
-		for (Effect* effect : channel->m_postInserts.chain().effects())
+		for (Effect* effect : chain->effects())
 		{
 			if (effect->id() == id) { return effect; }
 		}
@@ -341,6 +357,10 @@ QJsonObject controlParameterJson(const AutomatableModel* model, int index)
 	out.insert(QStringLiteral("step"), static_cast<double>(model->step<float>()));
 	out.insert(QStringLiteral("type"),
 		boolean != nullptr ? QStringLiteral("boolean") : QStringLiteral("number"));
+	// stress-4: a parameter the plug-in owns (VST3 kIsReadOnly, CLAP_PARAM_IS_READONLY - a meter, an output,
+	// DPF's "Buffer Size") says so, and plugin.param_set refuses it. Written only when true, so every other
+	// parameter's object is what it was.
+	if (isParameterReadOnly(model)) { out.insert(QStringLiteral("read_only"), true); }
 	return out;
 }
 
@@ -444,6 +464,14 @@ AutomatableModel* controlResolveParameter(Effect* effect, const QString& name, i
 	return controlResolveParameterIn(controlEffectParameters(effect), name, index, hasIndex, error);
 }
 
+QString controlPluginOwnName(const Plugin* plugin)
+{
+	// A hosted format's descriptor names the FORMAT ("VST3", "CLAP"); the plug-in's own name is its key's.
+	const Plugin::Descriptor::SubPluginFeatures::Key& key = plugin->key();
+	if (!key.name.isEmpty()) { return key.name; }
+	return QString::fromUtf8(plugin->descriptor()->displayName);
+}
+
 QJsonObject controlEffectJson(Effect* effect, int index)
 {
 	QJsonObject out;
@@ -451,11 +479,20 @@ QJsonObject controlEffectJson(Effect* effect, int index)
 	out.insert(QStringLiteral("index"), index);
 	out.insert(QStringLiteral("plugin"), QString::fromUtf8(effect->descriptor()->name));
 	out.insert(QStringLiteral("display_name"), QString::fromUtf8(effect->descriptor()->displayName));
+	out.insert(QStringLiteral("plugin_name"), controlPluginOwnName(effect));  // Rune 515: the plug-in's own name
+	out.insert(QStringLiteral("delta"), effect->deltaTap().enabled());          // Rune W3: plugin.delta's switch
 	out.insert(QStringLiteral("enabled"), effect->isEnabled());
 	out.insert(QStringLiteral("processing"), effect->isProcessingAudio());
 	out.insert(QStringLiteral("wet"), static_cast<double>(effect->wetLevel()));
 	out.insert(QStringLiteral("latency_frames"), effect->latencyFrames());
 	out.insert(QStringLiteral("parameters"), controlParameterList(effect));
+	if (!effect->openableFileType().isEmpty())  // Rune lane 3 (D16): the model an amplifier runs
+	{
+		const Effect::OpenedFile file = effect->openedFile();
+		out.insert(QStringLiteral("model_path"), file.path);
+		out.insert(QStringLiteral("model_state"), file.state);
+		out.insert(QStringLiteral("model_status"), file.status);
+	}
 	return out;
 }
 
@@ -484,6 +521,62 @@ QString controlEffectStateXml(Effect* effect)
 	return doc.toString();
 }
 
+namespace
+{
+
+//! The attribute values of \a attributes that identify a hosted plugin: every
+//! attribute but display metadata ("name" and VST2 "maker").
+Plugin::Descriptor::SubPluginFeatures::Key::AttributeMap identityOf(
+	Plugin::Descriptor::SubPluginFeatures::Key::AttributeMap attributes)
+{
+	attributes.remove(QStringLiteral("name"));
+	attributes.remove(QStringLiteral("maker"));
+	return attributes;
+}
+
+//! The reason a document's hosted_id (a LADSPA label, the "plugin" key attribute)
+//! is not the device's, or an empty string when it is or the document has none.
+QString hostedIdMismatch(const QDomElement& root,
+	const Plugin::Descriptor::SubPluginFeatures::Key& key)
+{
+	const QString hostedId = root.attribute(QStringLiteral("hosted_id"));
+	const QString deviceId = key.attributes.value(QStringLiteral("plugin"));
+	if (hostedId.isEmpty() || hostedId == deviceId) { return QString(); }
+	return QStringLiteral("the state file holds hosted plugin '%1'; this device is '%2'")
+		.arg(hostedId, deviceId);
+}
+
+//! An empty string when a state document names the hosted plugin \a key, else
+//! the reason it names another one.
+//!
+//! The root's hosted_id and hosted_uri only identify a LADSPA label or an LV2
+//! URI. A VST3 key is (file, class) and a CLAP key is (file, id), so for those
+//! formats both are empty and the document's own identity is hosted_file plus
+//! the wrapper's <key> element (the last child of the body, where
+//! controlEffectStateXml() appends it): state saved from one class or plugin ID
+//! must not load into another. A document older than either of them carries no
+//! such field and is not held to it.
+QString hostedIdentityMismatch(const QDomElement& root, const QDomElement& body,
+	const Plugin::Descriptor::SubPluginFeatures::Key& key)
+{
+	if (key.attributes.isEmpty()) { return QString(); }
+	const QString deviceFile = key.attributes.value(QStringLiteral("file"));
+	if (root.hasAttribute(QStringLiteral("hosted_file"))
+		&& root.attribute(QStringLiteral("hosted_file")) != deviceFile)
+	{
+		return QStringLiteral("the state file holds hosted plugin file '%1'; this device is '%2'")
+			.arg(root.attribute(QStringLiteral("hosted_file")), deviceFile);
+	}
+	const QDomElement keyElement = body.lastChildElement(QStringLiteral("key"));
+	if (keyElement.isNull()) { return QString(); }
+	const Plugin::Descriptor::SubPluginFeatures::Key documentKey(keyElement);
+	if (identityOf(documentKey.attributes) == identityOf(key.attributes)) { return QString(); }
+	return QStringLiteral("the state file holds a different hosted plugin than this device "
+		"(its bundle, class or plugin ID does not match)");
+}
+
+} // namespace
+
 ControlResult controlRestoreEffectState(Effect* effect, const QByteArray& xml)
 {
 	QDomDocument doc;
@@ -511,13 +604,11 @@ ControlResult controlRestoreEffectState(Effect* effect, const QByteArray& xml)
 			QStringLiteral("the state file holds '%1' state; this device is '%2'")
 				.arg(root.attribute(QStringLiteral("plugin")), plugin));
 	}
-	const QString hostedId = root.attribute(QStringLiteral("hosted_id"));
 	const Plugin::Descriptor::SubPluginFeatures::Key& key = effect->key();
-	if (!hostedId.isEmpty() && hostedId != key.attributes.value(QStringLiteral("plugin")))
+	const QString hostedIdMessage = hostedIdMismatch(root, key);
+	if (!hostedIdMessage.isEmpty())
 	{
-		return ControlResult::failure(ControlErrorKind::Refused,
-			QStringLiteral("the state file holds hosted plugin '%1'; this device is '%2'")
-				.arg(hostedId, key.attributes.value(QStringLiteral("plugin"))));
+		return ControlResult::failure(ControlErrorKind::Refused, hostedIdMessage);
 	}
 	// An LV2 device is identified by its URI, and every LV2 effect shares the
 	// descriptor name "lv2effect" - so without this check a state file written
@@ -537,6 +628,11 @@ ControlResult controlRestoreEffectState(Effect* effect, const QByteArray& xml)
 	{
 		return ControlResult::failure(ControlErrorKind::InvalidArgs,
 			QStringLiteral("the state file carries no <%1> element").arg(effect->nodeName()));
+	}
+	const QString identityMismatch = hostedIdentityMismatch(root, body, key);
+	if (!identityMismatch.isEmpty())
+	{
+		return ControlResult::failure(ControlErrorKind::Refused, identityMismatch);
 	}
 	effect->restoreState(body);
 

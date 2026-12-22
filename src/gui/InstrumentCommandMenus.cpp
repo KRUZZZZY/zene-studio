@@ -103,10 +103,17 @@ ListSpec layerZones(const QString& track)
 		QStringLiteral("low_key"), QStringLiteral("high_key"), QStringLiteral("low_velocity"), QStringLiteral("high_velocity")}, where);
 	out.title = titled("Layer Zones", track);
 	out.summaryKeys = QStringList{QStringLiteral("layer_count"), QStringLiteral("max_layers")};
+	// gui-1129: a zone's key and velocity ranges are edited where the list shows them: the row's first action
+	// asks for them with rack.layer_zone_set, which writes the zone back at its own index, so Enter and a
+	// double-click on a row edit it (theme 18) instead of dropping the zone.
+	RowAction edit = act("Edit...", "rack.layer_zone_set", {{QStringLiteral("zone"), QStringLiteral("zone")}}, where, true);
+	// gui-1201: the list names the zone and its ranges; the form says the edit in words, so it leaves the
+	// raw command id off its foot (CommandCall::showCommandId, as the launcher's Grid Size... does).
+	edit.showCommandId = false;
 	RowAction remove = act("Remove", "rack.layer_zone_remove", {{QStringLiteral("zone"), QStringLiteral("zone")}}, where);
 	remove.confirm = true;
 	remove.caution = QObject::tr("A layer left with no zone plays no note.");
-	out.actions = {remove};
+	out.actions = {edit, remove};
 	out.extras = {extra("Add Zone...", "rack.layer_zone_add", where)};
 	return out;
 }
@@ -119,7 +126,13 @@ ListSpec voiceModulators(const QString& track)
 	out.title = titled("Per-Voice Modulators", track);
 	out.nestedKeys = QStringList{QStringLiteral("source")};  // one row per modulator: its source, with the modulator's id and name
 	out.parentFields = QStringList{QStringLiteral("id"), QStringLiteral("name"), QStringLiteral("target_count")};
-	out.summaryKeys = QStringList{QStringLiteral("modulator_count"), QStringLiteral("max_modulators"), QStringLiteral("driving")};
+	// new-p9-197: the song's layer has no track argument, so the dialog scopes the rows here - a modulator
+	// is this track's only while its source.trigger names it. An absent trigger names no track.
+	out.rowScopeField = QStringLiteral("trigger");
+	out.rowScopeValue = track;
+	out.parentScopeKeys = QStringList{QStringLiteral("source")};
+	// Caps only, never the layer's totals: a scoped list's summary must not read global counts (new-p9-197 r3).
+	out.summaryKeys = QStringList{QStringLiteral("max_modulators")};
 	const QHash<QString, QString> modulator{{QStringLiteral("modulator"), QStringLiteral("parent_id")}};
 	const QJsonObject onTrack{{QStringLiteral("target"), track}};
 	RowAction remove = act("Remove", "modulator.remove", modulator);
@@ -128,7 +141,10 @@ ListSpec voiceModulators(const QString& track)
 			{{QStringLiteral("per_voice"), true}, {QStringLiteral("trigger"), track}}),
 		act("Not Per-Voice", "modulator.voice_set", modulator, {{QStringLiteral("per_voice"), false}}),
 		act("Assign an Instrument Parameter...", "modulator.instrument_target_set", modulator, onTrack, true), remove};
-	out.extras = {extra("New Modulator...", "modulator.create")};
+	// Born per-voice on this track (new-p9-197 r3), so it survives the refresh that follows creation
+	// and is actionable in this same dialog - the Modulators panel still creates unbound ones.
+	out.extras = {extra("New Modulator...", "modulator.create",
+		{{QStringLiteral("trigger"), track}, {QStringLiteral("per_voice"), true}})};
 	return out;
 }
 
@@ -140,7 +156,12 @@ ListSpec modulationAssignments(const QString& track)
 	out.title = titled("Modulation Assignments", track);
 	out.nestedKeys = QStringList{QStringLiteral("targets")};  // one row per route, under its modulator
 	out.parentFields = QStringList{QStringLiteral("id"), QStringLiteral("name")};
-	out.summaryKeys = QStringList{QStringLiteral("driving"), QStringLiteral("max_targets_per_modulator")};
+	// new-p9-197: the song's layer has no track argument, so the dialog scopes the routes here - only a
+	// route naming this track shows. A mixer-channel route has no "track" field and names no track.
+	out.rowScopeField = QStringLiteral("track");
+	out.rowScopeValue = track;
+	// Caps only, never the layer's totals: a scoped list's summary must not read global counts (new-p9-197 r3).
+	out.summaryKeys = QStringList{QStringLiteral("max_targets_per_modulator")};
 	const QHash<QString, QString> route{{QStringLiteral("modulator"), QStringLiteral("parent_id")},
 		{QStringLiteral("target"), QStringLiteral("index")}};
 	out.actions = {act("Depth...", "modulator.depth_set", route, {}, true), act("Remove", "modulator.target_remove", route)};

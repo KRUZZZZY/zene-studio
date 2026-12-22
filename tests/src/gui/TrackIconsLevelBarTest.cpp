@@ -25,10 +25,12 @@
 /*! A track's chosen icon (track.set_icon) replaces its type's glyph on the header button, and an unknown name falls back
  *  to the glyph instead of a blank; clearing it puts the glyph back. The LevelBar polls its source only while shown,
  *  falls back gently from a peak, paints in the meter colours, reads its level in dB in the tooltip, and the track
- *  variant follows its track's mixer channel. */
+ *  variant reads its own track's output - never the mixer channel, which tracks share (every new one feeds Master), so
+ *  one playing track no longer lights every track's meter. */
 
 #include <QtTest>
 
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -49,7 +51,9 @@
 #include "GuiTestApplication.h"
 #include "LevelBar.h"
 #include "MainWindow.h"
+#include "AudioBusHandle.h"
 #include "Mixer.h"
+#include "SampleTrack.h"
 #include "ShellIcons.h"
 #include "Song.h"
 #include "SongEditor.h"
@@ -163,6 +167,26 @@ private slots:
 		QVERIFY2(button.icon().isNull(), "the icon just removed is still on the button");
 	}
 
+	//! The reported sequence on a Pattern track: choose an icon, clear it, and its type glyph is on the header again.
+	void clearingAPatternTracksChosenIconShowsItsTypeGlyphAgain()
+	{
+		Track* track = Track::create(Track::Type::Pattern, Engine::getSong());
+		QVERIFY(track != nullptr);
+		QCoreApplication::processEvents();
+		QToolButton button;
+		std::string shown;
+		const QString name = shellicons::ids().value(0);
+		QVERIFY(!name.isEmpty());
+		TrackLooks::instance().setIcon(track->id(), name);
+		QVERIFY(applyTrackIcon(&button, track, &shown));
+		QVERIFY(!button.icon().isNull());
+		TrackLooks::instance().setIcon(track->id(), QString());
+		QVERIFY(!applyTrackIcon(&button, track, &shown));
+		QVERIFY(shown.empty());
+		QVERIFY2(sameGlyph(button.icon(), QIcon(embed::getIconPixmap("pattern_track"))),
+			"clearing the chosen icon left the Pattern header blank instead of its pattern glyph");
+	}
+
 	void repaintingTheHeadersTouchesEveryTrackLabelButton()
 	{
 		for (int i = 0; i < 3; ++i)
@@ -245,23 +269,68 @@ private slots:
 		QTRY_VERIFY_WITH_TIMEOUT((QApplication::sendEvent(&bar, &help), bar.toolTip() == QStringLiteral("Send: < -60 dB")), 6000);
 	}
 
-	void aTrackLevelBarFollowsItsTracksMixerChannelAndIsSilentWithNone()
+	void aNonFiniteSampleNeverLatchesTheMeter()
+	{
+		// A faulty plugin can hand the meter one infinite or NaN sample. Folding that sample into the held peak
+		// pinned the bar full for good, because inf * 0.85f is still inf and the tooltip printed "inf dB".
+		float level = 0.f;
+		int polls = 0;
+		LevelBar bar([&level, &polls] { ++polls; return level; }, QStringLiteral("Send"), nullptr);
+		bar.show();
+		QTRY_VERIFY(polls >= 2);
+		const tokens::Palette& pal = tokens::palette();
+		QCOMPARE(pixelOf(bar, 3, 21), pal.control);  // silent to begin with
+		QHelpEvent help(QEvent::ToolTip, QPoint(2, 2), bar.mapToGlobal(QPoint(2, 2)));
+
+		level = std::numeric_limits<float>::infinity();
+		int before = polls;
+		QTRY_VERIFY(polls > before);  // one poll read the infinite sample
+		QCOMPARE(pixelOf(bar, 3, 21), pal.control);  // it did not light the bar
+		QApplication::sendEvent(&bar, &help);
+		QVERIFY2(!bar.toolTip().contains(QStringLiteral("inf"), Qt::CaseInsensitive), qPrintable(bar.toolTip()));
+
+		level = std::numeric_limits<float>::quiet_NaN();
+		before = polls;
+		QTRY_VERIFY(polls > before);  // one poll read a NaN
+		QCOMPARE(pixelOf(bar, 3, 21), pal.control);
+		QApplication::sendEvent(&bar, &help);
+		QVERIFY2(!bar.toolTip().contains(QStringLiteral("nan"), Qt::CaseInsensitive), qPrintable(bar.toolTip()));
+
+		// The source is normal again: the reading is the meter's floor and nothing non-finite is left in the tooltip.
+		level = 0.f;
+		QTRY_COMPARE_WITH_TIMEOUT((QApplication::sendEvent(&bar, &help), bar.toolTip()), QStringLiteral("Send: < -60 dB"), 6000);
+		QVERIFY2(!bar.toolTip().contains(QStringLiteral("inf"), Qt::CaseInsensitive), qPrintable(bar.toolTip()));
+		QVERIFY2(!bar.toolTip().contains(QStringLiteral("nan"), Qt::CaseInsensitive), qPrintable(bar.toolTip()));
+		QCOMPARE(pixelOf(bar, 3, 21), pal.control);
+	}
+
+	void aTrackLevelBarReadsItsOwnTrackNotTheSharedMixerChannel()
 	{
 		while (Engine::mixer()->numChannels() < 3) { Engine::mixer()->createChannel(); }
-		Track* track = Track::create(Track::Type::Sample, Engine::getSong());
+		auto* playing = dynamic_cast<SampleTrack*>(Track::create(Track::Type::Sample, Engine::getSong()));
+		auto* quiet = dynamic_cast<SampleTrack*>(Track::create(Track::Type::Sample, Engine::getSong()));
+		QVERIFY(playing != nullptr && quiet != nullptr);
 		QCoreApplication::processEvents();
-		LevelBar* bar = trackLevelBar(track, nullptr);
+		LevelBar* bar = trackLevelBar(playing, nullptr);
+		LevelBar* quietBar = trackLevelBar(quiet, nullptr);
 		QCOMPARE(bar->accessibleName(), QStringLiteral("The track's level"));
 		bar->show();
+		quietBar->show();
 		const tokens::Palette& pal = tokens::palette();
-		track->mixerChannelModel()->setValue(2);
-		Engine::mixer()->mixerChannel(2)->m_rmsLeft.set(0.f);
-		Engine::mixer()->mixerChannel(2)->m_rmsRight.set(0.9f);  // the louder side counts
+		// Both tracks feed one channel, and that channel is loud: only the track that made the sound shows it.
+		playing->mixerChannelModel()->setValue(2);
+		quiet->mixerChannelModel()->setValue(2);
+		Engine::mixer()->mixerChannel(2)->m_rmsLeft.set(0.9f);
+		Engine::mixer()->mixerChannel(2)->m_rmsRight.set(0.9f);
+		playing->audioBusHandle()->recordPeak(0.9f);
 		QTRY_COMPARE(pixelOf(*bar, 3, 21), pal.meterHigh);
-		track->mixerChannelModel()->setValue(-1);  // no channel: silent
+		QCOMPARE(pixelOf(*quietBar, 3, 21), pal.control);
+		// Silence once the track stops sending: the held peak falls away under the meter's floor.
+		QTRY_COMPARE_WITH_TIMEOUT(pixelOf(*bar, 3, 21), pal.control, 6000);
+		Engine::mixer()->mixerChannel(2)->m_rmsLeft.set(0.f);
 		Engine::mixer()->mixerChannel(2)->m_rmsRight.set(0.f);
-		QTRY_COMPARE(pixelOf(*bar, 3, 21), pal.control);
 		delete bar;
+		delete quietBar;
 
 		// A bar whose track is gone reads silence rather than a dead pointer.
 		auto* doomed = Track::create(Track::Type::Sample, Engine::getSong());
@@ -273,6 +342,26 @@ private slots:
 		QTRY_VERIFY(watched.isNull());  // the track is gone
 		QTRY_COMPARE(pixelOf(*orphan, 3, 21), pal.control);
 		delete orphan;
+	}
+
+	//! The complement of the case above: a dead-quiet shared channel must not silence the track's own output either.
+	void aTrackWhoseChannelIsSilentStillShowsItsOwnOutput()
+	{
+		while (Engine::mixer()->numChannels() < 3) { Engine::mixer()->createChannel(); }
+		auto* track = dynamic_cast<SampleTrack*>(Track::create(Track::Type::Sample, Engine::getSong()));
+		QVERIFY(track != nullptr);
+		QCoreApplication::processEvents();
+		// The track shares channel 2, which carries nothing; the track's own bus carries a peak.
+		track->mixerChannelModel()->setValue(2);
+		Engine::mixer()->mixerChannel(2)->m_rmsLeft.set(0.f);
+		Engine::mixer()->mixerChannel(2)->m_rmsRight.set(0.f);
+		track->audioBusHandle()->recordPeak(0.9f);
+		LevelBar* bar = trackLevelBar(track, nullptr);
+		QCOMPARE(bar->accessibleName(), QStringLiteral("The track's level"));
+		bar->show();
+		const tokens::Palette& pal = tokens::palette();
+		QTRY_COMPARE(pixelOf(*bar, 3, 21), pal.meterHigh);
+		delete bar;
 	}
 
 private:

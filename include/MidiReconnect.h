@@ -96,7 +96,8 @@ struct MidiReconnectAssignment
  *
  * Threading: every entry point here runs on the thread that owns the port list
  * - the client's own port-list update, which for MidiAlsaSeq is the GUI/control
- * thread's one-second QTimer, and the control command handlers. Nothing here is
+ * thread's one-second QTimer (for MidiWinMM, its two-second device watch), and
+ * the control command handlers. Nothing here is
  * called from the MIDI receive thread (MidiAlsaSeq::run()).
  */
 class MidiReconnect
@@ -131,7 +132,11 @@ public:
 	 * transition, not every pass). When re-connection is enabled, an assignment
 	 * that has been lost and is now live again at a DIFFERENT name has its
 	 * subscription re-established at the new name. An assignment that is already
-	 * live under the name it holds is left untouched.
+	 * live under the name it holds is left untouched ONLY while the backend
+	 * still holds its subscription (MidiClient::subscriptionPresent()): a
+	 * device that cycled between inventory polls keeps its name but loses
+	 * the connection, and that loss is detected and re-established here
+	 * exactly like an observed disappearance (cluster new-p12-129).
 	 *
 	 * \return how many subscriptions this pass re-established.
 	 */
@@ -176,9 +181,10 @@ public:
 	/*!
 	 * The honest form of "does this backend expose hotplug notice": it is the
 	 * client class's own answer, so a backend this build does not consume changes
-	 * from cannot be reported as one that does. Only MidiAlsaSeq answers true in
-	 * this build (its one-second port inventory poll); the base returns false and
-	 * no other client class overrides it.
+	 * from cannot be reported as one that does. MidiAlsaSeq (its one-second port
+	 * inventory poll) and MidiWinMM (its two-second device-list poll, cluster
+	 * new-p14-180) answer true; the base returns false and no other client class
+	 * overrides it.
 	 */
 	static bool clientNoticesPortChanges( const MidiClient* client );
 

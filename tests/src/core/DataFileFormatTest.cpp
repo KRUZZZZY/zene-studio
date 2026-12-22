@@ -117,6 +117,41 @@ private:
 	DataFile * m_document = nullptr;
 };
 
+// A song project whose root carries only the given version attributes. Its one
+// <sampletrack vol="1"/> is what upgrade_0_2_1_20070501 rescales by 100 when it runs.
+QByteArray probeProject( const char * versionAttributes )
+{
+	return QByteArray( "<?xml version=\"1.0\"?>\n<zene-project " ) + versionAttributes +
+		" type=\"song\" creator=\"Zene Studio\">\n"
+		"  <head/>\n"
+		"  <song>\n"
+		"    <trackcontainer type=\"song\">\n"
+		"      <sampletrack vol=\"1\"/>\n"
+		"    </trackcontainer>\n"
+		"  </song>\n"
+		"</zene-project>\n";
+}
+
+double sampleTrackVolume( const DataFile & doc )
+{
+	return doc.elementsByTagName( "sampletrack" ).item( 0 ).toElement().attribute( "vol" ).toDouble();
+}
+
+// The process's peak virtual size in bytes (Linux VmPeak), or 0 where unreadable.
+qint64 peakVirtualBytes()
+{
+	QFile f( QStringLiteral( "/proc/self/status" ) );
+	if( !f.open( QIODevice::ReadOnly ) ) { return 0; }
+	for( const QByteArray & line : f.readAll().split( '\n' ) )
+	{
+		if( line.startsWith( "VmPeak:" ) )
+		{
+			return line.mid( 7 ).trimmed().split( ' ' ).value( 0 ).toLongLong() * 1024;
+		}
+	}
+	return 0;
+}
+
 } // namespace
 
 class DataFileFormatTest : public QObject
@@ -230,7 +265,54 @@ private slots:
 		QVERIFY( document.document().validate( "wav" ) );
 	}
 
-	// The legacy `multimedia-project` root (pre-LMMS ZynAddSubFX era) is a
+	// cluster new-p8-107. A compressed payload whose 4-byte big-endian header declares
+// ~3.75 GB must be refused BEFORE qUncompress allocates that much: the load ends
+// on an empty document, qUncompress is never reached (it warns "qUncompress: ..."
+// on every stream it cannot inflate), and the process's peak virtual size does not
+// grow by the declared amount. The garbage after the header is not a zlib stream.
+void oversizedCompressedHeaderIsRefusedBeforeInflating()
+{
+	QByteArray hostile( 4, '\0' );
+	hostile[0] = static_cast<char>( 0xF0 ); // 0xF0000000 = 4026531840 bytes
+	hostile.append( QByteArray( 64, 'Z' ) );
+
+	QStringList seen;
+	static QStringList * sink = nullptr;
+	sink = &seen;
+	const QtMessageHandler previous = qInstallMessageHandler(
+		[]( QtMsgType, const QMessageLogContext &, const QString & msg ) { sink->append( msg ); } );
+	const qint64 peakBefore = peakVirtualBytes();
+	SeededDataFile document( hostile );
+	const qint64 peakAfter = peakVirtualBytes();
+	qInstallMessageHandler( previous );
+	sink = nullptr;
+
+	QVERIFY( document.document().documentElement().isNull() );
+	QCOMPARE( static_cast<int>( document.document().type() ),
+		static_cast<int>( DataFile::Type::Unknown ) );
+	for( const QString & msg : seen )
+	{
+		QVERIFY2( !msg.startsWith( QLatin1String( "qUncompress" ) ), qPrintable( msg ) );
+	}
+	if( peakBefore > 0 && peakAfter > 0 )
+	{
+		QVERIFY2( peakAfter - peakBefore < 1024LL * 1024 * 1024,
+			qPrintable( QString::number( peakAfter - peakBefore ) ) );
+	}
+}
+
+// The guard must not turn away a real compressed project: a qCompress round trip
+// loads as the song it was.
+void validCompressedProjectStillLoads()
+{
+	SeededDataFile document( qCompress( QByteArray( NEW_PROJECT ) ) );
+	QCOMPARE( static_cast<int>( document.document().type() ),
+		static_cast<int>( DataFile::Type::SongProject ) );
+	QVERIFY( !document.document().documentElement().isNull() );
+	QCOMPARE( document.document().documentElement().tagName(), QString( "zene-project" ) );
+}
+
+// The legacy `multimedia-project` root (pre-LMMS ZynAddSubFX era) is a
 	// different format's identifier and must keep loading untouched.
 	void legacyMultimediaRootStillLoads()
 	{
@@ -247,6 +329,71 @@ private slots:
 		QCOMPARE( static_cast<int>( doc.type() ),
 			static_cast<int>( DataFile::Type::InstrumentTrackSettings ) );
 		QVERIFY( !doc.content().isNull() );
+	}
+
+	// A current-format root is read as written: no upgrade routine runs on it.
+	void currentVersionSkipsUpgrades()
+	{
+		DataFile doc( probeProject( "version=\"31\" creatorversion=\"1.3.0\"" ) );
+		QCOMPARE( doc.originalFileVersion(), 31 );
+		QVERIFY( !doc.sourceFormatChanged() );
+		QCOMPARE( sampleTrackVolume( doc ), 1.0 );
+	}
+
+	// A version that does not parse must not be read as 0 (which runs every
+	// upgrade); it derives from creatorversion, as a file with no version does.
+	void invalidVersionFallsBackToCreatorVersion()
+	{
+		DataFile bad( probeProject( "version=\"invalid\" creatorversion=\"1.3.0\"" ) );
+		DataFile companion( probeProject( "creatorversion=\"1.3.0\"" ) );
+		QCOMPARE( companion.originalFileVersion(), 17 );
+		QCOMPARE( bad.originalFileVersion(), companion.originalFileVersion() );
+		QCOMPARE( sampleTrackVolume( bad ), 1.0 );
+	}
+
+	// A numeric version too large for an unsigned int fails to parse like any
+	// other bad version and takes the same creatorversion-derived value.
+	void overflowingVersionFallsBackToCreatorVersion()
+	{
+		DataFile big( probeProject( "version=\"4294967296\" creatorversion=\"1.3.0\"" ) );
+		DataFile companion( probeProject( "creatorversion=\"1.3.0\"" ) );
+		QCOMPARE( companion.originalFileVersion(), 17 );
+		QCOMPARE( big.originalFileVersion(), companion.originalFileVersion() );
+		QCOMPARE( sampleTrackVolume( big ), 1.0 );
+	}
+
+	// A dotted version (the StableTrackIdsTest fixture format) is not a file
+	// version number; it derives from creatorversion like its no-version companion.
+	void dottedVersionFallsBackToCreatorVersion()
+	{
+		DataFile dotted( probeProject( "version=\"1.2\" creatorversion=\"1.2.0\"" ) );
+		DataFile companion( probeProject( "creatorversion=\"1.2.0\"" ) );
+		QCOMPARE( companion.originalFileVersion(), 16 );
+		QCOMPARE( dotted.originalFileVersion(), companion.originalFileVersion() );
+		QCOMPARE( sampleTrackVolume( dotted ), 1.0 );
+	}
+
+	// An unparsable version must not run the legacy upgrade chain: the volume
+	// stays at its current-format value.
+	void invalidVersionDoesNotRunLegacyUpgrades()
+	{
+		DataFile doc( probeProject( "version=\"invalid\" creatorversion=\"1.3.0\"" ) );
+		QCOMPARE( sampleTrackVolume( doc ), 1.0 );
+	}
+
+	// An overflowing version must not run the legacy upgrade chain either.
+	void overflowingVersionDoesNotRunLegacyUpgrades()
+	{
+		DataFile doc( probeProject( "version=\"4294967296\" creatorversion=\"1.3.0\"" ) );
+		QCOMPARE( sampleTrackVolume( doc ), 1.0 );
+	}
+
+	// A dotted version is not a file version number and must not run the
+	// legacy upgrade chain.
+	void dottedVersionDoesNotRunLegacyUpgrades()
+	{
+		DataFile doc( probeProject( "version=\"1.2\" creatorversion=\"1.2.0\"" ) );
+		QCOMPARE( sampleTrackVolume( doc ), 1.0 );
 	}
 };
 

@@ -53,6 +53,12 @@ TapTempo::TapTempo()
 
 void TapTempo::tap(bool play)
 {
+	// Evaluate the long-gap reset before choosing the click or advancing
+	// the beat, so a tap after a pause sounds the accent for beat 0 and
+	// the counter advances from there instead of from the stale beat.
+	const auto now = clock::now();
+	updateTempo(now);
+
 	if (play)
 	{
 		const auto metronomeFile = m_beat == 0 ? "misc/metronome02.ogg" : "misc/metronome01.ogg";
@@ -60,7 +66,6 @@ void TapTempo::tap(bool play)
 	}
 
 	m_beat = (m_beat + 1) % Engine::getSong()->getTimeSigModel().getNumerator();
-	updateTempo(clock::now());
 }
 
 void TapTempo::updateTempo(clock::time_point now)

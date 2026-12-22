@@ -40,6 +40,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <new>
@@ -48,6 +49,7 @@
 #include "AudioEngine.h"
 #include "ControlRegistry.h"
 #include "EnvelopeAndLfoParameters.h"
+#include "TempoMap.h"
 #include "Engine.h"
 #include "Mixer.h"
 #include "ModulationLayer.h"
@@ -56,6 +58,68 @@
 #include "Song.h"
 
 using namespace modtest;
+
+namespace
+{
+
+//! Restores a transport/tempo-map case to the no-map state it must leave the
+//! shared fixture in, whatever the case itself did. The modulation layer is
+//! reset by init(), but the tempo map and the frames-per-tick scalar are not.
+struct ModulationSongRestore
+{
+	Song* song;
+	int tempo;
+	~ModulationSongRestore()
+	{
+		song->stop();
+		song->tempoMap().edit([](TempoMap& map) { map.clear(); return true; });
+		song->setPlayPos(0, Song::PlayMode::Song);
+		song->setTempo(tempo);
+		Engine::updateFramesPerTick();
+	}
+};
+
+//! One modulator at 1 Hz driving Gain by depth 0.25, with gain's base set
+//! explicitly: init() resets the layer, not the parameter's value, and the
+//! runtime captures the base when the route is bound.
+bool bindTempoMapPhaseRoute(FloatModel** gain)
+{
+	*gain = gainModel();
+	if (*gain == nullptr) { return false; }
+	(*gain)->setValue(50.0f, false);
+	Song* const song = Engine::getSong();
+	return song->modulationLayer().edit([](ModulationLayer& layer, ModulationRuntime& runtime) {
+		layer.clear();
+		runtime = ModulationRuntime{};
+		const int modulator = layer.addModulator(QStringLiteral("Phase"),
+			sineAt(1.0f, 0.0f, false));
+		if (modulator != 0) { return false; }
+		if (layer.addRoute(modulator, routeOf("Gain", 0.25f)) != 0) { return false; }
+		rebuildModulationRuntimeRestoring(layer, &runtime);
+		return true;
+	});
+}
+
+//! The project block a track route loads from (cluster new-p23-178): one named
+//! route whose 'track' is \a track, everything else well formed.
+QDomElement aTrackRouteDocument(QDomDocument& doc, const QString& track)
+{
+	QDomElement root = doc.createElement(QStringLiteral("modulation-layer"));
+	doc.appendChild(root);
+	QDomElement block = doc.createElement(QStringLiteral("modulator"));
+	block.setAttribute(QStringLiteral("name"), QStringLiteral("Bound"));
+	block.setAttribute(QStringLiteral("shape"), QStringLiteral("sine"));
+	block.setAttribute(QStringLiteral("rate"), QStringLiteral("1"));
+	QDomElement route = doc.createElement(QStringLiteral("route"));
+	route.setAttribute(QStringLiteral("parameter"), QStringLiteral("Gain"));
+	route.setAttribute(QStringLiteral("depth"), QStringLiteral("0.5"));
+	route.setAttribute(QStringLiteral("track"), track);
+	block.appendChild(route);
+	root.appendChild(block);
+	return root;
+}
+
+} // namespace
 
 
 class ModulationLayerTest : public QObject
@@ -226,6 +290,61 @@ private slots:
 		runtime.entries[0].modulator = 7;
 		applyModulationBlock(runtime, 0.25);
 		QCOMPARE(valueOf(gain), 42.0f);
+	}
+
+	//! Cluster 4481-port: past a mid-song tempo change the modulator's seconds
+	//! must be the tempo map's INTEGRATED seconds at the play head, not the
+	//! whole tick count times the rate now in force. Global 240 BPM, map
+	//! 60 BPM from tick 24, play head at tick 36: integrated time is
+	//! 24*(1.25/240) + 12*(1.25/60) = 0.375 s, sine(0.375) = +sqrt(2)/2 at
+	//! 1 Hz, so gain 50 + 0.25*100*sqrt(2)/2 = 67.677... The legacy
+	//! whole-span product (36 ticks at 60 BPM) is 0.75 s, sine = -1, gain 25.
+	void modulationPhaseFollowsTheTempoMapAfterATempoChange()
+	{
+		Song* const song = Engine::getSong();
+		ModulationSongRestore restore{song, static_cast<int>(song->getTempo())};
+		FloatModel* gain = nullptr;
+		QVERIFY(bindTempoMapPhaseRoute(&gain));
+		song->setTempo(240);
+		QVERIFY(song->tempoMap().edit([](TempoMap& map) {
+			map.clear();
+			TempoMapEvent event;
+			event.tick = 24;
+			event.hasTempo = true;
+			event.tempo = 60;
+			return map.addEvent(event) && (map.setActive(true), true);
+		}));
+		song->setPlayPos(36, Song::PlayMode::Song);
+		song->playSong();
+		song->processNextBuffer();
+		// Read before stop(): stopping hands every route back to its base.
+		const float written = valueOf(gain);
+		QCOMPARE(Engine::framesPerTick(),
+			Engine::audioEngine()->outputSampleRate() * 60.0f * 4 / DefaultTicksPerBar / 60);
+		song->stop();
+		QCOMPARE(written, 67.67767f);
+	}
+
+	//! The other side of cluster 4481-port: with no tempo map in force the
+	//! modulator keeps the engine's legacy whole-span product exactly, so an
+	//! unmapped project is bit-identical. Global 60 BPM (the mapped rate
+	//! above, so the frames-per-tick scalar is the same) and tick 36 is
+	//! 0.75 s, sine = -1, gain 25.
+	void modulationPhaseWithoutATempoMapKeepsTheLegacyProduct()
+	{
+		Song* const song = Engine::getSong();
+		ModulationSongRestore restore{song, static_cast<int>(song->getTempo())};
+		FloatModel* gain = nullptr;
+		QVERIFY(bindTempoMapPhaseRoute(&gain));
+		song->setTempo(60);
+		QVERIFY(song->tempoMap().edit([](TempoMap& map) { map.clear(); return true; }));
+		song->setPlayPos(36, Song::PlayMode::Song);
+		song->playSong();
+		song->processNextBuffer();
+		// Read before stop(): stopping hands every route back to its base.
+		const float written = valueOf(gain);
+		song->stop();
+		QCOMPARE(written, 25.0f);
 	}
 
 	//! Workspace rule 4, measured: the block path allocates nothing.
@@ -429,6 +548,127 @@ private slots:
 		QCOMPARE(layer.modulator(0)->source.phase, 0.0f);
 	}
 
+	//! Cluster new-p17-111: an attack attribute that is not a number is a corrupt
+	//! block. QString::toFloat() returns 0 for text it cannot convert, and that 0
+	//! is finite, so attack="bad" loaded as 0 - an immediate peak nobody authored -
+	//! instead of being refused like any other malformed number.
+	void aMalformedAttackIsRefused()
+	{
+		ModulationLayer layer;
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("modulation-layer"));
+		doc.appendChild(root);
+		QDomElement bad = doc.createElement(QStringLiteral("modulator"));
+		bad.setAttribute(QStringLiteral("name"), QStringLiteral("Broken"));
+		bad.setAttribute(QStringLiteral("shape"), QStringLiteral("envelope"));
+		bad.setAttribute(QStringLiteral("rate"), QStringLiteral("1"));
+		bad.setAttribute(QStringLiteral("attack"), QStringLiteral("bad"));
+		root.appendChild(bad);
+		QCOMPARE(layer.loadSettings(root), false);
+		QCOMPARE(layer.modulatorCount(), 0);
+
+		// "nan" converts without an error flag and is refused the same way: it is
+		// not a finite number, and a NaN attack would reach a parameter on the
+		// audio thread.
+		QDomDocument nan;
+		QDomElement nanRoot = nan.createElement(QStringLiteral("modulation-layer"));
+		nan.appendChild(nanRoot);
+		QDomElement notANumber = nan.createElement(QStringLiteral("modulator"));
+		notANumber.setAttribute(QStringLiteral("name"), QStringLiteral("Broken"));
+		notANumber.setAttribute(QStringLiteral("shape"), QStringLiteral("envelope"));
+		notANumber.setAttribute(QStringLiteral("rate"), QStringLiteral("1"));
+		notANumber.setAttribute(QStringLiteral("attack"), QStringLiteral("nan"));
+		nanRoot.appendChild(notANumber);
+		QCOMPARE(layer.loadSettings(nanRoot), false);
+		QCOMPARE(layer.modulatorCount(), 0);
+
+		// An absent attack keeps its documented default of 0.1; a numeric one reads
+		// as written, and an out-of-range one is still clamped to 0..1 as before.
+		QDomDocument valid;
+		QDomElement validRoot = valid.createElement(QStringLiteral("modulation-layer"));
+		valid.appendChild(validRoot);
+		const auto addEnvelope = [&valid, &validRoot](const QString& name, const QString& attack) {
+			QDomElement modulator = valid.createElement(QStringLiteral("modulator"));
+			modulator.setAttribute(QStringLiteral("name"), name);
+			modulator.setAttribute(QStringLiteral("shape"), QStringLiteral("envelope"));
+			modulator.setAttribute(QStringLiteral("rate"), QStringLiteral("1"));
+			if (!attack.isNull()) { modulator.setAttribute(QStringLiteral("attack"), attack); }
+			validRoot.appendChild(modulator);
+		};
+		addEnvelope(QStringLiteral("Absent"), QString());
+		addEnvelope(QStringLiteral("Quarter"), QStringLiteral("0.25"));
+		addEnvelope(QStringLiteral("Over"), QStringLiteral("2"));
+
+		ModulationLayer loaded;
+		QVERIFY(loaded.loadSettings(validRoot));
+		QCOMPARE(loaded.modulatorCount(), 3);
+		QCOMPARE(loaded.modulator(0)->source.attack, 0.1f);
+		QCOMPARE(loaded.modulator(1)->source.attack, 0.25f);
+		QCOMPARE(loaded.modulator(2)->source.attack, 1.0f);
+
+		// No collateral damage: a step value and a route's depth that are not
+		// numbers still read as their fallback of zero, the value a failed
+		// conversion produced, so nothing outside the attack changes.
+		QDomDocument others;
+		QDomElement othersRoot = others.createElement(QStringLiteral("modulation-layer"));
+		others.appendChild(othersRoot);
+		QDomElement stairs = others.createElement(QStringLiteral("modulator"));
+		stairs.setAttribute(QStringLiteral("name"), QStringLiteral("Stairs"));
+		stairs.setAttribute(QStringLiteral("shape"), QStringLiteral("steps"));
+		stairs.setAttribute(QStringLiteral("rate"), QStringLiteral("1"));
+		stairs.setAttribute(QStringLiteral("steps"), QStringLiteral("bad,0.5"));
+		QDomElement route = others.createElement(QStringLiteral("route"));
+		route.setAttribute(QStringLiteral("channel"), kChannel);
+		route.setAttribute(QStringLiteral("chain"), kDrivenChain);
+		route.setAttribute(QStringLiteral("effect"), 0);
+		route.setAttribute(QStringLiteral("parameter"), QStringLiteral("Gain"));
+		route.setAttribute(QStringLiteral("depth"), QStringLiteral("bad"));
+		stairs.appendChild(route);
+		othersRoot.appendChild(stairs);
+
+		ModulationLayer unchanged;
+		QVERIFY(unchanged.loadSettings(othersRoot));
+		QCOMPARE(unchanged.modulatorCount(), 1);
+		QCOMPARE(unchanged.modulator(0)->source.stepCount, 2);
+		QCOMPARE(unchanged.modulator(0)->source.steps[0], 0.0f);
+		QCOMPARE(unchanged.modulator(0)->source.steps[1], 0.5f);
+		QCOMPARE(unchanged.modulator(0)->routes.front().depth, 0.0f);
+	}
+
+	//! Cluster new-p17-111, round 2: the envelope is the only shape that reads the attack, so
+	//! only its own text is checked. A shape that does not read it keeps the parse it has always
+	//! had - "bad" reads as 0, "nan" as boundedValue()'s fallback of 0.1, a number as written,
+	//! an out-of-range one clamped - so a project that loaded before this fix still loads.
+	void unusedAttackDoesNotRejectOtherShapes()
+	{
+		struct Case
+		{
+			const char* shape;
+			const char* attack;
+			float expected;
+		};
+		const Case cases[] = {{"sine", "bad", 0.0f}, {"sine", "nan", 0.1f}, {"sine", "0.25", 0.25f},
+			{"saw", "2", 1.0f}, {"triangle", "bad", 0.0f}, {"steps", "bad", 0.0f}};
+		for (const Case& one : cases)
+		{
+			QDomDocument doc;
+			QDomElement root = doc.createElement(QStringLiteral("modulation-layer"));
+			doc.appendChild(root);
+			QDomElement modulator = doc.createElement(QStringLiteral("modulator"));
+			modulator.setAttribute(QStringLiteral("name"), QStringLiteral("Unread"));
+			modulator.setAttribute(QStringLiteral("shape"), QString::fromLatin1(one.shape));
+			modulator.setAttribute(QStringLiteral("rate"), QStringLiteral("1"));
+			modulator.setAttribute(QStringLiteral("steps"), QStringLiteral("0.5"));
+			modulator.setAttribute(QStringLiteral("attack"), QString::fromLatin1(one.attack));
+			root.appendChild(modulator);
+			ModulationLayer layer;
+			QVERIFY2(layer.loadSettings(root), qPrintable(QStringLiteral("shape %1 attack=%2 was refused")
+				.arg(QString::fromLatin1(one.shape), QString::fromLatin1(one.attack))));
+			QCOMPARE(layer.modulatorCount(), 1);
+			QCOMPARE(layer.modulator(0)->source.attack, one.expected);
+		}
+	}
+
 	//! A boolean attribute that is present and is not "0" or "1" is a corrupt
 	//! block. toInt() != 0 read "bad" as false, so a modulator with active="bad"
 	//! loaded and drove nothing; unipolar, pervoice and persample failed the same way.
@@ -518,6 +758,161 @@ private slots:
 		QCOMPARE(loaded.modulator(1)->source.perVoice, false);
 	}
 
+	//! Cluster 5184: a route's channel, chain, effect or track that is not a number
+	//! is a corrupt block. toInt() returned 0 and quietly routed the modulator to
+	//! channel, chain or effect zero, an address nobody authored.
+	void aMalformedRouteAddressIsRefused_data()
+	{
+		QTest::addColumn<QString>("field");
+		QTest::newRow("channel") << QStringLiteral("channel");
+		QTest::newRow("chain") << QStringLiteral("chain");
+		QTest::newRow("effect") << QStringLiteral("effect");
+		QTest::newRow("track") << QStringLiteral("track");
+	}
+
+	void aMalformedRouteAddressIsRefused()
+	{
+		QFETCH(QString, field);
+		ModulationLayer layer;
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("modulation-layer"));
+		doc.appendChild(root);
+		QDomElement bad = doc.createElement(QStringLiteral("modulator"));
+		bad.setAttribute(QStringLiteral("name"), QStringLiteral("Broken"));
+		bad.setAttribute(QStringLiteral("shape"), QStringLiteral("sine"));
+		bad.setAttribute(QStringLiteral("rate"), QStringLiteral("1"));
+		QDomElement route = doc.createElement(QStringLiteral("route"));
+		route.setAttribute(QStringLiteral("channel"), kChannel);
+		route.setAttribute(QStringLiteral("chain"), kDrivenChain);
+		route.setAttribute(QStringLiteral("effect"), 0);
+		route.setAttribute(QStringLiteral("parameter"), QStringLiteral("Gain"));
+		route.setAttribute(QStringLiteral("depth"), QStringLiteral("0.5"));
+		route.setAttribute(field, QStringLiteral("bad"));
+		bad.appendChild(route);
+		root.appendChild(bad);
+		QCOMPARE(layer.loadSettings(root), false);
+		QCOMPARE(layer.modulatorCount(), 0);
+	}
+
+	//! Cluster new-p23-178: a named route whose 'track' is present and is not a
+	//! number is a corrupt block, not track 0. The checked intAttribute in
+	//! readRoute is what refuses it: an unchecked toInt() read "bad" as 0,
+	//! std::max(-1, 0) kept it, and the route silently followed track 0.
+	void aMalformedTrackAttributeIsRefused()
+	{
+		QDomDocument doc;
+		ModulationLayer layer;
+		QCOMPARE(layer.loadSettings(aTrackRouteDocument(doc, QStringLiteral("bad"))), false);
+		QCOMPARE(layer.modulatorCount(), 0);
+	}
+
+	//! The other side of that check: a numeric 'track' is kept exactly as
+	//! authored, so the checked parse never refuses a legitimate track route.
+	void aNumericTrackAttributeKeepsItsTrack()
+	{
+		QDomDocument doc;
+		ModulationLayer layer;
+		QVERIFY(layer.loadSettings(aTrackRouteDocument(doc, QStringLiteral("3"))));
+		QCOMPARE(layer.modulatorCount(), 1);
+		QCOMPARE(layer.modulator(0)->routeCount(), 1);
+		QCOMPARE(layer.modulator(0)->routes.front().track, 3);
+	}
+
+	//! An absent route address keeps its documented default (channel, chain and
+	//! effect 0, track -1). A nameless route is ignored whatever its address says,
+	//! so the otherwise valid modulator still loads.
+	void aRouteAddressAbsentKeepsItsDefault()
+	{
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("modulation-layer"));
+		doc.appendChild(root);
+		QDomElement block = doc.createElement(QStringLiteral("modulator"));
+		block.setAttribute(QStringLiteral("name"), QStringLiteral("Bare"));
+		block.setAttribute(QStringLiteral("shape"), QStringLiteral("sine"));
+		block.setAttribute(QStringLiteral("rate"), QStringLiteral("1"));
+		QDomElement route = doc.createElement(QStringLiteral("route"));
+		route.setAttribute(QStringLiteral("parameter"), QStringLiteral("Gain"));
+		route.setAttribute(QStringLiteral("depth"), QStringLiteral("0.5"));
+		block.appendChild(route);
+		QDomElement nameless = doc.createElement(QStringLiteral("route"));
+		nameless.setAttribute(QStringLiteral("channel"), QStringLiteral("bad"));
+		block.appendChild(nameless);
+		root.appendChild(block);
+
+		ModulationLayer layer;
+		QVERIFY(layer.loadSettings(root));
+		QCOMPARE(layer.modulatorCount(), 1);
+		QCOMPARE(layer.modulator(0)->routeCount(), 1);
+		QCOMPARE(layer.modulator(0)->routes.front().channel, 0);
+		QCOMPARE(layer.modulator(0)->routes.front().chain, 0);
+		QCOMPARE(layer.modulator(0)->routes.front().effect, 0);
+		QCOMPARE(layer.modulator(0)->routes.front().track, -1);
+	}
+
+	//! Cluster 5183: a trigger track that is present and is not a number is a
+	//! corrupt block. toInt() returned 0 for the text, and 0 is a REAL track id,
+	//! so a project carrying trigger="bad" loaded as a modulator that restarts on
+	//! track 0's notes (the publisher stamps every modulator whose trigger track
+	//! equals the track the note started on). Nobody authored that.
+	void aMalformedTriggerTrackIsRefused_data()
+	{
+		QTest::addColumn<QString>("text");
+		QTest::newRow("word") << QStringLiteral("bad");
+		QTest::newRow("fraction") << QStringLiteral("3.5");
+		QTest::newRow("overflow") << QStringLiteral("2147483648");
+	}
+
+	void aMalformedTriggerTrackIsRefused()
+	{
+		QFETCH(QString, text);
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("modulation-layer"));
+		doc.appendChild(root);
+		QDomElement bad = doc.createElement(QStringLiteral("modulator"));
+		bad.setAttribute(QStringLiteral("name"), QStringLiteral("Broken"));
+		bad.setAttribute(QStringLiteral("shape"), QStringLiteral("sine"));
+		bad.setAttribute(QStringLiteral("rate"), QStringLiteral("1"));
+		bad.setAttribute(QStringLiteral("trigger"), text);
+		root.appendChild(bad);
+		ModulationLayer layer;
+		QCOMPARE(layer.loadSettings(root), false);
+		QCOMPARE(layer.modulatorCount(), 0);
+	}
+
+	//! What the writer emits still loads: the track it names, track 0 when the
+	//! user picked track 0 (a real trigger, not a missing one), -1 when the
+	//! attribute is absent, and a negative value still meaning "no track".
+	void aTriggerTrackLoadsAsWritten()
+	{
+		struct Case
+		{
+			const char* name;
+			const char* trigger;  //!< nullptr: the attribute is absent
+			int expected;
+		};
+		const Case cases[] = {{"Follows", "7", 7}, {"TrackZero", "0", 0},
+			{"Free", nullptr, -1}, {"Negative", "-5", -1}};
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("modulation-layer"));
+		doc.appendChild(root);
+		for (const Case& one : cases)
+		{
+			QDomElement modulator = doc.createElement(QStringLiteral("modulator"));
+			modulator.setAttribute(QStringLiteral("name"), QString::fromLatin1(one.name));
+			modulator.setAttribute(QStringLiteral("shape"), QStringLiteral("sine"));
+			modulator.setAttribute(QStringLiteral("rate"), QStringLiteral("1"));
+			if (one.trigger != nullptr) { modulator.setAttribute(QStringLiteral("trigger"), QString::fromLatin1(one.trigger)); }
+			root.appendChild(modulator);
+		}
+		ModulationLayer layer;
+		QVERIFY(layer.loadSettings(root));
+		QCOMPARE(layer.modulatorCount(), static_cast<int>(std::size(cases)));
+		for (std::size_t i = 0; i < std::size(cases); ++i)
+		{
+			QCOMPARE(layer.modulator(static_cast<int>(i))->source.triggerTrack, cases[i].expected);
+		}
+	}
+
 
 	//! Cluster 1530: every step value survives save and reload EXACTLY. Six
 	//! significant digits is not enough to round-trip a float, so a step like
@@ -596,6 +991,47 @@ private slots:
 		float output = 0.0f;
 		lfo->fillLevel(&output, 1, std::numeric_limits<f_cnt_t>::max(), 1);
 		QVERIFY2(std::isfinite(output), "random LFO rendered an uninitialized sample");
+	}
+
+	//! Cluster new-p16-139: a track route (track >= 0) names an instrument parameter
+	//! by its track and display name alone - channel, chain and effect are unused for
+	//! it. findRoute compared those unused fields too, so two track routes on the same
+	//! parameter that differed only there both passed duplicate detection and resolved
+	//! to the same model. Rack routes keep the full address.
+	void aTrackRouteIsFoundByItsTrackAndParameterAlone()
+	{
+		ModulationLayer layer;
+		const int sine = layer.addModulator(QStringLiteral("Wobble"), sineAt(1.0f, 0.0f, false));
+		ModulationRoute bound = routeOf("Cutoff", 0.5f);
+		bound.channel = -1;
+		bound.chain = 0;
+		bound.effect = 0;
+		bound.track = 7;
+		QCOMPARE(layer.addRoute(sine, bound), 0);
+
+		// The same track and parameter with other unused fields is the same binding.
+		ModulationRoute again = bound;
+		again.channel = 3;
+		again.chain = 2;
+		again.effect = 5;
+		again.depth = -0.25f;
+		QVERIFY(layer.findRoute(again) != nullptr);
+
+		// The same parameter name on another track is a different binding.
+		ModulationRoute otherTrack = bound;
+		otherTrack.track = 8;
+		QVERIFY(layer.findRoute(otherTrack) == nullptr);
+
+		// A rack route with that display name is not the track's parameter.
+		QVERIFY(layer.findRoute(routeOf("Cutoff", 0.5f)) == nullptr);
+
+		// Rack routes still bind by the full rack address: another channel is another binding.
+		ModulationRoute rack = routeOf("Gain", 0.5f);
+		QCOMPARE(layer.addRoute(sine, rack), 1);
+		ModulationRoute otherChannel = rack;
+		otherChannel.channel = rack.channel + 1;
+		QVERIFY(layer.findRoute(otherChannel) == nullptr);
+		QVERIFY(layer.findRoute(rack) != nullptr);
 	}
 };
 

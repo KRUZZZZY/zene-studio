@@ -55,6 +55,7 @@
 #include "PatchWiring.h"
 #include "RoutingChainNodes.h"
 #include "RoutingGraph.h"
+#include "Song.h"
 
 namespace lmms
 {
@@ -77,28 +78,50 @@ auto nodeIdFor(const PatchRef& ref, const std::vector<int>& ids) -> int
 	return ids[index];
 }
 
+//! Disconnects every edge @a connected, newest first.
+void disconnectWiredEdges(RoutingGraph& graph, const std::vector<RoutingConnection>& connected)
+{
+	for (auto it = connected.rbegin(); it != connected.rend(); ++it)
+	{
+		graph.disconnect(it->sourceNode, it->destNode, it->sourcePort, it->destPort);
+	}
+}
+
 /*! Connects @a wiring on @a graph through @a ids and sets its output node.
  *
  *  @returns false on the first edge the graph refuses (a port out of range, a
  *  repeated edge, a cycle) or when a reference names no node in @a ids. A
- *  false leaves whatever connected cleanly on the graph, which is why the
- *  caller treats it as "no wiring" and rebuilds from the derived one rather
- *  than keeping a half-wired graph; connect() itself rolls back the single
- *  edge it refused.
+ *  false leaves the graph as it found it: the edges this call connected are
+ *  disconnected again before returning, so a caller retrying with another
+ *  wiring (the derived fallback in rebuildRoutingGraph()) cannot inherit a
+ *  half-wired graph - a surviving partial edge would either fan in beside
+ *  the derivation or make the derivation's own edge a refused repeat.
  */
 auto wireGraph(RoutingGraph& graph, const PatchWiring& wiring, const std::vector<int>& ids) -> bool
 {
+	std::vector<RoutingConnection> connected;
+	connected.reserve(wiring.edges().size());
 	for (const PatchEdge& edge : wiring.edges())
 	{
 		const int from = nodeIdFor(edge.from, ids);
 		const int to = nodeIdFor(edge.to, ids);
-		if (from < 0 || to < 0) { return false; }
-		if (!graph.connect(from, to, edge.fromPort, edge.toPort)) { return false; }
+		if (from < 0 || to < 0) { disconnectWiredEdges(graph, connected); return false; }
+		if (!graph.connect(from, to, edge.fromPort, edge.toPort))
+		{
+			disconnectWiredEdges(graph, connected);
+			return false;
+		}
+		connected.push_back(RoutingConnection{from, edge.fromPort, to, edge.toPort});
 	}
 
 	const int output = nodeIdFor(wiring.output(), ids);
-	if (output < 0) { return false; }
-	return graph.setOutputNode(output);
+	if (output < 0) { disconnectWiredEdges(graph, connected); return false; }
+	if (!graph.setOutputNode(output))
+	{
+		disconnectWiredEdges(graph, connected);
+		return false;
+	}
+	return true;
 }
 
 //! Why a wiring was not applied, in the two cases a caller can tell apart.
@@ -243,6 +266,20 @@ auto EffectChain::setPatchWiring(const PatchWiring& wiring, QString* error) -> b
 	if (applied) { return true; }
 	reportPatchWiringRefusal(hasGraph, error);
 	return false;
+}
+
+void EffectChain::loadPatchWiring(const QDomElement& chainElement)
+{
+	// Control thread, inside loadSettings()'s model-change guard; the wiring
+	// is applied by the rebuildRoutingGraph() that follows, which drops it (and
+	// sets patchDropped()) when the loaded effect list cannot take it.
+	QString error;
+	if (PatchWiring::loadXml(chainElement, &m_patch, &error)) { return; }
+	if (Song* song = Engine::getSong())
+	{
+		song->collectError(tr("Effect chain: the saved wiring could not be read (%1); the chain uses its "
+			"derived wiring.").arg(error));
+	}
 }
 
 } // namespace lmms

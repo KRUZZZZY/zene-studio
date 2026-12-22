@@ -93,6 +93,19 @@ private slots:
 		QCOMPARE(peerRoute(QStringLiteral("settings.set"), true, NoArgs, CollabRole::Editor).route, PeerRoute::Local);
 		QCOMPARE(peerRoute(QStringLiteral("transport.seek"), true, NoArgs, CollabRole::Editor).route, PeerRoute::Local);
 		QCOMPARE(peerRoute(QStringLiteral("collab.leave"), false, NoArgs, CollabRole::Viewer).route, PeerRoute::Local);
+		// Q050-217.1: the controller's bindings belong to one machine, exactly as the launcher's do - a peer's
+		// note binding must not be streamed to the host as a project edit.
+		QCOMPARE(peerRoute(QStringLiteral("session.bind_command"), true,
+			{{QStringLiteral("trigger"), QStringLiteral("note")}, {QStringLiteral("key"), 60}}, CollabRole::Editor).route, PeerRoute::Local);
+		QCOMPARE(peerRoute(QStringLiteral("session.unbind_command"), true,
+			{{QStringLiteral("trigger"), QStringLiteral("cc")}}, CollabRole::Editor).route, PeerRoute::Local);
+		// Q050-217.2: the same call with a WORKFLOW target is the same edit to the same local store - a peer's
+		// workflow binding must not be streamed either, whichever target it names.
+		QCOMPARE(peerRoute(QStringLiteral("session.bind_command"), true,
+			{{QStringLiteral("trigger"), QStringLiteral("note")}, {QStringLiteral("workflow"), QStringLiteral("bounce")}},
+			CollabRole::Editor).route, PeerRoute::Local);
+		QCOMPARE(peerRoute(QStringLiteral("session.command_bindings"), false, NoArgs, CollabRole::Editor).route, PeerRoute::Local);
+		QCOMPARE(peerRoute(QStringLiteral("session.bind"), true, NoArgs, CollabRole::Editor).route, PeerRoute::Local);
 		const QJsonObject withPath{{QStringLiteral("path"), QStringLiteral("/home/me/kick.wav")}};
 		const RouteDecision file = peerRoute(QStringLiteral("clip.add"), true, withPath, CollabRole::Editor);
 		QCOMPARE(file.route, PeerRoute::Refuse);
@@ -121,6 +134,36 @@ private slots:
 		QCOMPARE(hostBroadcast(QStringLiteral("collab.host"), false, true, NoArgs), HostBroadcast::None);
 		const QJsonObject nested{{QStringLiteral("items"), QJsonArray{QJsonObject{{QStringLiteral("file"), QStringLiteral("a.wav")}}}}};
 		QCOMPARE(hostBroadcast(QStringLiteral("clip.add"), true, true, nested), HostBroadcast::Resync);
+	}
+
+	//! Wrap @a inner in @a levels of single-key objects - the finding's nesting, built without counting braces.
+	QJsonObject nest(const QString& key, const QJsonValue& inner, int levels)
+	{
+		QJsonValue value = inner;
+		for (int i = 0; i < levels; ++i) { value = QJsonObject{{key, value}}; }
+		return value.toObject();
+	}
+
+	//! A path buried deeper than the walk inspects must still refuse: fail closed, never fail open.
+	void deepPathsFailClosed()
+	{
+		const QJsonObject deepPath = nest(QStringLiteral("a"),
+			QJsonObject{{QStringLiteral("path"), QStringLiteral("/tmp/input.wav")}}, 5);
+		QVERIFY(hasPathLikeArgument(deepPath));
+		QCOMPARE(peerRoute(QStringLiteral("note.add"), true, deepPath, CollabRole::Editor).route, PeerRoute::Refuse);
+		QCOMPARE(hostBroadcast(QStringLiteral("note.add"), true, true, deepPath), HostBroadcast::Resync);
+		const ControlCommand edit = fakeCommand(QStringLiteral("note.add"), true);
+		QVERIFY(!hostRefusal(edit.id, &edit, deepPath, CollabRole::Editor).isEmpty());
+		// An argument nested within the bound that names no file is forwarded as before:
+		// fail-closed applies only past what the walk can inspect, not to shallow content.
+		const QJsonObject shallowClean = nest(QStringLiteral("a"), QJsonObject{{QStringLiteral("note"), 60}}, 3);
+		QVERIFY(!hasPathLikeArgument(shallowClean));
+		QCOMPARE(peerRoute(QStringLiteral("note.add"), true, shallowClean, CollabRole::Editor).route, PeerRoute::Forward);
+		// The same shape one level deeper is past inspection, so it refuses too - the walk
+		// cannot see that it names no file, and a wrapper could forward it to a reader.
+		const QJsonObject deepClean = nest(QStringLiteral("a"), QJsonObject{{QStringLiteral("note"), 60}}, 5);
+		QVERIFY(hasPathLikeArgument(deepClean));
+		QCOMPARE(peerRoute(QStringLiteral("note.add"), true, deepClean, CollabRole::Editor).route, PeerRoute::Refuse);
 	}
 
 	//! What the host runs for a peer: the same registry path, behind the role.

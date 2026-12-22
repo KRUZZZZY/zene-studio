@@ -184,6 +184,23 @@ private slots:
 		QVERIFY(shellicons::lucideForLegacy(QStringLiteral("lcd_19green")).isEmpty());  // artwork, not an icon
 	}
 
+	//! 050/m0-train-56 (cluster gui-1129-session-a-effect-chain-presets-v03-34b5e30a245f): the inherited
+	//! interface's card BACKGROUNDS are artwork, not icons. EffectView paints effect_plugin behind its W/D
+	//! and DECAY knobs and its Controls button; as an icon it was rendered at the old bitmap's 214 x 57 card
+	//! size, so a 57 px wand was drawn over the controls. The graph backgrounds (envelope_graph, lfo_graph,
+	//! output_graph) are stretched over a whole graph the same way.
+	void cardBackgroundsAreArtworkNotIcons()
+	{
+		for (const char* name : {"effect_plugin", "envelope_graph", "lfo_graph", "output_graph"})
+		{
+			const QString artwork = QString::fromLatin1(name);
+			QVERIFY2(shellicons::lucideForLegacy(artwork).isEmpty(), name);
+			// The one function embed::getIconPixmap draws an inherited pixmap from: a null answer is
+			// what makes it fall through to the artwork the widget sizes itself by.
+			QVERIFY2(shellicons::legacyPixmap(artwork, 0, 0).isNull(), name);
+		}
+	}
+
 	void theThemeGlyphsUseTheTokenColours()
 	{
 		// The few SVGs the stylesheet references by url() cannot take a token at run time, so

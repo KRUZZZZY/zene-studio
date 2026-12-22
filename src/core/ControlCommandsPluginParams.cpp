@@ -35,6 +35,7 @@
 #include "Effect.h"
 #include "Instrument.h"
 #include "InstrumentTrack.h"
+#include "ParameterReadOnly.h"
 
 namespace lmms
 {
@@ -102,6 +103,7 @@ QJsonObject parameterSchema()
 		{QStringLiteral("max"), numberProperty()},
 		{QStringLiteral("type"), stringProperty()},
 		{QStringLiteral("step"), numberProperty()},
+		{QStringLiteral("read_only"), booleanProperty()},
 	});
 }
 
@@ -137,6 +139,21 @@ ControlResult parameterResult(const QString& target, const QString& pluginId,
 	return ControlResult::success(result);
 }
 
+//! The reply of a successful parameter write: the parameter as the model holds it now, and the value it held.
+ControlResult parameterSetResult(const QString& target, const QString& pluginId,
+	const QString& pluginName, const AutomatableModel* model,
+	const QList<AutomatableModel*>& models, float previous)
+{
+	QJsonObject result;
+	result.insert(QStringLiteral("target"), target);
+	result.insert(QStringLiteral("plugin"), pluginId);
+	result.insert(QStringLiteral("device_plugin"), pluginName);
+	result.insert(QStringLiteral("previous"), static_cast<double>(previous));
+	result.insert(QStringLiteral("parameter"),
+		controlParameterJson(model, indexOfModel(models, model)));
+	return ControlResult::success(result);
+}
+
 void registerParamGet(ControlRegistry& registry)
 {
 	ControlCommand cmd;
@@ -145,7 +162,8 @@ void registerParamGet(ControlRegistry& registry)
 	cmd.verb = QStringLiteral("param_get");
 	cmd.description = QStringLiteral("Read one device parameter by 'name' or by 'index'. "
 		"'plugin' is an fx-<n> instance id or 'inst' for the target track's instrument. The range "
-		"reported is the engine's own model range.");
+		"reported is the engine's own model range. A parameter the plug-in owns (a meter or output, "
+		"declared read-only by the plug-in) carries read_only:true; plugin.param_set refuses it.");
 	cmd.argsSchema = objectSchema({
 		{QStringLiteral("target"), stringProperty()},
 		{QStringLiteral("plugin"), stringProperty()},
@@ -207,6 +225,16 @@ ControlResult booleanRefusal(const AutomatableModel* model, double value)
 			.arg(model->displayName()));
 }
 
+//! The typed read-only refusal (stress-4): the plug-in declared the parameter read-only (VST3 kIsReadOnly,
+//! CLAP_PARAM_IS_READONLY), so it - not the host - sets it. Accepting the write reported a value the plug-in
+//! never took (the CLAP host drops it; the plug-in overwrites it), and a state round-trip then "lost" it.
+ControlResult readOnlyRefusal(const AutomatableModel* model)
+{
+	return ControlResult::failure(ControlErrorKind::Refused,
+		QStringLiteral("parameter '%1' is read-only: the plug-in sets it (a meter, an output or a value it "
+			"reports), so the host does not write it").arg(model->displayName()));
+}
+
 void registerParamSet(ControlRegistry& registry)
 {
 	ControlCommand cmd;
@@ -215,7 +243,8 @@ void registerParamSet(ControlRegistry& registry)
 	cmd.verb = QStringLiteral("param_set");
 	cmd.description = QStringLiteral("Set one device parameter by 'name' or by 'index' with the "
 		"engine's own range enforcement: a value outside the model's min..max is refused with "
-		"invalid_args rather than silently clamped. Reversible through the ProjectJournal.");
+		"invalid_args rather than silently clamped, and a parameter the plug-in declares read-only is "
+		"refused. Reversible through the ProjectJournal.");
 	cmd.argsSchema = objectSchema({
 		{QStringLiteral("target"), stringProperty()},
 		{QStringLiteral("plugin"), stringProperty()},
@@ -248,10 +277,15 @@ void registerParamSet(ControlRegistry& registry)
 			args.value(QStringLiteral("name")).toString(),
 			args.value(QStringLiteral("index")).toInt(), hasIndex, &error);
 		if (model == nullptr) { return error; }
+		if (isParameterReadOnly(model)) { return readOnlyRefusal(model); }
 
 		const double value = args.value(QStringLiteral("value")).toDouble();
+		const float stored = static_cast<float>(value);
 		// Compared as the model stores it, a float: 0.1 is the minimum 0.1f, not "below 0.100000001".
-		if (static_cast<float>(value) < model->minValue<float>() || static_cast<float>(value) > model->maxValue<float>())
+		// Written as "inside the range", not "outside it", like the automation.* value checks: NaN fails
+		// both comparisons, so a non-finite value is refused here instead of being stored (its own range
+		// has no order, so "outside" cannot describe it; the refusal names the range it is not in).
+		if (!(stored >= model->minValue<float>() && stored <= model->maxValue<float>()))
 		{
 			return rangeRefusal(model, value);
 		}
@@ -261,19 +295,23 @@ void registerParamSet(ControlRegistry& registry)
 			return booleanRefusal(model, value);
 		}
 		const float previous = model->value<float>();
+		// Cluster 2891: a write of the value the model already holds changes nothing, and the checkpoint
+		// below is a real journal step even then - AutomatableModel::setValue() would return at its own
+		// guard, but only AFTER the checkpoint was pushed. That step is a no-op the next control.undo
+		// consumes instead of the edit before it, so this call leaves neither a step nor a transaction
+		// (ControlRegistry.cpp's changedNothing records it as a call that changed nothing).
+		if (static_cast<float>(value) == previous)
+		{
+			model->setValue(static_cast<float>(value));
+			return parameterSetResult(target.id, pluginId, pluginName, model, models, previous);
+		}
 		// The model is a JournallingObject, so the checkpoint is a real inverse
 		// for the engine's own undo stack (SPEC A16) - the same mechanism
 		// mixer.set_volume uses.
 		model->addJournalCheckPoint();
-		model->setValue(static_cast<float>(value));
+		model->setValue(stored);
 
-		QJsonObject result;
-		result.insert(QStringLiteral("target"), target.id);
-		result.insert(QStringLiteral("plugin"), pluginId);
-		result.insert(QStringLiteral("device_plugin"), pluginName);
-		result.insert(QStringLiteral("previous"), static_cast<double>(previous));
-		result.insert(QStringLiteral("parameter"),
-			controlParameterJson(model, indexOfModel(models, model)));
+		ControlResult success = parameterSetResult(target.id, pluginId, pluginName, model, models, previous);
 
 		QJsonObject inverseArgs;
 		inverseArgs.insert(QStringLiteral("target"), target.id);
@@ -290,8 +328,8 @@ void registerParamSet(ControlRegistry& registry)
 		transaction.insert(QStringLiteral("reversible"), true);
 		transaction.insert(QStringLiteral("mechanism"),
 			QStringLiteral("ProjectJournal (parameter model checkpoint)"));
-		result.insert(QStringLiteral("__transaction"), transaction);
-		return ControlResult::success(result);
+		success.result.insert(QStringLiteral("__transaction"), transaction);
+		return success;
 	};
 	registry.registerCommand(cmd);
 }

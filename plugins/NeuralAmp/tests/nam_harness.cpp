@@ -3,24 +3,31 @@
  *
  * Loads a real .nam model, processes a deterministic test signal and reports
  *   (a) output sanity (finite, non-zero),
- *   (b) CPU time per block and CPU percentage of one core at 48 kHz,
+ *   (b) CPU time per block and CPU percentage of one core at 48 kHz, checked
+ *       against the spec §7 T2 gate (<5 % of one core; --cpu-gate overrides the
+ *       budget and --cpu-micros-per-block replaces the measured cost, so a gate
+ *       test can be decided by its inputs instead of by the machine),
  *   (c) how the model colours the signal versus the input,
  *   (d) optional sample-exact comparison against a reference render (the
  *       MIT NeuralAmpModelerCore `render` tool) via --compare-ref.
  *
- * Exit code 0 = all checks passed, 1 = a check failed, 2 = usage/load error.
+ * Exit code 0 = all checks passed (the CPU spec gate included), 1 = a check
+ * failed, 2 = usage/load error.
  *
  * Build (from the repo root, see NEURAL-AMP.md):
  *   g++ -O3 -march=native -std=c++20 -I plugins/NeuralAmp \
  *       -I plugins/NeuralAmp/rtneural/modules/Eigen \
  *       plugins/NeuralAmp/tests/nam_harness.cpp \
+ *       plugins/NeuralAmp/tests/HarnessClockPosix.cpp \
  *       plugins/NeuralAmp/nam/NamModel.cpp \
  *       plugins/NeuralAmp/nam/NamModelLoader.cpp -o build/nam_harness
+ * Windows builds select HarnessClockWindows.cpp instead through CMake.
  *
  * Copyright (c) 2026 AI-KOS Team. GPL-2.0-or-later (see plugin sources).
  */
 
 #include "nam/NamModel.h"
+#include "NamHarnessCpuClock.h"
 
 #include <algorithm>
 #include <array>
@@ -31,7 +38,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <ctime>
 #include <fstream>
 #include <limits>
 #include <string>
@@ -55,6 +61,8 @@ struct Options
 	int64_t blocks = 2000;
 	int64_t warmupBlocks = 20;
 	double sampleRate = 48000.0;
+	double cpuGatePercent = 5.0;  // spec §7 T2: <5 % of one core; --cpu-gate overrides
+	double cpuMicrosPerBlock = -1.0;  // <0: measure with the thread CPU clock
 };
 
 /// Parse a decimal integer option into a 64-bit count. Returns false for an
@@ -102,10 +110,29 @@ bool planGeneratedSamples(int64_t blocks, int64_t warmupBlocks, int64_t blockSiz
 	return true;
 }
 
+/// Parse a decimal floating-point option. Returns false for an empty,
+/// malformed or non-finite value: std::stod throws on those, and an exception
+/// escaping main would abort the harness instead of reporting the usage error
+/// the exit code contract (2 = usage/load error) promises.
+bool parseDoubleOption(const std::string& text, double& value)
+{
+	if (text.empty()) { return false; }
+	char* end = nullptr;
+	errno = 0;
+	const double parsed = std::strtod(text.c_str(), &end);
+	if (end == text.c_str() || *end != '\0' || errno == ERANGE || !std::isfinite(parsed))
+	{
+		return false;
+	}
+	value = parsed;
+	return true;
+}
+
 void usage(const char* argv0)
 {
 	std::printf("usage: %s <model.nam> [--block N] [--blocks N] [--warmup N] "
-	            "[--sample-rate HZ] [--wav out.wav] [--write-input-wav in.wav]\n"
+	            "[--sample-rate HZ] [--cpu-gate PCT] [--cpu-micros-per-block US] "
+	            "[--wav out.wav] [--write-input-wav in.wav]\n"
 	            "       %s <model.nam> --wav-run in.wav [--wav-out out.wav] "
 	            "[--compare-ref ref.wav] [--block N]\n", argv0, argv0);
 }
@@ -517,6 +544,27 @@ int main(int argc, char** argv)
 			}
 		}
 		else if (a == "--sample-rate") { opt.sampleRate = std::stod(next("--sample-rate")); }
+		else if (a == "--cpu-gate")
+		{
+			if (!parseDoubleOption(next("--cpu-gate"), opt.cpuGatePercent) ||
+				opt.cpuGatePercent < 0.0)
+			{
+				std::fprintf(stderr,
+					"error: --cpu-gate must be a finite percentage of one core >= 0\n");
+				return 2;
+			}
+		}
+		else if (a == "--cpu-micros-per-block")
+		{
+			if (!parseDoubleOption(next("--cpu-micros-per-block"), opt.cpuMicrosPerBlock) ||
+				opt.cpuMicrosPerBlock < 0.0)
+			{
+				std::fprintf(stderr,
+					"error: --cpu-micros-per-block must be a finite number of "
+					"microseconds >= 0\n");
+				return 2;
+			}
+		}
 		else if (a == "--wav") { opt.wavPath = next("--wav"); }
 		else if (a == "--write-input-wav") { opt.writeInputWav = next("--write-input-wav"); }
 		else if (a == "--wav-run") { opt.wavRun = next("--wav-run"); }
@@ -625,16 +673,15 @@ int main(int argc, char** argv)
 		std::vector<float> wavOut(wavIn.size(), 0.0f);
 		std::vector<float> inB(opt.blockSize), outB(opt.blockSize);
 		size_t pos = 0;
-		timespec t0{}, t1{};
 		double cpuUs = 0.0;
 		while (pos < wavIn.size())
 		{
 			const size_t n = std::min(static_cast<size_t>(opt.blockSize), wavIn.size() - pos);
 			std::memcpy(inB.data(), wavIn.data() + pos, n * sizeof(float));
-			clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t0);
+			const double t0 = namThreadCpuMicroseconds();
 			model->process(inB.data(), outB.data(), static_cast<int>(n));
-			clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t1);
-			cpuUs += (t1.tv_sec - t0.tv_sec) * 1e6 + (t1.tv_nsec - t0.tv_nsec) / 1e3;
+			const double t1 = namThreadCpuMicroseconds();
+			cpuUs += t1 - t0;
 			std::memcpy(wavOut.data() + pos, outB.data(), n * sizeof(float));
 			pos += n;
 		}
@@ -749,14 +796,15 @@ int main(int argc, char** argv)
 		std::memcpy(inBlock.data(), input.data() + off,
 			static_cast<size_t>(opt.blockSize) * sizeof(float));
 
-		timespec t0{};
-		timespec t1{};
-		clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t0);
+		const double t0 = namThreadCpuMicroseconds();
 		model->process(inBlock.data(), outBlock.data(), opt.blockSize);
-		clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t1);
+		const double t1 = namThreadCpuMicroseconds();
 
-		const double cpuUs = (t1.tv_sec - t0.tv_sec) * 1e6 +
-			(t1.tv_nsec - t0.tv_nsec) / 1e3;
+		// --cpu-micros-per-block replaces the measured cost with an injected one,
+		// so a gate test is decided by its inputs and never by this machine (or
+		// by the resolution of its thread CPU clock).
+		const double cpuUs =
+			(opt.cpuMicrosPerBlock >= 0.0) ? opt.cpuMicrosPerBlock : (t1 - t0);
 		cpuTotalUs += cpuUs;
 		blockUs.push_back(cpuUs);
 
@@ -839,6 +887,13 @@ int main(int argc, char** argv)
 		wallTotalUs / 1e3);
 	std::printf("  cpu per block: %.2f us (median %.2f, p95 %.2f)\n", meanUs,
 		medianUs, p95Us);
+	if (opt.cpuMicrosPerBlock >= 0.0)
+	{
+		// Say so plainly: the gate below is then decided by an injected cost,
+		// not by this machine, so a reader never mistakes it for a measurement.
+		std::printf("  cpu timing: injected %.2f us/block (--cpu-micros-per-block), "
+		            "not measured\n", opt.cpuMicrosPerBlock);
+	}
 	std::printf("  realtime factor: %.1fx\n",
 		audioSeconds / (cpuTotalUs / 1e6));
 	std::printf("  cpu of one core: %.4f %%\n", cpuPercent);
@@ -858,12 +913,12 @@ int main(int argc, char** argv)
 			20.0 * std::log10(mo + 1e-30) - 20.0 * std::log10(mi + 1e-30));
 	}
 
-	const bool specGate = cpuPercent < 5.0;    // spec §7 T2: <5% single core
+	const bool specGate = cpuPercent < opt.cpuGatePercent;  // spec §7 T2 (default 5 %)
 	const bool stretchGate = cpuPercent < 1.0; // task stretch target
 	std::printf("\nresult\n");
 	std::printf("  (a) finite/non-zero: %s\n", (finiteOk && nonZeroOk) ? "PASS" : "FAIL");
-	std::printf("  (b) cpu spec gate (<5%% of one core @ %.0f Hz): %s (%.4f %%)\n",
-		opt.sampleRate, specGate ? "PASS" : "FAIL", cpuPercent);
+	std::printf("  (b) cpu spec gate (<%g%% of one core @ %.0f Hz): %s (%.4f %%)\n",
+		opt.cpuGatePercent, opt.sampleRate, specGate ? "PASS" : "FAIL", cpuPercent);
 	std::printf("      cpu stretch target (<1%% of one core): %s\n",
 		stretchGate ? "PASS" : "FAIL");
 	std::printf("  (c) signal colouring (not a pass-through): %s (corr(in,out)=%.4f, informational)\n",
@@ -880,5 +935,9 @@ int main(int argc, char** argv)
 		if (!ok) { return 2; }
 	}
 
-	return (finiteOk && nonZeroOk && coloursOk) ? 0 : 1;
+	// The (b) line above is a required check, not a report: a run that misses
+	// the CPU budget fails exactly as the printed verdict says. The stretch
+	// target stays informational (no implementation has met it; NEURAL-AMP.md
+	// §4.5).
+	return (finiteOk && nonZeroOk && coloursOk && specGate) ? 0 : 1;
 }

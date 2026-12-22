@@ -89,6 +89,11 @@ struct RackMacro
 struct RackMacroWrite
 {
 	RackMacroTarget target;
+	//! The target's position in the macro's target list - the index macroJson
+	//! reports for that target and rack.macro_target_remove takes. A skipped
+	//! target leaves a gap, so this is not the write's position in the returned
+	//! vector.
+	int index = 0;
 	float previous = 0.0f;
 	float written = 0.0f;
 };
@@ -178,7 +183,8 @@ public:
 	/**
 	 * Writes the macro @a index's value onto every target's model, through
 	 * that model's own range window, and returns what it wrote - one entry per
-	 * target it could resolve, in target order. A target that no longer
+	 * target it could resolve, in target order, each naming its own position in
+	 * the macro's target list (RackMacroWrite::index). A target that no longer
 	 * resolves (its chain, its effect or its parameter is gone) is SKIPPED
 	 * rather than guessed at, so the returned size is also the applied count.
 	 *
@@ -205,6 +211,10 @@ public:
 	//! Writes one <macro> element per macro, or nothing when there are none.
 	void saveSettings(QDomDocument& doc, QDomElement& rackElement) const;
 	//! Reads the <macro> children of @a rackElement; missing ones leave none.
+	//! A target whose numeric attribute is there and does not READ as a number
+	//! is dropped, and so is one whose window is outside 0..1: 0 is a value, not
+	//! a failure, so loading a malformed number as 0 would silently point the
+	//! target at chain 0 / effect 0 - the channel's own first device.
 	void loadSettings(const QDomElement& rackElement);
 
 private:

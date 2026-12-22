@@ -26,16 +26,20 @@
 
 #include <algorithm>
 
+#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QKeySequence>
 #include <QLineEdit>
 #include <QMenu>
+#include <QPointer>
+#include <QPushButton>
 #include <QVBoxLayout>
 
-#include "CommandMetadata.h"
 #include "CommandForm.h"
+#include "CommandMetadata.h"
 #include "HelpTasks.h"
 #include "ListTable.h"
+#include "ShortcutPresets.h"
 
 namespace lmms::gui
 {
@@ -70,7 +74,7 @@ ListRow shortcutRow(const PaletteEntry& entry, const QString& task)
 QList<PaletteEntry> shortcutEntries(QMenuBar* bar)
 {
 	QList<PaletteEntry> entries;
-	for (const PaletteEntry& entry : paletteMenuEntries(bar))
+	for (const PaletteEntry& entry : paletteMenuEntries(bar, true))
 	{
 		if (!entry.shortcut.isEmpty()) { entries << entry; }
 	}
@@ -93,6 +97,38 @@ ShortcutsPage::ShortcutsPage(QMenuBar* bar, QWidget* parent) :
 	m_filter->setAccessibleName(tr("Filter shortcuts"));
 	m_filter->setClearButtonEnabled(true);
 	layout->addWidget(m_filter);
+	m_presets = new QPushButton(tr("Presets..."), this);
+	m_presets->setObjectName(QStringLiteral("shortcutsPresetButton"));
+	m_presets->setAccessibleName(tr("Apply a shipped keyboard map"));
+	m_presets->setToolTip(tr("Apply the accessibility map or a migration map for Ableton Live, FL Studio or Logic Pro; "
+		"the map it replaces is saved as a backup first"));
+	m_presetMenu = new QMenu(m_presets);
+	m_presetMenu->setObjectName(QStringLiteral("shortcutsPresetMenu"));
+	for (const ShortcutPreset& preset : shortcutPresets())
+	{
+		QAction* action = m_presetMenu->addAction(preset.name);
+		action->setObjectName(QStringLiteral("shortcutPreset_%1").arg(preset.id));
+		action->setToolTip(preset.description);
+		action->setProperty("controlCommand", QStringLiteral("shortcuts.preset_apply"));
+		connect(action, &QAction::triggered, this, [this, preset] {
+			runCommand(this, CommandCall{QStringLiteral("shortcuts.preset_apply"),
+				{{QStringLiteral("preset"), preset.id}}, {}, QString(), false});
+		});
+	}
+	m_presets->setMenu(m_presetMenu);
+	// The page is a window of its own, and a session's windows need not be decorated (a tiling or kiosk
+	// desktop, and this product's own automation screen): Escape only reaches a window that already holds
+	// the keyboard, so the page carries its own way out beside the presets and cannot be left unclosable.
+	auto* close = new QPushButton(tr("Close"), this);
+	close->setObjectName(QStringLiteral("closeShortcutsPage"));
+	close->setAccessibleName(tr("Close the Keyboard Shortcuts page"));
+	close->setToolTip(tr("Close the Keyboard Shortcuts page; Escape does the same"));
+	connect(close, &QPushButton::clicked, this, &QDialog::close);
+	auto* controls = new QHBoxLayout;
+	controls->addWidget(m_presets);
+	controls->addStretch();
+	controls->addWidget(close);
+	layout->addLayout(controls);
 
 	// Theme 21: by task - the manual's sections in its order - and within a task by menu, as shortcutEntries orders.
 	std::stable_sort(m_entries.begin(), m_entries.end(), [](const PaletteEntry& a, const PaletteEntry& b) {
@@ -154,7 +190,10 @@ bool ShortcutsPage::runRow(int row)
 
 void ShortcutsPage::openRowMenu(int row, const QPoint& at)
 {
-	QMenu menu(this);
+	// A stack object must never be given a QObject parent: a parent deletes its children, and the exec()
+	// below runs a nested event loop in which this page - or the window it lives in - can be destroyed.
+	// Unparented, the menu lives exactly as long as this call (new-p9-426).
+	QMenu menu;
 	menu.setAccessibleName(tr("Shortcut actions"));
 	const QString command = row >= 0 ? m_entries.at(row).command : QString();
 	QAction* run = menu.addAction(tr("Run"));
@@ -164,7 +203,9 @@ void ShortcutsPage::openRowMenu(int row, const QPoint& at)
 	reference->setProperty("controlCommand", QStringLiteral("app.help"));
 	reference->setEnabled(!command.isEmpty());
 	m_table->addSortMenu(&menu);
+	QPointer<ShortcutsPage> guard(this);
 	const QAction* chosen = menu.exec(at);
+	if (!guard) { return; }  // the page went away with its menu open: there is nothing left to run
 	if (chosen == run) { runRow(row); }
 	else if (chosen == reference)
 	{

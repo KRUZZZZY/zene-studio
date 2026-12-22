@@ -37,6 +37,8 @@ enum class ValueChangeAction
 	Announce
 };
 
+//! Decides what a changed value needs. Every returned action leaves @a pending saying what is still owed: true only
+//! while a deferred change waits for the settle timer, false once the value is its own announcement or is no change.
 inline ValueChangeAction valueChangeAction(const QString& value, const QString& said, bool settling, bool& pending)
 {
 	if (value == said)
@@ -49,6 +51,7 @@ inline ValueChangeAction valueChangeAction(const QString& value, const QString& 
 		pending = true;
 		return ValueChangeAction::Defer;
 	}
+	pending = false;  // the announcement consumes the deferred change
 	return ValueChangeAction::Announce;
 }
 

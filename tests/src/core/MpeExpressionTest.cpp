@@ -153,11 +153,85 @@ private slots:
 		QCOMPARE( mpe.current( 1 ).timbre, 30 );
 
 		// Note-off drops the channel binding but not the values already
-		// captured on the note handle.
+		// captured on the note handle. The channel itself returns to neutral
+		// once its last tracked note ends (cluster new-p9-298), so the next
+		// note on this channel does not inherit this note's expression.
 		mpe.noteOff( 1, 60 );
 		QCOMPARE( mpe.activeNoteCount( 1 ), 0 );
 		QCOMPARE( note60.mpePitchCents(), 2400 );
-		QCOMPARE( mpe.current( 1 ).pitchCents, 2400 );
+		QCOMPARE( mpe.current( 1 ).pitchCents, 0 );
+		QCOMPARE( mpe.current( 1 ).pressure, 0 );
+		QCOMPARE( mpe.current( 1 ).timbre, 0 );
+		QVERIFY( mpe.current( 1 ).isNeutral() );
+	}
+
+	//! (cluster new-p9-298) Expression must not carry from one note to the
+	//! next on the same member channel: when the last tracked note on a
+	//! channel ends, that channel's bend/pressure/timbre return to neutral.
+	//! A note still held on the channel, a stray note-off, and a bend sent
+	//! while the channel is idle (a pre-note gesture) keep their meaning.
+	void expressionDoesNotCarryToTheNextNote()
+	{
+		using namespace lmms;
+
+		// The reported sequence: bend/pressure/timbre on a note, note-off
+		// with no controller reset, then a new note on the same channel.
+		{
+			MpeExpression mpe;
+			mpe.noteOn( 1, 60 );
+			QVERIFY( mpe.handleExpressionEvent( MidiEvent( MidiPitchBend, 1, 12288 ) ) );
+			QVERIFY( mpe.handleExpressionEvent( MidiEvent( MidiChannelPressure, 1, 100 ) ) );
+			QVERIFY( mpe.handleExpressionEvent( MidiEvent( MidiControlChange, 1, MpeTimbreController, 30 ) ) );
+			QCOMPARE( mpe.current( 1 ).pitchCents, 2400 );
+			QCOMPARE( mpe.current( 1 ).pressure, 100 );
+			QCOMPARE( mpe.current( 1 ).timbre, 30 );
+
+			mpe.noteOff( 1, 60 );
+			QCOMPARE( mpe.activeNoteCount( 1 ), 0 );
+			QVERIFY( mpe.current( 1 ).isNeutral() );
+
+			mpe.noteOn( 1, 62 );
+			QCOMPARE( mpe.current( 1 ).pitchCents, 0 );
+			QCOMPARE( mpe.current( 1 ).pressure, 0 );
+			QCOMPARE( mpe.current( 1 ).timbre, 0 );
+			QVERIFY( mpe.current( 1 ).isNeutral() );
+		}
+
+		// Ending one of two notes held on a channel does not reset the
+		// expression the other note is still using.
+		{
+			MpeExpression mpe;
+			mpe.noteOn( 1, 60 );
+			mpe.noteOn( 1, 64 );
+			QVERIFY( mpe.handleExpressionEvent( MidiEvent( MidiPitchBend, 1, 12288 ) ) );
+			QVERIFY( mpe.handleExpressionEvent( MidiEvent( MidiChannelPressure, 1, 100 ) ) );
+			mpe.noteOff( 1, 60 );
+			QCOMPARE( mpe.activeNoteCount( 1 ), 1 );
+			QCOMPARE( mpe.current( 1 ).pitchCents, 2400 );
+			QCOMPARE( mpe.current( 1 ).pressure, 100 );
+			mpe.noteOff( 1, 64 );
+			QVERIFY( mpe.current( 1 ).isNeutral() );
+		}
+
+		// A stray note-off for a key that is not held resets nothing -
+		// neither while a note is held, nor an idle-channel bend sent
+		// after the last note ended (which legitimately seeds the next
+		// note, as MpeInputPathTest's idle-bend case requires).
+		{
+			MpeExpression mpe;
+			mpe.noteOn( 1, 60 );
+			QVERIFY( mpe.handleExpressionEvent( MidiEvent( MidiPitchBend, 1, 12288 ) ) );
+			mpe.noteOff( 1, 99 );
+			QCOMPARE( mpe.activeNoteCount( 1 ), 1 );
+			QCOMPARE( mpe.current( 1 ).pitchCents, 2400 );
+
+			mpe.noteOff( 1, 60 );
+			QVERIFY( mpe.handleExpressionEvent( MidiEvent( MidiPitchBend, 1, 4096 ) ) );
+			mpe.noteOff( 1, 99 );
+			QCOMPARE( mpe.current( 1 ).pitchCents, -2400 );
+			mpe.noteOn( 1, 62 );
+			QCOMPARE( mpe.current( 1 ).pitchCents, -2400 );
+		}
 	}
 
 	//! (c) The per-channel note list is bounded and releases on note-off.

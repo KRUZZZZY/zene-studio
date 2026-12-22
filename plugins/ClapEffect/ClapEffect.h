@@ -67,11 +67,22 @@ public:
 	//! change or a restart request from the plug-in.
 	void reprepare();
 
+	//! GUI thread: why the plug-in is loaded but not prepared to process audio (its prepare() error, e.g. a
+	//! refused clap_plugin.activate()), or empty when it is prepared. unavailableReason() stays empty for
+	//! such a plug-in: it is present and keeps its live state, it just cannot run (cluster new-p17-248).
+	auto prepareError() const -> const QString& { return m_prepareError; }
+
 	//! BUGS 11.34: the latency the plug-in reported after its last successful prepare, so the
 	//! effect chain's delay compensation sees it (read on the control thread).
 	int latencyFrames() const override { return m_latencyFrames.load(std::memory_order_relaxed); }
 	//! E6: the tail the plug-in declared after its last prepare, so silence does not cut it.
 	int tailFrames() const override { return m_tailFrames.load(std::memory_order_relaxed); }
+
+	//! GUI thread: the same latency read, when the plug-in reported that its latency changed
+	//! (clap_host_latency.changed). The host's callback only records the report - it may run on the
+	//! plug-in's own thread, and reading the plug-in plus walking the chain is not real-time safe - so
+	//! this is where the cached value and the chain's compensation follow it.
+	void refreshLatencyIfChanged();
 
 	//! Set from the audio thread when the plug-in is not prepared, polled by
 	//! ClapEffectControls on the GUI thread.
@@ -93,6 +104,12 @@ private:
 	std::atomic<bool> m_needsReprepare{false};
 	std::atomic<int> m_latencyFrames{0};
 	std::atomic<int> m_tailFrames{0};
+	//! GUI thread only: the last prepare attempt's error, empty after a successful one.
+	QString m_prepareError;
+
+	//! GUI thread: prepare the plug-in for the engine's rate and period, recording the outcome in
+	//! m_prepareError. The caller holds the audio thread off when the chain may be running.
+	void prepareForEngine();
 
 	//! The plug-in's port layout as this effect's channel counts; remembers the revision applied.
 	void applyLayout();

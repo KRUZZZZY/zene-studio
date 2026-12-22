@@ -62,6 +62,8 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMetaObject>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QSemaphore>
 #include <QString>
 
@@ -69,10 +71,14 @@
 
 #include <atomic>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <string>
 
+#include "ControlEventHub.h"
+#include "ControlPipePath.h"
 #include "ControlRegistry.h"
+#include "NamedPipeWrite.h"
 
 namespace lmms
 {
@@ -85,10 +91,11 @@ namespace
 //! \\.\pipe\<name>, not a bare <name>.
 const QString kPipeNamespace = QStringLiteral("\\\\.\\pipe\\");
 
-//! The longest pipe name Windows accepts, the prefix included (the SDK's own
-//! bound).  A longer one is refused here as a typed invalid_args rather than
-//! surfacing as a bare ERROR_FILENAME_EXCED_RANGE.
-constexpr int kMaxPipeNameChars = 256;
+//! The shape rules past the prefix live in control::pipePathShapeError()
+//! (ControlPipePath.h): pure Qt, compiled on every platform so the
+//! regression test drives the same function this listener calls. [4083]
+//! Factoring them out also keeps listenWin32() within the complexity
+//! budget the third added branch would have broken (CCN 11).
 
 //! nOutBufferSize/nInBufferSize of every instance.  The out side is the one that
 //! matters: control.commands_list answers with a few hundred kilobytes, and a
@@ -104,7 +111,8 @@ constexpr DWORD kReadChunkBytes = 64 * 1024;
 //! How long a client thread waits for the server's thread to answer ONE request
 //! before it gives up and drops the connection, and the slice it re-checks the
 //! quit flag between waits.  Both are bounds on purpose: closeWin32() joins this
-//! thread, so no wait here may be indefinite (see the header of this file).
+//! thread, so no wait here may outlive the quit flag (see the header of this file).
+//! A deferred command's client waits on past the bound (awaitAnswer).
 constexpr int kDispatchWaitMs = 30000;
 constexpr int kQuitPollMs = 100;
 
@@ -131,8 +139,23 @@ struct Win32Dispatch
 	QByteArray request;
 	QByteArray response;
 	bool answeredOk = false;
+	//! The command was taken and answers later (ControlDeferred.h): the engine owes this client an answer.
+	std::atomic<bool> deferred{false};
 	QSemaphore answered;
 };
+
+//! Wait on the client's thread for \a dispatch's answer; false when there is none: the server's thread did not take
+//! the request in time, or the server quits. A deferred command (a render, a question to the front end) has no bound
+//! of its own, as on POSIX, where an awaiting client is never idle.
+bool awaitAnswer(Win32Dispatch& dispatch, const std::atomic<bool>& quit)
+{
+	for (int slice = 0; slice < kDispatchWaitMs / kQuitPollMs || dispatch.deferred.load(); ++slice)
+	{
+		if (dispatch.answered.tryAcquire(1, kQuitPollMs)) { return true; }
+		if (quit.load()) { return false; }
+	}
+	return false;
+}
 
 //! Wait for ONE overlapped pipe operation, bounded by its client idle deadline
 //! (or the infinite accept wait), or for the listener to go away.  On either
@@ -173,31 +196,34 @@ quint64 nextClientIdleDeadlineMs()
 }
 
 //! Write every byte of \p bytes to \p pipe, or return false when the peer is
-//! gone or the instance is closing.  Chunked: a byte-mode pipe completes a write
-//! when its buffer takes what it can, so the tail is written by the next call.
+//! gone, the instance is closing, or a completed chunk takes no bytes.  Chunked:
+//! a byte-mode pipe completes a write when its buffer takes what it can, so the
+//! tail is written by the next call.  The loop itself is portable
+//! (NamedPipeWrite.h) so a POSIX host can drive it; a chunk that completes with
+//! zero bytes is a stall, not progress (BUG 6), and ends the connection instead
+//! of re-offering the same range for ever.
 bool writeAll(HANDLE pipe, HANDLE ioEvent, HANDLE quitEvent, const QByteArray& bytes,
 	quint64* idleDeadlineMs)
 {
-	int sent = 0;
-	while (sent < bytes.size())
-	{
+	const auto writeChunk = [&](int offset, unsigned int size, unsigned int* written) {
 		OVERLAPPED operation;
 		std::memset(&operation, 0, sizeof(operation));
 		ResetEvent(ioEvent);
 		operation.hEvent = ioEvent;
-		DWORD written = 0;
-		if (!WriteFile(pipe, bytes.constData() + sent,
-				static_cast<DWORD>(bytes.size() - sent), &written, &operation))
+		DWORD transferred = 0;
+		if (!WriteFile(pipe, bytes.constData() + offset, static_cast<DWORD>(size),
+				&transferred, &operation))
 		{
 			const DWORD error = GetLastError();
 			if (error != ERROR_IO_PENDING) { return false; }
 			if (!waitForIo(pipe, &operation, quitEvent,
-				clientIdleWaitMs(*idleDeadlineMs), &written)) { return false; }
+				clientIdleWaitMs(*idleDeadlineMs), &transferred)) { return false; }
 		}
-		sent += static_cast<int>(written);
-		if (written > 0) { *idleDeadlineMs = nextClientIdleDeadlineMs(); }
-	}
-	return true;
+		*written = static_cast<unsigned int>(transferred);
+		return true;
+	};
+	return writeAllChunked(static_cast<int>(bytes.size()), writeChunk,
+		[&]() { *idleDeadlineMs = nextClientIdleDeadlineMs(); }) == PipeWriteEnd::Complete;
 }
 
 //! The over-cap refusal, in the surface's own vocabulary: the SAME line, byte
@@ -219,23 +245,71 @@ QByteArray overCapRefusalLine()
 	return QJsonDocument(reply).toJson(QJsonDocument::Compact);
 }
 
+//! A client worker's own events (Q050-334.1): a read stays pending while events are written, so it needs its own.
+struct WorkerEvents
+{
+	const HANDLE io = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+	const HANDLE read = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+
+	WorkerEvents() = default;
+	~WorkerEvents()
+	{
+		if (io != nullptr) { CloseHandle(io); }
+		if (read != nullptr) { CloseHandle(read); }
+	}
+	WorkerEvents(const WorkerEvents&) = delete;
+	WorkerEvents& operator=(const WorkerEvents&) = delete;
+	bool created() const { return io != nullptr && read != nullptr; }
+};
+
+//! Wait out one pending read, serving event wake-ups meanwhile (Q050-334.1): the read stays pending in its own
+//! OVERLAPPED and event while \p writeEvents writes on the worker's I/O event. The idle deadline ends a read only for
+//! a connection that is not \p subscribed. False means cancelled and completed, or failed: the connection is over.
+bool waitForRead(HANDLE pipe, OVERLAPPED* operation, HANDLE quitEvent, HANDLE wakeEvent,
+	quint64* idleDeadlineMs, const std::function<bool()>& writeEvents, const std::atomic<bool>& subscribed,
+	DWORD* got)
+{
+	const HANDLE waits[3] = { operation->hEvent, quitEvent, wakeEvent };
+	while (true)
+	{
+		const DWORD woken = WaitForMultipleObjects(3, waits, FALSE, clientIdleWaitMs(*idleDeadlineMs));
+		if (woken == WAIT_OBJECT_0) { return GetOverlappedResult(pipe, operation, got, TRUE) != FALSE; }
+		if (woken == WAIT_OBJECT_0 + 2)
+		{
+			ResetEvent(wakeEvent);
+			if (writeEvents()) { continue; }
+		}
+		else if (woken == WAIT_TIMEOUT && subscribed.load())
+		{
+			*idleDeadlineMs = nextClientIdleDeadlineMs();
+			continue;
+		}
+		// See waitForIo: the kernel may still write the OVERLAPPED and the buffer until this completes.
+		CancelIoEx(pipe, operation);
+		GetOverlappedResult(pipe, operation, got, TRUE);
+		return false;
+	}
+}
+
 //! One overlapped read: whatever the peer has sent is appended to \p buffer.
 //! Returns false when this connection is over - the peer closed its end, the pipe
 //! failed, or the instance is closing (the quit event cancels the pending read).
-bool readChunk(HANDLE pipe, HANDLE ioEvent, HANDLE quitEvent, QByteArray* buffer,
-	quint64* idleDeadlineMs)
+bool readChunk(HANDLE pipe, HANDLE readEvent, HANDLE quitEvent, HANDLE wakeEvent, QByteArray* buffer,
+	quint64* idleDeadlineMs, const std::function<bool()>& writeEvents, const std::atomic<bool>& subscribed)
 {
 	char chunk[kReadChunkBytes];
 	OVERLAPPED operation;
 	std::memset(&operation, 0, sizeof(operation));
-	ResetEvent(ioEvent);
-	operation.hEvent = ioEvent;
+	ResetEvent(readEvent);
+	operation.hEvent = readEvent;
 	DWORD got = 0;
 	if (!ReadFile(pipe, chunk, sizeof(chunk), &got, &operation))
 	{
 		if (GetLastError() != ERROR_IO_PENDING) { return false; } // the peer is gone
-		if (!waitForIo(pipe, &operation, quitEvent,
-			clientIdleWaitMs(*idleDeadlineMs), &got)) { return false; }
+		if (!waitForRead(pipe, &operation, quitEvent, wakeEvent, idleDeadlineMs, writeEvents, subscribed, &got))
+		{
+			return false;
+		}
 	}
 	if (got == 0) { return false; } // a clean EOF: the peer closed its end
 	buffer->append(chunk, static_cast<int>(got));
@@ -243,6 +317,21 @@ bool readChunk(HANDLE pipe, HANDLE ioEvent, HANDLE quitEvent, QByteArray* buffer
 }
 
 } // namespace
+
+struct ControlServer::Win32EventLink
+{
+	explicit Win32EventLink(HANDLE wakeHandle) :
+		key(control::ControlEventHub::nextConnectionKey()), wake(wakeHandle) {}
+	~Win32EventLink() { CloseHandle(wake); }
+	Win32EventLink(const Win32EventLink&) = delete;
+	Win32EventLink& operator=(const Win32EventLink&) = delete;
+
+	const quint64 key;
+	const HANDLE wake;  //!< manual-reset: the outbox has lines for the worker
+	QMutex mutex;
+	QByteArray outbox;  //!< lines on their way to the worker, at most one pump's worth
+	std::atomic<bool> subscribed{false};
+};
 
 ControlErrorKind ControlServer::listenWin32(const QString& path, QString* detail)
 {
@@ -266,12 +355,24 @@ ControlErrorKind ControlServer::listenWin32(const QString& path, QString* detail
 			QStringLiteral("the control socket path must name a Windows named pipe "
 				"(\"\\\\.\\pipe\\<name>\") on this platform; got \"%1\"").arg(path));
 	}
-	if (path.size() > kMaxPipeNameChars)
+	const QString shapeError = control::pipePathShapeError(path);
+	if (!shapeError.isEmpty())
 	{
-		return refuse(ControlErrorKind::InvalidArgs,
-			QStringLiteral("the control socket path is too long (%1 characters; "
-				"a Windows pipe name is at most %2)").arg(path.size()).arg(kMaxPipeNameChars));
+		return refuse(ControlErrorKind::InvalidArgs, shapeError);
 	}
+
+	// BUG 15: a previous acceptor can have stopped on its own. It breaks out of
+	// its loop when CreateNamedPipeW fails - the one failure listen() cannot
+	// report, because it has already returned by the time the pipe is created -
+	// and it clears m_win32Listening on the way out. This object then still owns
+	// that thread, its two events and its shutdown hook, so a retry has to retire
+	// them before it starts another acceptor: assigning a std::thread over the
+	// joinable one is std::terminate, and registering the hook again over an id
+	// that is never removed leaves a hook that calls close() on a destroyed
+	// server. close() is the ordinary teardown and does all three; its join cannot
+	// block, because the loop clears the flag only on its way out and closeWin32()
+	// joins whatever it started.
+	if (m_acceptThread.joinable()) { close(); }
 
 	void* quitEvent = createEvent();
 	void* connectEvent = createEvent();
@@ -294,7 +395,12 @@ ControlErrorKind ControlServer::listenWin32(const QString& path, QString* detail
 	// adoptListener(), for the same reason - the hook closes THIS object's
 	// listener and must never outlive it (see ControlServer::~ControlServer()).
 	m_shutdownHookId = m_registry->addShutdownHook([this]() { close(); });
-	m_acceptThread = std::thread(&ControlServer::win32AcceptLoop, this);
+	// Cluster 4089: hand the acceptor its OWN copy of the pipe name, captured
+	// by value here on this thread (thread creation is the happens-before edge).
+	// The loop must never read m_pipeName: closeWin32() clears that member, and
+	// a close immediately after listen would race the loop's first read - and
+	// its CreateNamedPipeW error report - on an unsynchronized QString.
+	m_acceptThread.start([this, path]() { win32AcceptLoop(path); });
 	return ControlErrorKind::None;
 }
 
@@ -313,9 +419,9 @@ void ControlServer::reapWin32ClientThreads()
 	}
 }
 
-void ControlServer::win32AcceptLoop()
+void ControlServer::win32AcceptLoop(QString pipeName)
 {
-	const std::wstring name = m_pipeName.toStdWString();
+	const std::wstring name = pipeName.toStdWString();
 	while (!m_win32Quit.load())
 	{
 		// One instance per connection, created as the previous one is taken:
@@ -349,7 +455,7 @@ void ControlServer::win32AcceptLoop()
 			// cannot use, or the process is out of handles).  Say so once and
 			// stop; connections already established keep their own instance.
 			qWarning("control socket: cannot create a named-pipe instance for %s (%s)",
-				qPrintable(m_pipeName), qPrintable(win32ErrorText(error)));
+				qPrintable(pipeName), qPrintable(win32ErrorText(error)));
 			break;
 		}
 
@@ -418,20 +524,42 @@ void ControlServer::win32ClientLoop(void* hPipe)
 	// This thread's own I/O event: one at a time, because a client thread issues
 	// one pipe operation at a time (read, then reply, then read again), which is
 	// also what keeps a reply line whole and in order on the wire.
-	const HANDLE ioEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-	if (ioEvent == nullptr)
+	WorkerEvents events;
+	if (!events.created())
 	{
 		DisconnectNamedPipe(pipe);
 		CloseHandle(pipe);
 		return;
 	}
+	const HANDLE ioEvent = events.io;
+	const HANDLE readEvent = events.read;
+	const HANDLE wakeEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+	if (wakeEvent == nullptr)
+	{
+		DisconnectNamedPipe(pipe);
+		CloseHandle(pipe);
+		return;
+	}
+	const auto link = std::make_shared<Win32EventLink>(wakeEvent);
+	const auto connectionClosed = [this, &link]() {
+		const quint64 key = link->key;
+		QMetaObject::invokeMethod(this, [key]() {
+			control::ControlEventHub::instance().connectionClosed(key);
+		}, Qt::QueuedConnection);
+	};
 
 	QByteArray buffer;
 	bool draining = false;
 	quint64 idleDeadlineMs = nextClientIdleDeadlineMs();
+	const std::function<bool()> writeEvents = [&]() {
+		return win32WriteEvents(hPipe, ioEvent, quitEvent, link, &idleDeadlineMs);
+	};
 	while (!m_win32Quit.load())
 	{
-		if (!readChunk(pipe, ioEvent, quitEvent, &buffer, &idleDeadlineMs)) { break; }
+		if (!readChunk(pipe, readEvent, quitEvent, wakeEvent, &buffer, &idleDeadlineMs, writeEvents, link->subscribed))
+		{
+			break;
+		}
 		if (draining)
 		{
 			// The over-cap line was refused: the rest of what this peer sends is
@@ -441,17 +569,52 @@ void ControlServer::win32ClientLoop(void* hPipe)
 			continue;
 		}
 		if (!win32ServeBuffer(hPipe, ioEvent, quitEvent, buffer, &draining,
-			&idleDeadlineMs)) { break; }
+			&idleDeadlineMs, link)) { break; }
+		if (draining) { connectionClosed(); }  // it can no longer be told anything but the refusal
 		if (buffer.isEmpty()) { idleDeadlineMs = nextClientIdleDeadlineMs(); }
 	}
 
+	connectionClosed();
 	DisconnectNamedPipe(pipe);
 	CloseHandle(pipe);
-	CloseHandle(ioEvent);
+}
+
+void ControlServer::win32PumpEvents(const std::shared_ptr<Win32EventLink>& link)
+{
+	control::ControlEventHub& hub = control::ControlEventHub::instance();
+	QMutexLocker locker(&link->mutex);
+	if (link->outbox.isEmpty())
+	{
+		QByteArray line;
+		// One line's worth at a time keeps this hand-off as small as the POSIX path's Client::pending.
+		while (link->outbox.size() < control::ControlEventHub::MaxEventLineBytes && hub.nextLine(link->key, &line))
+		{
+			link->outbox.append(line);
+			link->outbox.append('\n');
+		}
+		if (!link->outbox.isEmpty()) { SetEvent(link->wake); }
+	}
+	link->subscribed.store(hub.isSubscribed(link->key));
+}
+
+bool ControlServer::win32WriteEvents(void* hPipe, void* hIoEvent, void* hQuitEvent,
+	const std::shared_ptr<Win32EventLink>& link, quint64* idleDeadlineMs)
+{
+	QByteArray lines;
+	{
+		QMutexLocker locker(&link->mutex);
+		lines.swap(link->outbox);
+	}
+	if (lines.isEmpty()) { return true; }
+	// The deadline bounds THIS write now: a peer that stopped reading long ago still gets a full period.
+	*idleDeadlineMs = nextClientIdleDeadlineMs();
+	if (!writeAll(asHandle(hPipe), asHandle(hIoEvent), asHandle(hQuitEvent), lines, idleDeadlineMs)) { return false; }
+	QMetaObject::invokeMethod(this, [this, link]() { win32PumpEvents(link); }, Qt::QueuedConnection);
+	return true;
 }
 
 bool ControlServer::win32ServeBuffer(void* hPipe, void* hIoEvent, void* hQuitEvent,
-	QByteArray& buffer, bool* overCap, quint64* idleDeadlineMs)
+	QByteArray& buffer, bool* overCap, quint64* idleDeadlineMs, const std::shared_ptr<Win32EventLink>& link)
 {
 	const HANDLE pipe = asHandle(hPipe);
 	const HANDLE ioEvent = asHandle(hIoEvent);
@@ -479,7 +642,7 @@ bool ControlServer::win32ServeBuffer(void* hPipe, void* hIoEvent, void* hQuitEve
 			*overCap = true;
 			return true;
 		}
-		const QByteArray reply = win32Dispatch(line);
+		const QByteArray reply = win32Dispatch(line, link);
 		if (m_win32Quit.load()) { return false; }
 		if (!reply.isEmpty() && !writeAll(pipe, ioEvent, quitEvent, reply + '\n',
 			idleDeadlineMs)) { return false; }
@@ -500,11 +663,11 @@ bool ControlServer::win32ServeBuffer(void* hPipe, void* hIoEvent, void* hQuitEve
 	return true;
 }
 
-QByteArray ControlServer::win32Dispatch(const QByteArray& line)
+QByteArray ControlServer::win32Dispatch(const QByteArray& line, const std::shared_ptr<Win32EventLink>& link)
 {
 	auto pending = std::make_shared<Win32Dispatch>();
 	pending->request = line;
-	const bool posted = QMetaObject::invokeMethod(this, [this, pending]() {
+	const bool posted = QMetaObject::invokeMethod(this, [this, pending, link]() {
 		// The server's thread, which is the whole point: dispatchLine() touches
 		// the registry, the engine and the journal, and the control surface has
 		// always been served from one thread (the POSIX path dispatches from the
@@ -512,20 +675,30 @@ QByteArray ControlServer::win32Dispatch(const QByteArray& line)
 		// closing instance from deadlocking on a thread it is about to join.
 		if (!m_win32Quit.load())
 		{
-			pending->response = dispatchLine(pending->request);
-			pending->answeredOk = true;
+			// Q050-334.1: events.* commands act for this connection while it is dispatched.
+			control::ControlEventHub::Connection connection;
+			connection.key = link->key;
+			connection.owner = this;
+			connection.wake = [this, link]() {
+				QMetaObject::invokeMethod(this, [this, link]() { win32PumpEvents(link); }, Qt::QueuedConnection);
+			};
+			const control::ControlEventHub::ConnectionScope eventScope(connection);
+			// Q050-518: a deferred command's answer arrives later, on this thread; the worker that
+			// sent the request keeps waiting on `answered` while this thread serves the others.
+			dispatchLineAsync(pending->request, [pending, link](const QByteArray& response) {
+				pending->response = response;
+				link->subscribed.store(control::ControlEventHub::instance().isSubscribed(link->key));
+				pending->answeredOk = true;
+				pending->answered.release();
+			});
+			if (!pending->answeredOk) { pending->deferred.store(true); }
+			return;
 		}
 		pending->answered.release();
 	}, Qt::QueuedConnection);
 	if (!posted) { return QByteArray(); }
 
-	bool answered = false;
-	for (int slice = 0; slice < kDispatchWaitMs / kQuitPollMs && !answered; ++slice)
-	{
-		answered = pending->answered.tryAcquire(1, kQuitPollMs);
-		if (!answered && m_win32Quit.load()) { break; }
-	}
-	if (!answered) { return QByteArray(); }
+	if (!awaitAnswer(*pending, m_win32Quit)) { return QByteArray(); }
 	return pending->answeredOk ? pending->response : QByteArray();
 }
 
@@ -536,10 +709,13 @@ void ControlServer::closeWin32()
 	m_win32Quit.store(true);
 	if (m_win32QuitEvent != nullptr) { SetEvent(asHandle(m_win32QuitEvent)); }
 	m_win32Listening.store(false);
-	m_pipeName.clear();
 
-	// Then the acceptor, so nothing can append to the client list below.
-	if (m_acceptThread.joinable()) { m_acceptThread.join(); }
+	// Then the acceptor, so nothing can append to the client list below. Its join
+	// retires a body that already returned and is a no-op on a server that never
+	// started one (BUG 15). Join BEFORE clearing m_pipeName (cluster 4089): the
+	// member is cleared with m_path below, once no thread can touch either -
+	// clearing it here raced the acceptor's own read of it.
+	m_acceptThread.join();
 
 	// Then every client thread.  Each one exits on its own: the quit event
 	// cancels its pending read or write, and its wait for an answer from this
@@ -562,6 +738,7 @@ void ControlServer::closeWin32()
 		CloseHandle(asHandle(m_win32ConnectEvent));
 		m_win32ConnectEvent = nullptr;
 	}
+	m_pipeName.clear();
 	m_path.clear();
 }
 

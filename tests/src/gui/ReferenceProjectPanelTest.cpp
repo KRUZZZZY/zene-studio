@@ -37,6 +37,7 @@
 #include <QFileDialog>
 #include <QJsonArray>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -100,6 +101,21 @@ int targetIndexForId(QComboBox* targets, const QString& id)
 {
 	return targets->findData(id);
 }
+
+/*! A file dialog whose accept() does not close it: the state QFileDialog::accept() leaves a dialog in while
+ *  its model has not listed the chosen file yet - it returns without closing when selectedFiles() is empty. */
+class FileDialogThatCannotAccept : public QFileDialog
+{
+public:
+	FileDialogThatCannotAccept() : QFileDialog(nullptr, QStringLiteral("Answer me"), QString(),
+		QStringLiteral("Projects (*.mmp)"))
+	{
+		setOption(QFileDialog::DontUseNativeDialog);
+		setFileMode(QFileDialog::ExistingFile);
+	}
+
+	void accept() override {}
+};
 
 } // namespace
 
@@ -312,6 +328,51 @@ private slots:
 		QVERIFY(!ReferenceProjectPanel::openWithDialog(panel));
 	}
 
+	/*! The answer to a file dialog does not go through QFileDialog::accept(), which closes the dialog only
+	 *  once its model has listed the chosen file and returns without closing until then (selectedFiles()
+	 *  empty). One answer that relied on it left the Open... dialog up and the test above hung until the
+	 *  QTest watchdog aborted it (5 minutes, cluster testfix-ReferenceProjectPanelTest). */
+	void aFileDialogThatCannotAcceptIsStillAnswered()
+	{
+		QTemporaryDir home;
+		QVERIFY(home.isValid());
+		const QString chosen = home.filePath(QStringLiteral("chosen.mmp"));
+		QFile file(chosen);
+		QVERIFY(file.open(QIODevice::WriteOnly));
+		file.write("not xml");
+		file.close();
+
+		FileDialogThatCannotAccept dialog;
+		dialog.setDirectory(home.path());
+
+		answerFileDialog(chosen);
+		QCOMPARE(dialog.exec(), int(QDialog::Accepted));  // accept() alone never closes it
+		QCOMPARE(dialog.selectedFiles(), QStringList{chosen});
+	}
+
+	void openWithoutAnErrorSinkRefusesInsteadOfCrashing()
+	{
+		// The why out-parameter is optional: a caller that does not want the reason passes nullptr (BUG 9, cluster
+		// new-p9-383). Both refusals - a missing file and a file with no song tracks - must return false, not write through it.
+		ReferenceProject& reference = ReferenceProject::instance();
+		const QString missing = QDir(m_home.path()).filePath(QStringLiteral("missing.mmp"));
+		QVERIFY(!reference.open(missing, nullptr));
+		QVERIFY(!reference.isOpen());
+
+		const QString notAProject = QDir(m_home.path()).filePath(QStringLiteral("trackless.mmp"));
+		QFile bad(notAProject);
+		QVERIFY(bad.open(QIODevice::WriteOnly));
+		bad.write("not xml");
+		bad.close();
+		QVERIFY(!reference.open(notAProject, nullptr));
+		QVERIFY(!reference.isOpen());
+
+		// With a sink the reason is still written.
+		QString why;
+		QVERIFY(!reference.open(missing, &why));
+		QVERIFY2(why.contains(QStringLiteral("no project file")), qPrintable(why));
+	}
+
 	void aReferenceChangedOnDiskIsMarkedStale()
 	{
 		ReferenceProjectPanel* panel = openReference();
@@ -321,6 +382,56 @@ private slots:
 		QVERIFY(source.setFileTime(QDateTime::currentDateTime().addSecs(60), QFileDevice::FileModificationTime));
 		source.close();
 		panel->refresh();
+		QVERIFY2(pathLabelText(panel).contains(QStringLiteral("changed on disk since it was opened")), qPrintable(pathLabelText(panel)));
+	}
+
+	// new-p8-196: a rewrite that preserves the modification time (restored explicitly, or within the
+	// filesystem timestamp resolution) and even the file size must still be seen as a change on disk:
+	// staleness compares content, not only lastModified.
+	void aReferenceRewrittenSameSizeAndTimestampIsMarkedStale()
+	{
+		const QString copy = QDir(m_home.path()).filePath(QStringLiteral("same-size.mmp"));
+		QVERIFY(QFile::copy(m_source, copy));
+		const QDateTime original = QFileInfo(copy).lastModified();
+		QVERIFY(original.isValid());
+
+		ReferenceProjectPanel* panel = openReferenceAt(copy);
+		QVERIFY2(!ReferenceProject::instance().stale(), "an untouched reference is not stale");
+		QVERIFY2(!pathLabelText(panel).contains(QStringLiteral("changed on disk since it was opened")), qPrintable(pathLabelText(panel)));
+
+		QFile read(copy);
+		QVERIFY(read.open(QIODevice::ReadOnly));
+		QByteArray bytes = read.readAll();
+		read.close();
+		QVERIFY2(bytes.contains("Lead"), "the source project carries the Lead track");
+		bytes.replace("Lead", "Leae"); // same length, different content
+		QVERIFY2(rewritePreservingMtime(copy, bytes, original), "the same-size rewrite lands");
+
+		panel->refresh();
+		QVERIFY2(ReferenceProject::instance().stale(), "a same-timestamp, same-size rewrite is stale");
+		QVERIFY2(pathLabelText(panel).contains(QStringLiteral("changed on disk since it was opened")), qPrintable(pathLabelText(panel)));
+	}
+
+	// new-p8-196: a rewrite that preserves the modification time but changes the size is stale too
+	// (guards a hash-only or size-only partial fix in the other direction).
+	void aReferenceRewrittenDifferentSizeAndSameTimestampIsMarkedStale()
+	{
+		const QString copy = QDir(m_home.path()).filePath(QStringLiteral("diff-size.mmp"));
+		QVERIFY(QFile::copy(m_source, copy));
+		const QDateTime original = QFileInfo(copy).lastModified();
+		QVERIFY(original.isValid());
+
+		ReferenceProjectPanel* panel = openReferenceAt(copy);
+		QVERIFY2(!ReferenceProject::instance().stale(), "an untouched reference is not stale");
+
+		QFile read(copy);
+		QVERIFY(read.open(QIODevice::ReadOnly));
+		const QByteArray bytes = read.readAll() + "\n";
+		read.close();
+		QVERIFY2(rewritePreservingMtime(copy, bytes, original), "the different-size rewrite lands");
+
+		panel->refresh();
+		QVERIFY2(ReferenceProject::instance().stale(), "a same-timestamp resize is stale");
 		QVERIFY2(pathLabelText(panel).contains(QStringLiteral("changed on disk since it was opened")), qPrintable(pathLabelText(panel)));
 	}
 
@@ -402,9 +513,27 @@ private:
 		return path;
 	}
 
+	//! Writes @a bytes over @a path and restores @a mtime exactly, so the file's timestamp says nothing changed.
+	//! The time is set while the file is open, as aReferenceChangedOnDiskIsMarkedStale does (an unopened
+	//! QFile reports failure from setFileTime on this platform).
+	static bool rewritePreservingMtime(const QString& path, const QByteArray& bytes, const QDateTime& mtime)
+	{
+		QFile file(path);
+		if (!file.open(QIODevice::ReadWrite)) { return false; }
+		if (!file.seek(0) || file.write(bytes) != bytes.size() || !file.resize(bytes.size())) { return false; }
+		const bool timed = file.setFileTime(mtime, QFileDevice::FileModificationTime);
+		file.close();
+		return timed;
+	}
+
 	ReferenceProjectPanel* openReference()
 	{
-		const ControlResult opened = run(QStringLiteral("reference.open"), {{QStringLiteral("path"), m_source}});
+		return openReferenceAt(m_source);
+	}
+
+	ReferenceProjectPanel* openReferenceAt(const QString& path)
+	{
+		const ControlResult opened = run(QStringLiteral("reference.open"), {{QStringLiteral("path"), path}});
 		if (!opened.ok) { QTest::qFail(qPrintable(QStringLiteral("reference.open failed: ") + opened.errorMessage), __FILE__, __LINE__); }
 		ReferenceProjectPanel* panel = ReferenceProjectPanel::showPanel(nullptr);
 		panel->refresh();
@@ -412,14 +541,21 @@ private:
 	}
 
 	//! Answers the next file dialog with @a path (cancels it when empty).
+	//! The path is typed into the dialog's file name field and the dialog is closed with QDialog::done():
+	//! QFileDialog::accept() closes the dialog only once its model has listed the file, and until then it
+	//! returns without closing - which left the Open... dialog up and the test above hung until the QTest
+	//! watchdog aborted it (cluster testfix-ReferenceProjectPanelTest).
 	static void answerFileDialog(const QString& path, int triesLeft = 100)
 	{
 		QTimer::singleShot(10, [path, triesLeft] {
 			auto* dialog = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
 			if (dialog == nullptr) { if (triesLeft > 0) { answerFileDialog(path, triesLeft - 1); } return; }
 			if (path.isEmpty()) { dialog->reject(); return; }
-			dialog->selectFile(path);
-			static_cast<QDialog*>(dialog)->accept();
+			auto* field = dialog->findChild<QLineEdit*>(QStringLiteral("fileNameEdit"));
+			// No name field: cancel rather than leave the dialog up, so the test fails on its own assertion.
+			if (field == nullptr) { dialog->reject(); return; }
+			field->setText(path);
+			static_cast<QDialog*>(dialog)->done(QDialog::Accepted);
 		});
 	}
 

@@ -171,7 +171,8 @@ library to work.
 - **The GUI location for per-file scan status and quarantine controls is Project tools ▸ Plug-in
   Modules...** It lists every record the scan holds — its path, its per-file status, its name and the
   error it failed with — and each row offers **Quarantine...** (with a reason), **Release** and
-  **Rescan**; **Edit ▸ Plugin Quarantine** adds and releases entries too. These are the *same*
+  **Rescan**; **Edit ▸ Plugin Quarantine...** opens the quarantine list dialog, which says when no
+  plug-in is quarantined and offers the same add and release. These are the *same*
   registrations an agent drives: `plugin.scan_cache_list`, `plugin.scan_cache_quarantine_add`,
   `plugin.scan_cache_quarantine_remove` and `plugin.rescan`.
 - **Third-party compatibility is unverified except for what `docs/PLUGIN-COMPATIBILITY.md` measures.**
@@ -181,8 +182,14 @@ library to work.
   (`tests/data/vst3-test-instrument/` and the CLAP test modules) and those matrix rows, **no other third-party
   plug-in has been tested by us**. A file the scan finds and loads may still behave differently — that is
   untested, not claimed.
-- **No verified bridge for Windows plug-ins.** There is no tested Wine/`yabridge` path: a Windows-only
-  VST that needs a bridge has not been run here and is not supported.
+- **Windows plug-ins through yabridge are verified only for the combinations in the matrix.** The yabridge
+  section of `docs/PLUGIN-COMPATIBILITY.md` (Q050-098) measures six Windows builds - Dragonfly Room Reverb,
+  DPF Nekobi and DPF 3 Band EQ, each as VST3 and as CLAP - through yabridge 5.1.1 under Wine 11.22 on Linux:
+  listed in the default folders, loaded with `plugin.load`, editor opened, state round-tripped and audio rendered,
+  all passing. Any other Windows plug-in, yabridge version or Wine version through a bridge is untested, not
+  supported. The wrappers live in `~/.vst3/yabridge` and `~/.clap/yabridge` after `yabridgectl sync` and are found
+  by the default search; they resolve their host binaries under `~/.local/share/yabridge` and need a session
+  `XDG_RUNTIME_DIR`.
 - **Kontakt-scale libraries are external.** **SoundFont2** is a supported sampled-instrument format and
   is what a Linux user can rely on from this build; a **Kontakt** library is not. Kontakt needs Native
   Instruments' own installer and authorization, which live outside this project, and this build ships
@@ -210,6 +217,54 @@ library to work.
   chain keeps a saved one as its placeholder, state intact, as before.
   `ControlDeviceCatalogueTest::hostedEffectsListAndLoadThroughTheSurface` lists and loads the in-tree VST3
   and CLAP effect fixtures through the surface. Still true: no third-party effect has been loaded by us.
+- *(Added 2026-10-28, Q050-491.)* **Audio Units (AUv2) are hosted on macOS - and that host has not yet run.** The
+  `aueffect` and `auinstrument` modules (`plugins/AuEffect`, `plugins/AuInstrument`) are built on macOS only; every
+  other build compiles the format out and `plugin.list` has no `au` format there. Discovery is the system component
+  registry, each component recorded in the plug-in scan cache under its own path (`/AudioUnits/<type>/<subtype>/<maker>`)
+  and hidden by a quarantine entry for that path. Stereo in and out only; MIDI SysEx is not passed to an instrument;
+  AUv3 app extensions, side-chain buses, multiple output buses and the unit's factory presets are not offered.
+  **What was proved, and where:**
+  - **Linux (this lane):** `AuComponentTest` (the format-neutral rules: component keys, scan-cache records,
+    quarantine, persistence, typed errors) and the every-build half of `AuHostingTest` (no `au` format, a hand-made AU
+    device refused by name). The macOS sources were checked for syntax only: the seven plain C++ files with GCC against
+    the real headers, and `AuHost.cpp` (Objective-C++) with clang against stub Apple headers. **They have not been
+    compiled against the macOS SDK.**
+  - **Hosted macOS jobs (not yet observed; the lane is not pushed):** the rest of `AuHostingTest` against Apple's
+    AUBandpass, AUDistortion and DLSMusicDevice - listing, scan cache and quarantine, audio through an effect,
+    parameters and automation, state through a file and a project, MIDI to an instrument, the device picker, and the
+    editor button. Under the jobs' offscreen Qt platform the editor is refused by name (no NSView exists there), so the
+    Cocoa view itself is only opened on a real Mac.
+  - **For the owner's Mac mini:** open AUBandpass and DLSMusicDevice editors under the normal (cocoa) platform; play
+    DLSMusicDevice from a MIDI keyboard; load a third-party AU effect and instrument, save, quit, reopen; quarantine a
+    unit in Plug-in Modules and rescan; a project saved there opened on Linux keeps the AU device as a placeholder.
+- *(Added 2026-10-27, Q050-490.)* **VST3 and CLAP editors now try to open on Windows and macOS too.** The host
+  chooses the platform's native window when an editor opens (`include/PluginWindowSystem.h`): VST3 `HWND` /
+  CLAP `win32` on Windows, VST3 `NSView` / CLAP `cocoa` on macOS, and X11 on Linux as before. Before this change
+  every non-X11 view was refused. A plug-in that cannot embed in the platform's window is refused with the platform
+  and window API named (*"cannot embed on macOS (CLAP window API cocoa)"*). No editor is created, so no empty
+  window stays open. A native Wayland session is refused the same way (start with `QT_QPA_PLATFORM=xcb`).
+  **What was proved, and where:**
+  - **Linux:** every test named here was run, including the explicit Windows and macOS cases. `ClapHostTest`,
+    `Vst3EditorTest` and `ClapEffectIntegrationTest` choose the window system themselves, so all three paths
+    run on any machine.
+  - **Windows and macOS, hosted CI:** the hosted macOS, msvc and msys2 jobs build and run `ClapHostTest` and
+    `ClapEffectIntegrationTest` on their own native path. The macOS and msvc jobs now also pass
+    `WANT_VST3_TEST_INSTRUMENT=ON`: the VST3 fixture is laid out per platform (a Windows `.vst3` package with
+    `dllmain.cpp`; a macOS CFBundle with `macmain.cpp` and an `Info.plist`), and `Vst3EditorTest` opens,
+    resizes (host and plug-in), closes and reopens its editor as an `HWND` / `NSView` there. Those hosted runs had
+    **not yet been observed** when this was written, because lanes are not pushed; the Windows and macOS builds of
+    the fixture were not compiled on the Linux box either. The rest of the VST3 fixture suite
+    (`Vst3InstrumentTest`, the probe, the integration cases) still runs on Linux only.
+  - **Still to check on a real machine (the owner's Windows laptop and Mac mini):** a real third-party VST3 and
+    CLAP editor that opens, draws, resizes (host and plug-in), closes and reopens.
+  **Limits:**
+  - **Content scale on macOS:** both APIs use logical points on macOS and the OS applies the screen's factor
+    itself. So a VST3 view there is given the scaled size instead of `setContentScaleFactor`, and a CLAP editor
+    is never sent `set_scale`. `editor_scale` therefore has no effect on a CLAP editor on macOS.
+  - **Plug-in resizes:** a resize the plug-in asks for is granted to the view, but the host window keeps the
+    size it opened at, on every platform (as on X11 before).
+  - **Run loop:** the run loop for editor timers and file descriptors (Linux `IRunLoop`, CLAP fd/timer support) is
+    the same Qt loop on every platform.
 - *(Added 2026-10-07, plugin-hosting lane, MX-094.)* **A VST3 effect's own window now opens at the device's
   zoom** (`plugin.options editor_scale`, 0.5 to 3), as a CLAP effect's already did. A view that scales itself
   (`IPlugViewContentScaleSupport`) is told the factor. Any other view that can resize is given the scaled size.
@@ -219,6 +274,41 @@ library to work.
   button in `src/gui/Lv2ViewBase.cpp` sits behind `if (false)`), so there is no UI to send `ui:scaleFactor` to, and no
   LV2 UI fixture exists. Proved offscreen against the in-tree VST3 fixture only; no third-party editor has
   been zoomed on a real display.
+- *(Added 2026-11-28, Q050-522.)* **Editors parented to a front end's window: X11 only.** `plugin.editor_open`'s
+  `parent` makes the editor a transient of another process's window on X11 (and so on XWayland, where both windows are
+  X11 clients), proved on a headless Xvnc and under a headless KWin with Xwayland against the in-tree CLAP and VST3
+  fixtures (`ControlPluginEditorParentX11`, `ControlPluginEditorParentKWin`). Not done: **openbox** (not installed on
+  the build machine; Phase 0 measured it with an outside helper); a **native-Wayland front end** (it has no X11 window id,
+  and no toolkit here speaks xdg-foreign across to an XWayland client - `on_top` is the fallback, above every
+  application, not just the front end); **Windows** (a `parent` is refused `requires`; Qt's transient parent should map to
+  an owned HWND, `SetWindowLongPtr(GWLP_HWNDPARENT)`, which also attaches the two processes' input queues - to be measured
+  on Windows, Q050-524); **macOS** (there is no cross-process child window: `-[NSWindow addChildWindow:ordered:]` takes
+  windows of the same process only, so the engine cannot parent its editor to the front end's window; `on_top` raises
+  the window level above every application, and ordering the editor above the front end on each activation is a
+  possible later design). Also unverified: HiDPI and fractional scaling of a parented editor, a real GPU, a person's
+  clicks (activation was the window manager's EWMH request), GNOME/mutter, Qt 5 (the foreign window's existence check
+  reads the geometry Qt 6 reflects from the X server; Qt 5's xcb plug-in is expected to do the same, unbuilt here), and
+  third-party plug-ins on this build (the in-tree fixtures' editors are minimal test views).
+- *(Added 2026-11-28, Q050-522.)* **Plug-in editors in serve mode need `--editors` and an X display.** `zene --engine
+  --editors` constructs a QApplication with no window but the editors where an X server answers on `DISPLAY`; anywhere
+  else (no display, offscreen, native Wayland, `-platform` given) it starts core-only and says why on stderr and in
+  `control.ping`. The editor window carries the plug-in's own view only - not the application's host header (bypass,
+  A/B, presets), which the front end replaces. Windows and macOS take the QApplication unconditionally with `--editors`
+  (unverified, Q050-524).
+- *(Added 2026-10-27, Q050-502.)* **Plug-in editors on a Wayland desktop run through XWayland.** Both formats' editors
+  embed only in X11 windows (VST3 `kPlatformTypeX11EmbedWindowID`, CLAP `CLAP_WINDOW_API_X11`). On Qt's native
+  `wayland` platform a widget's window id is not an X11 window: measured in a nested KWin session, a heap pointer that
+  X11 answers with `BadWindow`, while `plugin.editor_open` still reported `open: true` for both in-tree fixtures. At
+  start-up a Wayland session (`WAYLAND_DISPLAY` or `XDG_SESSION_TYPE=wayland`) that has XWayland (`DISPLAY` set) now
+  runs on `QT_QPA_PLATFORM=xcb;wayland`, as other Linux DAWs do (`src/core/PluginWindowPlatform.cpp`). A
+  `QT_QPA_PLATFORM` or `-platform` set by the user is never overridden. Limits: on native Wayland (the user's choice,
+  no XWayland, or a Qt without its xcb plug-in) every hosted editor refuses with a typed `requires` that names the
+  reason, and there is no Wayland-native embedding. Running through XWayland means XWayland's scaling, so on a
+  fractionally scaled KDE screen the whole window can look soft (KDE's "Legacy Applications (X11)" scaling setting
+  decides this). The choice is made only when Zene starts: there is no setting in the interface, only the environment
+  variable. Proved in a nested headless `kwin_wayland --virtual --xwayland` against the in-tree fixtures. On 2026-10-27,
+  the live KDE Wayland session was also checked on XWayland `:0` with the pinned third-party DPF Nekobi VST3 and DPF ProM
+  CLAP editor probes (forced to `xcb`); both opened, drew for one second and closed. Their fractional-scaling appearance was not checked.
 - *(Updated 2026-09-30, R4.1/R4.2/R4.4.)* **A VST3 plug-in's own editor now opens** - in a window of its
   own, through `plugin.editor_open` (the host's `Vst3EditorSession`: createView, X11 embedding, resize,
   IPlugFrame and Linux::IRunLoop on the Qt loop). What is proved is the contract, offscreen, against the
@@ -379,7 +469,13 @@ library to work.
   channel's own chain; `addTargetChain`, `:171-179`). Both run `plugin.load` with a `chain` field - the call the
   socket takes, one undo step (`RackMenuTest::anEmptyParallelChainHasItsOwnAddDeviceButton`,
   `::addDeviceLoadsIntoTheSelectedChain`, `::anEmptyParallelChainTakesItsFirstDeviceFromTheInsertForm`, which
-  keeps the Inspector's Add Insert... form route proven too). A track's Add device (a track has no rack) still loads
+  drives the `plugin.load` form's `chain` field directly). *Corrected 2026-11-29 (gui-1129): the Inspector's
+  **Add Insert...** no longer opens that form - the command-oriented help ('fx-<n>', plugin.param_get /
+  plugin.param_set, "Command ID: plugin.load") is not what an effect picker should show. Each chain heading there
+  now has a button that opens the searchable device picker the Device panel and the rack use (DevicePicker.h) and
+  runs `plugin.load` with the chosen device on the chain it stands under - the channel's own, or its post-fader one
+  (`src/gui/shell/InspectorChannelRouting.cpp:102-121`, used at `:168`; `InspectorChannelRoutingTest`).* A track's
+  Add device (a track has no rack) still loads
   into the track's own chain. Still socket-only: a binding
   narrower than the full range, a visual key map for the zones, and a Lua binding. The two bullets below are the
   pre-menu record.
@@ -442,9 +538,12 @@ library to work.
   clip moves every clip inside it (`track.folder_move` with its new optional `start`/`end` span), Ctrl+drag
   copies them there (`range.copy` + `range.paste`), and its menu duplicates it after itself or deletes it
   (`range.delete`); each edit is one undo step and the arranger's own range is put back after it
-  (`FolderSummaryLaneTest`; `include/FolderSummaryLane.h`). Not done: a summary clip cannot be resized,
-  split or selected together with ordinary clips, and has no keyboard route; the copy uses (and so replaces)
-  the range clipboard; a delete follows the arranger's ripple mode. The paragraph below is the pre-M3 record.
+  (`FolderSummaryLaneTest`; `include/FolderSummaryLane.h`). *(Updated 2026-11-01, Q050-255.)* A summary clip can also be
+  selected (several, beside ordinary clips), resized by its edges, split, and edited from the keyboard
+  (`track.folder_span_*`; `docs/050-features/Q050-255.md`). Not done: the copy uses (and so replaces)
+  the range clipboard; the single-clip menu delete follows the arranger's ripple mode, the selection's
+  `track.folder_span_delete` does not; a group split takes no zero-crossing snap; lengthening moves only the
+  clips already at that edge. The paragraph below is the pre-M3 record.
   **Folder tracks, their two modes, pinning and the named visibility sets are drivable through the
   socket, not from the interface**: nothing in `src/gui/` creates a folder, indents a child, collapses
   a row, draws the relation, shows a pin or offers a set switcher — a folder's row is an ordinary
@@ -540,8 +639,10 @@ library to work.
   adds an LFO and removes one (`modulator.create` / `modulator.remove`), sets the selected one's shape and rate
   (`modulator.rate_set`), shows the parameters it drives with their depth, binds one from pickers over a mixer
   channel's effects and parameters (`modulator.target_set`) and unbinds it (`modulator.target_remove`)
-  (`ModulatorPanelTest`). Still socket-only: the per-sample switch and editing a bound route's depth in place
-  (`modulator.depth_set`); the layer still reaches mixer-channel racks only. The bullet below is the pre-panel
+  (`ModulatorPanelTest`). *(Corrected 2026-10-31, Q050-164.)* Each bound route has a **Per sample** switch in the
+  panel (`modulator.per_sample_set`). A route's depth is not socket-only either: an instrument's Modulation Assignments list has **Depth...**
+  (`modulator.depth_set`, `src/gui/InstrumentCommandMenus.cpp`). The Modulators panel still shows a bound route's depth
+  without editing it in place, and its Bind row reaches mixer-channel racks only. The bullet below is the pre-panel
   record.
 - **The modulation layer is in the engine and on the socket, and there is no interface for it.**
   Modulators (`modulator.*`, ten ids with `note.expression.*`) drive device parameters in a mixer channel's rack
@@ -563,7 +664,8 @@ library to work.
   interface, and this bullet's "no interface" claim is corrected.** **Project tools ▸ Plug-in
   Modules...** lists every file the scan found with its per-file status (path, status, name, error) and
   offers **Quarantine...** (with a reason), **Release** and **Rescan** (`CommandLists::pluginModules`,
-  over `plugin.scan_cache_list`); **Edit ▸ Plugin Quarantine** adds and releases entries as well. The
+  over `plugin.scan_cache_list`); **Edit ▸ Plugin Quarantine...** opens the quarantine list dialog,
+  which adds and releases entries as well. The
   documented way to quarantine a plugin is no longer hand-editing the JSON file. The pre-menu record
   that this replaced is kept in the "plugin scan cache" bullet further down this page.
 - **One feature is compiled out of these builds: the WASM DSP sandbox** (it needs the wasmtime C API, which no
@@ -708,6 +810,17 @@ library to work.
   build for the family to be hostable at all, which is what the table is for. Full document:
   `docs/OUT-OF-PROCESS-BEYOND-ZYN.md`.
 
+## ARA2 and Melodyne-style pitch editing — deferred, not in 0.5.0 (Q050-344, 2026-11-15)
+
+The owner explicitly deferred ARA2 and Melodyne-style pitch editing for 0.5.0 (owner decision, 2026-11-14). Zene Studio cannot host ARA plug-ins. There is no ARA extension path, no Melodyne-style note-blob or pitch editing of audio clips, and no `ara.*` agent commands. Each item below is a capability gap: what a user might expect, and what to use today.
+
+- **ARA2** — deferred. A user would expect Zene to host a vendor's ARA2 plug-in inside a clip; Zene has no ARA2 host, and hosting first needs an ARA2 SDK licence decision.
+- **Melodyne-style clip editing** — deferred. A user would expect note-level pitch and timing editing of an audio clip; there is no such editor. Use the per-clip warp choice (`warp.stretch`) for rate and pitch behaviour instead.
+- **Track-wide ARA** — deferred. A user would expect one ARA session spanning every clip on a track; Zene has no track-level ARA, and the per-clip path above is not built either.
+- **ARA processing-order extensions** — deferred. A user would expect ARA plug-ins to set the render order of the processing chain; no such extension exists, so the processing chain stays as it is.
+
+No 0.5.0 implementation lane exists for any of these four items, and no support promise is made. The 11 member requests — R-editing-41, R-editing-112, R-editing-114, R-editing-115, R-effects-18, R-effects-19, R-effects-22, R-instruments-18, R-instruments-30, R-recording-18 and R-workflow-118 — are recorded here as deferred. Revisiting any of them needs a new owner decision.
+
 ## Where the quality bars are not met yet
 
 - **Renders are reproducible — with two exceptions.** Exports now render on a single thread, so for **7 of the
@@ -766,11 +879,19 @@ library to work.
   the same reasoning that left the whole-tree ratchets red rather than grandfathered. The plan is on the record:
   build an effect fixture and instantiate the effect module, then decide the headless-untestable and
   deliberately-inert files individually, with their reasons.
-- **Automation is not sample-accurate.** Modes work (Read / Touch / Latch / Write) and riding a control in Read
-  cannot destroy written automation, but automation is evaluated once per tick, so it lands on a tick boundary
-  rather than a sample. Verified in the tree via the automation lane's own record: `docs/AUTOMATION-MODES.md`
-  states that automation is evaluated once per tick and names the line that stands between that and a
-  per-frame read.
+- **Automation clips carrying a curve are sample-accurate by default; a Discrete clip keeps its step.**
+  Modes work (Read / Touch / Latch / Write) and riding a control in Read cannot destroy written automation.
+  A Linear or CubicHermite clip publishes a per-block ramp at every sample by default, while a Discrete clip
+  keeps the per-tick step and a CubicHermite curve is approximated as one straight segment per tick. Each
+  ramp holds **32 knots**; a block that needs more is refused the surplus knots and counts them
+  (`refused_knots` in `automation.ramp_get`), never allocated for. A clip in a **pattern** has no single
+  block timeline, so `automation.ramp_set` refuses it (`Refused`). It refuses only the `sample` mode it
+  cannot render: a pattern clip always renders at block precision, so `automation.ramp_get` reports its
+  mode as `block` and a `block` request is answered `changed: false`. The detailed account, including the
+  consumers that must ask for the per-sample buffer and the one-block transport-jump case, is
+  **Sample-accurate automation (`automation.ramp_set`, `automation.ramp_get`) — feature row 9** below;
+  `docs/SAMPLE-ACCURATE-AUTOMATION.md` is the design record, and `docs/AUTOMATION-MODES.md` is the dated
+  pre-ramp record.
 - *(Updated 2026-09-30.)* **Every control's context menu now has an "Automation mode" submenu** (Off,
   Read, Touch, Latch, Write, the current one checked) that runs `automation.mode_set` for that parameter
   (`src/gui/AutomationModeMenu.cpp`, held by `AutomationModeMenuTest` against a real instrument). It
@@ -841,17 +962,45 @@ library to work.
   MPE-style input, stored backwards-compatibly on the note as `mpepitch` / `mpepressure` / `mpetimbre`, readable
   and editable through a headless API, with all three axes reaching the instrument through the playback path
   (`src/core/NotePlayHandle.cpp`). `src/core/midi/MpeExpression.cpp` is in the tree, and the lane
-  `post-alpha/mpe` is an ancestor of this tip. **What consumes the two new axes, stated plainly:** no built-in
-  synthesiser does — they are driven by a note's frequency and volume and never see MIDI — so a hosted
-  instrument (Vestige / LV2 / CLAP / Carla) or a MIDI output port is where a musician hears pressure and timbre,
-  and the *proof* applies them to an in-tree MIT test instrument
+  `post-alpha/mpe` is an ancestor of this tip. *(Updated 2026-11-04, Q050-311: the built-in per-note synthesisers
+  now DO sound pressure and timbre - `MpeSynthExpression` maps pressure to intensity (gain 1 + p/127) and CC74 to
+  brightness (high-band emphasis around 1 kHz) on every instrument that is not single-streamed, after the note's
+  envelopes; measured on TripleOscillator by `MpeSynthExpressionTest`. Single-streamed built-ins (LB302, OpulenZ, SF2/GIG,
+  ZynAddSubFx, the sfz player) and hosted plug-ins are unchanged: they get the axes as MIDI and map them
+  themselves, or not at all. The mapping is fixed - there is no per-instrument mapping editor.)* **What consumes
+  the two new axes, stated plainly:** the per-note built-in synthesisers, through `MpeSynthExpression` (above);
+  the single-streamed built-ins do not. The built-ins never see MIDI themselves - they are driven by a note's
+  frequency and volume - so on a hosted instrument (Vestige / LV2 / CLAP / Carla) or a MIDI output port the
+  axes arrive as MIDI and that instrument's own mapping decides what is heard. The *MIDI-route proof* applies them to an in-tree MIT test instrument
   (`tests/src/plugins/MpeTestConsumer.cpp`, built from `tests/`, never installed), which is the vehicle of the
   registered ctest `MpePlaybackTest`. That test is a measured comparison, not a smoke test: one audio block
   rendered with the expression against the same block without it, and the level has to move by the ratio the
   expression asks for.
-- **Recording is a two-track prototype.** Two input channels captured into two tracks, with the capture path
-  hardware-verified. Arbitrary input counts and input monitoring are not implemented, and the default Linux
-  ALSA backend has **no capture path at all** — recording needs JACK or SDL.
+- **Recording captures on four backends (ALSA, JACK, SDL, PortAudio), within fixed bounds.** The default Linux
+  ALSA backend **has** a capture path: `AudioAlsa` opens a second PCM on a capture thread of its own
+  (`bool AudioAlsa::openCapture()`, `std::thread(&AudioAlsa::captureLoop, this)`, `snd_pcm_readi`) and
+  publishes every block through `AudioDevice::publishCaptured` into `AudioInputPath`, which the record routes
+  read. The bounds are the engine's own: **128 capture channels** (`AudioInputPath::MaxChannels`) and
+  **64 simultaneous record routes** (`MultiTrackRecorder::MaxRoutes`). `record.input_set` refuses a channel
+  count above the maximum with a typed error rather than clamping it, `record.arm_track` refuses a route number
+  at or above the route capacity, `record.get_state` reports the route count the engine prepared, and
+  `track.set_arm` maps a track position onto that same bound;
+  `record.input_get_state` reports what the device actually granted - `capture_capable`, `capture_open`,
+  `capture_reason`, the channels and rate granted, the staged and dropped counters - instead of assuming it.
+  **JACK is a separate case:** since R2.3 (2026-09-29) its process callback interleaves every input port into
+  the same publisher, so JACK feeds the N-channel path and the capture state too, proven against a live
+  `jackd -d dummy` by `ControlJackCapture`, and JACK is still the only backend that reports real device
+  latencies. SDL and PortAudio publish their own input device; OSS, sndio and PulseAudio have no capture path.
+  The bounds themselves are held: `RecordingInputPathTest` refuses the channel and route counts at the
+  limit, `CapturePublisherTest` carries a captured block into the N-channel path and the stereo bus, and
+  `AudioAlsaCaptureErrorTest` drives the ALSA capture open path on a null device.
+  The real-interface half stays hardware-bound and unverified here: whether an interface opens, how many
+  channels it grants and whether it delivers frames is this machine's answer - reported by
+  `record.input_get_state`, never assumed.
+  *(Updated 2026-11-04, Q050-336: this bullet used to say the ALSA backend had no capture path and that
+  recording needed JACK or SDL. That was the 2026-09-19 audit's measurement, taken before the 0.3.0 capture
+  path shipped; it is superseded by the capture thread above, and `docs/CAPTURE-LIMITS.md` carries the same
+  dated correction.)*
   *(Updated 2026-09-29, R2.1: input monitoring IS implemented - `track.set_monitor off|auto|in`, reported by
   `track.get_state`. An audio track monitors its record route's input channel through its own devices and
   fader; `auto` passes while the track is armed and not playing a clip. An instrument track takes `off` or
@@ -904,8 +1053,8 @@ Dither (off / TPDF / noise-shaped) and Resampling (linear / sinc fastest, medium
   `LibraryMenusTest`). The whole-library index takes no `probe` (it stores no embedded
   metadata), so the toggle is disabled while **Whole library** is on. `browser.query` re-reads
   the tag store file before matching, so a `tag:` search reflects tags written by another
-  instance or earlier in the session. The waveform peak cache and peak drawing stay socket-only
-  (`browser.peaks`): the Search view draws no waveforms. The bullets below are the earlier
+  instance or earlier in the session. The Search view draws no waveforms (the
+  browser's waveform view reads the peak cache since WF-010, in the background since Q050-010). The bullets below are the earlier
   records.
 - *(Updated 2026-09-30.)* **A file's context menu in the browser now has a Tags submenu**: every tag the
   library knows, the file's own checked - check to add (`browser.tag.add`), uncheck to remove
@@ -1004,16 +1153,14 @@ Dither (off / TPDF / noise-shaped) and Resampling (linear / sinc fastest, medium
 - *(Updated 2026-09-30.)* **An instrument or sample track's menu now has Freeze track / Unfreeze track and
   Bounce in place** (`freeze.track`, `freeze.unfreeze`, `bounce.in_place`; `TrackRenderMenuTest`). Freezing a
   region (`freeze.region`) is still socket-only. The bullet below is the pre-menu record.
-- **Freeze and bounce-in-place have no interface — added 2026-09-13.** A track's own output (its devices,
-  fader, pan and sends) can be rendered to a WAV and the track made to play that render instead of its clips —
-  drivable through `--control-socket` (`bounce.in_place`, `freeze.track`, `freeze.region`, `freeze.unfreeze`),
-  and the frozen state is saved with the project and one `control.undo` takes it off — but **nothing in
-  `src/gui/` renders a track, marks it frozen or plays a take**: drivable through the socket, not from the
-  interface. Stated limits: a **region** freeze cuts a clip that crosses the region's edges at those
-  edges (named in `overlapping_clips`; fixed 2026-10-16, it used to sound twice) and mutes only the pieces inside - a
-  MIDI note held across an edge can still ring on; the render is 44.1 kHz and the take is re-sampled to the session's device rate,
-  so a frozen render is not bit-identical to the same track unfrozen; a tempo map is followed (fixed 2026-10-16); a frozen track's take bypasses the
-  track's own device chain and fader (they are already baked into the render), so those controls are inert
+- **Region freeze is still socket-only; track freeze and bounce-in-place are in the track menu.** Freeze track,
+  Unfreeze track and Bounce in place are on an instrument or sample track's menu (`freeze.track`, `freeze.unfreeze`,
+  `bounce.in_place`; `TrackRenderMenuTest`). A **region** freeze (`freeze.region`) has no menu of its own yet; the
+  session command remains the way to freeze a range. Stated limits: a region freeze cuts a clip that crosses the
+  region's edges at those edges (named in `overlapping_clips`) and mutes only the pieces inside - a MIDI note held
+  across an edge can still ring on; the render is 44.1 kHz and the take is re-sampled to the session's device rate,
+  so a frozen render is not bit-identical to the same track unfrozen; a tempo map is followed; a frozen track's take
+  bypasses the track's own device chain and fader (they are already baked into the render), so those controls are inert
   until `freeze.unfreeze`; and a take whose WAV has moved since it was frozen still reports `frozen: true`, is listed by
   `project.missing_assets` (`track` / `frozenAudio`, repointed by `project.relink`), is reported with
   `frozen_audio_ready: false` plus the ways out, lets the source play on, and can be taken off with `freeze.unfreeze`
@@ -1022,19 +1169,14 @@ Dither (off / TPDF / noise-shaped) and Resampling (linear / sinc fastest, medium
   (at the roll's grid, `groove.extract`), Apply groove ▸ each pooled groove at a chosen strength (`groove.apply`),
   and Quantize with strength... (`groove.quantize`) - `GrooveMenuTest`. Renaming and removing grooves, and the
   random/humanise amounts, are still socket-only. The bullet below is the pre-menu record.
-- **The groove pool and quantise have no interface — added 2026-09-13.** A note pattern's timing and
-  velocity feel can be captured into a named groove, re-applied to another clip with a strength, and notes
-  can be quantised with a strength and a humanise amount — drivable through `--control-socket`
-  (`groove.list`, `groove.extract`, `groove.set`, `groove.apply`, `groove.quantize`, `groove.remove`,
-  `groove.rename`), with a registered ctest driving the real binary over the socket — but **nothing in
-  `src/gui/` creates, shows, edits or applies a groove**: there is no groove list, no template browser, no
-  drag-to-apply and no quantise dialog. The groove pool and quantise are drivable through the socket, not
-  from the interface. `docs/GROOVE-POOL.md` also records the engine's own stated limits (a groove's
-  resolution is the slot, a sample clip is refused because there are no notes to move, a groove is
-  applied once rather than played live, and a re-quantise with no humanise puts the positions back on
-  the grid but restores no velocity — a humanised take is reversed with `control.undo`, not by
-  re-quantising).
-
+- **The groove pool's rename, remove and humanise controls remain socket-only.** The piano roll's Groove menu can
+  extract a groove from the current clip, apply any pooled groove at a chosen strength, and quantise with a strength
+  (`groove.extract`, `groove.apply`, `groove.quantize`; `GrooveMenuTest`). There is no groove-list editor in the
+  interface yet, so renaming or removing a pooled groove, and the random/humanise amount fields, stay on
+  `groove.rename`, `groove.remove`, `groove.set` and `groove.quantize` over the socket. `docs/GROOVE-POOL.md` records
+  the engine's own limits: a groove's resolution is the slot, a sample clip is refused because it has no notes to move,
+  a groove is applied once rather than played live, and a re-quantise with no humanise puts positions back on the grid
+  but restores no velocity - a humanised take is reversed with `control.undo`.
 - *(Updated 2026-09-30.)* **File ▸ Render Presets** is rebuilt from `export.preset_list` each time it opens:
   Default Settings and one item per stored preset with the applied one checked (`export.preset_apply`), Save
   Preset... (name, sample rate, bit depth, stereo mode; `export.preset_add`, asking before a name is replaced),
@@ -1190,7 +1332,7 @@ Dither (off / TPDF / noise-shaped) and Resampling (linear / sinc fastest, medium
   are `ControlClockCommands` (`clock.slave_set` accepts `source_port` and the bounded integer
   `drift_bound_ms`; a bound outside 0-100 or a source name longer than the engine can hold is a typed
   refusal). The drift-bound field is NOT in the Edit menu; only this form and the command carry it.
-- *(Corrected 2026-10-20, Q050-308.)* **The clock has an interface now: Edit ▸ MIDI Clock and Project
+- *(Corrected 2026-10-20, Q050-308.)* **The clock has an interface now: MIDI clock is in Edit ▸ MIDI Clock and Project
   tools ▸ Sync.** The bullet below is the 2026-09-13 record of the engine-only release, kept for its bounds
   (the backend coverage, the tempo-error bound, MTC's absence) and NOT as a current claim about the
   interface: `src/gui/MidiClockMenu.cpp` (attached by `MainWindow.cpp`) offers **Send Clock**, **Follow
@@ -1267,11 +1409,17 @@ Dither (off / TPDF / noise-shaped) and Resampling (linear / sinc fastest, medium
   - Between a plug-in's change and the next poll the alignment is the old one (up to 100 ms for CLAP and
     VST3, 500 ms for LV2); a change is a step, not a cross-fade, as every PDC change is here.
   - An instrument latency above the delay lines' capacity (`LatencyCompensation::MaxFrames`, 16384
-    frames) is clamped like a chain's, and the published total says so, but no warning is logged for an
-    instrument (the once-only warning lives in `EffectChain::refreshLatency`, which an instrument is not
+    frames) is clamped like a chain's - the paths that have to wait for the instrument are delayed by at
+    most the capacity, and `pdc.report`'s `delay_line_clamped` says so - but the instrument's own path
+    still arrives at its full latency, so the published total reports that later onset. *(Corrected
+    2026-12, cluster new-p8-167: the total used to be capped at 16384 and so understated the graph by the
+    clamped-away remainder; the clamp shortens the delay a path is given, never the latency a path
+    already has.)* No warning is logged for an instrument (the once-only warning lives in
+    `EffectChain::refreshLatency`, which an instrument is not
     part of). *(Measured 2026-10-19, Q050-169: `InstrumentLatencyPdcTest::instrumentLatencyAboveTheCapacityIsClampedAndDiagnosed`
-    reports 17000 frames, sees the reference delayed by only 16384 and `pdc.report`'s `delay_line_clamped`
-    set, with no capacity warning.)*
+    reports `OverCapacityLatency` frames (20000), sees the reference delayed by only 16384 and `pdc.report`'s
+    `delay_line_clamped` set, with no capacity warning; re-measured 2026-12, cluster new-p8-167: the published
+    total is that later onset, 20000.)*
   - Only the native CLAP, VST3 and LV2 instrument hosts report, so those three are the supported
     instrument hosts for delay compensation. Built-in instruments report 0 (none is latent). The
     out-of-process, VST2 (Vestige) and Carla paths are unsupported for delay compensation, not for
@@ -1285,10 +1433,19 @@ Dither (off / TPDF / noise-shaped) and Resampling (linear / sinc fastest, medium
   - A channel fed by a latent instrument has a non-zero alignment point, so its rack's key zones do not
     route notes (`RackZoneFeed` routes only through a channel aligned at 0) - the existing zone rule, now
     met by latent instruments too.
-  - Live playing through a latent instrument is late by its latency plus the alignment; nothing bypasses
-    an instrument the way the low-latency mode bypasses latent effects. *(Measured 2026-10-19, Q050-169:
+  - Live playing through a latent instrument is late by its latency plus the alignment unless low-latency
+    monitoring takes its path; nothing bypasses an instrument the way the low-latency mode bypasses latent
+    effects. *(Measured 2026-10-19, Q050-169:
     `InstrumentLatencyPdcTest::lowLatencyModeDoesNotBypassALatentInstrument` arms `transport.low_latency`,
     sees a latent EFFECT stopped and the latent INSTRUMENT's reference still delayed by its latency.)*
+    *(Updated 2026-10-27, Q050-174:)* the mode instead takes the **alignment** off a record-armed (or, with
+    `scope: all`, any) instrument track whose instrument reports more than `max_ms`: its track handle applies
+    no PDC delay, so it is heard after its own latency only, and its latency still counts in the graph, so
+    every other path stays aligned (`InstrumentLowLatencyMonitorTest::lowLatencyMonitorsTheArmedLatentInstrumentWithoutAlignment`).
+    Its limits: the instrument's own latency is still heard (it is the plug-in's); a delay PDC adds further
+    downstream - on a send from the channel it plays into to a later channel or the master - still applies;
+    a multi-output instrument's routed output buses keep their alignment; and the answer's
+    `alignment_skipped_frames` is the alignment as the mixer last published it (it moves once a period).
 - *(Updated 2026-09-30.)* **A mixer strip's tooltip now shows its delay compensation** - the latency its effects
   add and the point its input is aligned to, in frames and ms, and on the master the compensated total
   (`mixerLatencyText`, refreshed with the mixer's 500 ms sync; `MixerLatencyTextTest`). It is still not
@@ -1374,15 +1531,20 @@ Dither (off / TPDF / noise-shaped) and Resampling (linear / sinc fastest, medium
   not be measured** because this build has no device with an audio-ports model — a test that cannot make its
   measurement must not report that it did. The pin write's engine half is proven in process by the registered
   `tests/src/core/AudioPortsModelTest.cpp`.
-- *(Updated 2026-09-30.)* **Edit ▸ Plugin Quarantine** is rebuilt from `plugin.scan_cache_get_state` each
-  time it opens: a line with the cache's file and quarantine counts, one **Release** item per quarantined
-  file (its tooltip is the path and the reason; a file that is gone says so), **Quarantine a Plugin
-  File...** (a picker, then `plugin.scan_cache_quarantine_add`) and **Rescan Plugins** (`plugin.rescan`),
-  which applies an edit (`PluginQuarantineMenuTest`). *Corrected 2026-10-15 (Q050-014):* the cache's
-  per-file records are no longer socket-only — **Project tools ▸ Plug-in Modules...** shows each record's
-  path, status, name and error and offers **Quarantine...** / **Release** / **Rescan**
-  (`CommandLists::pluginModules`, over `plugin.scan_cache_list`), while `plugin.scan_cache_list` /
-  `_lookup` remain the agent route. The bullet below is the pre-menu record.
+- *(Updated 2026-11-29.)* **Edit ▸ Plugin Quarantine...** opens the quarantine list dialog, rebuilt from
+  `plugin.scan_cache_get_state` every time it opens or an operation returns: a line with the cache's file
+  and quarantine counts, one row per quarantined file (its tooltip is the reason; a file that is gone says
+  so), the sentence **No plugins are quarantined.** when the list is empty, and **Quarantine a Plugin
+  File...** (a picker, then `plugin.scan_cache_quarantine_add`), **Release** (the selected row,
+  `plugin.scan_cache_quarantine_remove`) and **Rescan Plugins** (`plugin.scan_start`), which applies an
+  edit (`PluginQuarantineMenuTest`). *Corrected 2026-11-29 (gui-1129):* the entry used to be a submenu
+  whose only report was a status line, so a GUI sweep that opened it saw "80 files in the scan cache, 0
+  quarantined" and no list panel or dialog; it is now the dialog above, and it states that nothing is
+  quarantined in words. *Corrected 2026-10-15 (Q050-014):* the cache's per-file records are no longer
+  socket-only — **Project tools ▸ Plug-in Modules...** shows each record's path, status, name and error and
+  offers **Quarantine...** / **Release** / **Rescan** (`CommandLists::pluginModules`, over
+  `plugin.scan_cache_list`), while `plugin.scan_cache_list` / `_lookup` remain the agent route. The bullet
+  below is the pre-menu record.
 - **The plugin scan cache and its quarantine list are drivable, and there is no interface for either —
   added 2026-09-14.** The cache the plugin scan fills (one record per candidate file: its path, the size and
   mtime it had, its status and, for a plugin, the descriptor metadata the scan resolved) and the quarantine
@@ -1403,11 +1565,13 @@ Dither (off / TPDF / noise-shaped) and Resampling (linear / sinc fastest, medium
 - *(Updated 2026-09-30.)* **Help ▸ Crash Reports** arms and disarms the reporter (**Report Crashes**,
   `crash.enable` / `crash.disable` - disarming deletes nothing), names its state on a line re-read from
   `crash.list_reports` each time the submenu opens (armed or not; no report, one not yet offered, or one
-  already offered), opens the report directory (**Show Report Folder**), acknowledges a pending report
-  (**Stop Offering the Report**, the file stays) and deletes it after a confirmation (**Delete the
-  Report...**, `crash.discard_report`) (`CrashReportMenuTest`, POSIX; the module is a no-op on Windows).
-  There is still no way to SEND a report, by design: this build has no upload. The bullet below is the
-  pre-menu record.
+  already offered), opens the list itself (**Show Reports...**: every report the reporter holds with its
+  size and last-written time, or a line saying there is none, because a status line is not a list - added
+  2026-11-29, `CrashReportMenuTest`), opens the report directory (**Show Report Folder**), acknowledges a
+  pending report (**Stop Offering the Report**, the file stays) and deletes it after a confirmation
+  (**Delete the Report...**, `crash.discard_report`) (`CrashReportMenuTest`, POSIX; the module is a no-op
+  on Windows). There is still no way to SEND a report, by design: this build has no upload. The bullet
+  below is the pre-menu record.
 - **The crash reporter is drivable, and there is no way to see or send a report from the interface — added
   2026-09-14.** The reporter's state (whether it is installed, its report directory, every report it holds with
   its size and last-written time, whether one is still pending an offer, the `offered` sentinel, whether a
@@ -1441,9 +1605,10 @@ Dither (off / TPDF / noise-shaped) and Resampling (linear / sinc fastest, medium
   third-party classification treats as this build's own, and the offer), the offer is accepted with
   `safestart.acknowledge` (the NEXT launch loads the plugins; the acknowledgement is consumed by that launch),
   the marker is dropped now with `safestart.clear`, and the session-scoped half of the predicate is
-  `safestart.set_skip` — but **nothing in `src/gui/` shows the mode, offers the normal start, accepts it or
-  clears it**: the offer is printed on stderr by `main()` and held on the control surface, and there is no
-  dialog, banner, menu item or toolbar button for any of it. All three writers are `irreversible` and each
+  `safestart.set_skip` — but **as of 2026-09-15 nothing in `src/gui/` showed the mode, offered the normal
+  start, accepted it or cleared it**: the offer was printed on stderr by `main()` and held on the control
+  surface, and there was no dialog, banner, menu item or toolbar button for any of it (the dated update
+  below changes exactly one of those: the OFFER is a prompt now; the rest is still absent). All three writers are `irreversible` and each
   names its fallback (the acknowledgement's file, the report the crash reporter still holds, or loading the
   project again with `safestart.set_skip` off); `safestart.set_skip` is session-scoped process state and no
   `JournallingObject` checkpoint describes it. "Third-party" is a definition rather than a guess — a module
@@ -1451,6 +1616,22 @@ Dither (off / TPDF / noise-shaped) and Resampling (linear / sinc fastest, medium
  `tests/src/core/SafeStartTest.cpp`, which raises a real signal in a forked child before asserting the next
  launch, and `tests/src/core/SafeStartLoadPathTest.cpp`, which drives the real `Plugin::instantiate()`
  against a third-party module copy — and the surface half is the `safestart.*` group in the first of them.
+- *(Updated 2026-11-29, cluster gui-1129.)* **The normal start is offered as ONE non-modal startup notice.**
+  After an unclean exit the next launch shows a notice on the main window once it is up and before any project
+  is loaded (`gui::showSafeStartNotice`, `include/SafeStartPrompt.h`, the `MissingDevicesNotice` pattern:
+  `Qt::NonModal` and `show()`, never `exec()`): **Start in Safe Mode** (the default - the project loads with
+  the third-party plug-in instances skipped, which is the state the session is already in) or **Load Plug-ins
+  Anyway** (the button calls `safestart::setSkipEnabled(false)`, this session's `safestart.set_skip` off, the
+  crash marker kept, so the next launch is offered again). Being non-modal it never holds the startup path
+  still, so EVERY launch whose marker is present gets it, an agent instance (`--control-socket`, or no
+  display) included; `safestart.get_state`'s `offer.shown` says whether it was really displayed, and the
+  stderr line `main()` prints stays the offer for a launch with no window at all. Still absent from the
+  interface: nothing shows the mode elsewhere, accepts the normal start for the NEXT launch
+  (`safestart.acknowledge`) or clears the marker (`safestart.clear`) - those remain socket-only. Proven by
+  `tests/src/gui/SafeStartPromptTest.cpp` (the notice's text, its default answer, both buttons against the
+  real session switch, and nothing for an ordinary session or an acknowledged crash) and by
+  `tests/control-safe-start-prompt.py`, which starts the real binary with a crash marker and checks
+  `offer.shown`, the project load and the active-window capture.
 - *(Updated 2026-10-12, Q050-049.)* **The crash marker now names the plug-in that was active, and the next start
   offers to quarantine exactly that file.** Before this, the marker recorded only the pid, time and project, so
   nothing could say which third-party plug-in killed the run. While `PluginFactory` dlopens a module (phase
@@ -1623,8 +1804,8 @@ are **drivable through the socket, not from the interface**, and this section is
   runs in a child process and blocks the dispatch thread on `waitForFinished(600000)` (worst case
   630 s with the 30 s start bound), so the control surface does not answer — `control.ping`
   included — until the export finishes. This is the **same** defect `docs/RENDER-CHILD-WAIT.md`
-  records for `render.render` and the three bounce/freeze commands, and the deferred-reply fix that
-  document designs is **not built in this release**. `render.stems` does not pretend to a timeout
+  records for the three bounce/freeze commands; the deferred reply that document designs is built for
+  `render.render` (Q050-518: other connections are answered while it runs) and **not for this command**. `render.stems` does not pretend to a timeout
   knob it does not have: the bound is stated in the command's own description and in its A16
   contract row, and the ctest that exercises it (`ControlStemExportVerb`) gives the call its own
   declared per-command budget rather than raising a socket timeout to hide the wait.
@@ -1781,29 +1962,37 @@ feature works with no network at all.
   its progress and its stems. The job, model and write verbs are `not_mutating` and leave no transaction;
   the one editing verb, `stem.tracks_create`, records a `true_inverse` transaction whose inverse removes
   all four tracks — a job itself is still not a document, and a written stem is an output.
-- **`stem.model_download` carries a DECLARED BOUND.** A performing transfer (an explicitly pinned spec)
-  runs on the control surface's own thread, so the surface does not answer — `control.ping` included —
-  until it finishes or fails. This is the **same** defect `docs/RENDER-CHILD-WAIT.md:120-126` records for
-  `render.render` and the bounce/freeze commands, and the deferred-reply fix that document designs is
-  **not built in this release**. A stem job does not need this verb, because it fetches on its own
-  worker. The transfer's performing path is **not exercised by any registered proof**: the proof runs
-  with `LMMS_STEM_OFFLINE` set, so CI never fetches 166 MB. The proof that IS registered is the ctest `ControlStemCommands`
+- **`stem.model_download` runs a performing transfer as a background task** (cluster new-p11-65). A call
+  that has to transfer (an explicitly pinned spec, the file not already in place, not offline) returns at
+  once with a `task` id; `app.tasks` lists it as kind `model_download` with its progress, `app.task_cancel`
+  stops it, and it ends done, failed or cancelled, so the control surface keeps answering — `control.ping`
+  included — while it runs. A file already in place and an offline refusal need no transfer and still
+  answer synchronously. A stem job does not need this verb, because it fetches on its own worker. The
+  transfer is covered by the ctest `StemModelDownloadTaskTest` against a local HTTPS server; the registered
+  proof below runs with `LMMS_STEM_OFFLINE` set, so CI never fetches 166 MB. The proof that IS registered is the ctest `ControlStemCommands`
   (`tests/control-stem-commands.py`), which drives the real pipeline over `--control-socket` on the
   committed stub ONNX graph, and which **skips** (exit 77) on a host with no python onnxruntime rather
   than passing.
-**Loudness metering is drivable and there is no meter in the interface — the socket is the only way to watch
-or measure a level.** `meter.get_state` reads the PASSIVE tap on the live master (gated integrated loudness,
+**Loudness metering: the shell's readout is the MASTER's; each mixer strip can show its own (corrected
+2026-10-25, Q050-108).** The earlier wording of this entry - "there is no meter in the interface" - is no longer
+true: the shell's transport bar has a LUFS field (`src/gui/shell/TransportReadouts.cpp`, the master's short-term
+LUFS and true peak from `meter.get_state` while the master meter is armed), Large Meters shows the master's
+short-term loudness, and since Q050-108 every mixer strip can pick its own meter (`mixer.set_strip`
+`meter_mode`: peak, rms, pre_fader, **vu** - 300 ms integration, 0 VU at `meter.set_reference`'s dBFS for a steady
+sine - or **lufs** - that channel's BS.1770 momentary / short-term loudness and true peak after its fader, read by
+`mixer.strip_get` and shown on the strip's meter line). What stays **master-only**: the shell's LUFS field,
+Large Meters' loudness line and `meter.get_state`; a strip's LUFS mode has no integrated loudness, no LRA and no
+history, and restarts its measurement whenever the strip enters the mode. The rest of this entry, as written:
+`meter.get_state` reads the PASSIVE tap on the live master (gated integrated loudness,
 momentary, short-term, the loudest short-term window and true peak, fed one period per rendered period out of
 `AudioEngine::renderStageMix()`), `meter.arm` arms or disarms it (arming starts a fresh measurement; a
 disarmed tap is one relaxed atomic load per audio period and measures nothing), and `meter.measure_file`
 measures a **rendered file** with the same BS.1770-4 meter the render path uses, with the EBU R 128 verdict.
 The render path's own report — the `.loudness.txt` sidecar — is reachable as well now: `export.get_settings`
 exposes `loudness_report` and `export.set_loudness_report` turns it on for the next render. What is **absent
-from the interface**: there is **no loudness meter widget, no LUFS/true-peak readout, no meter bridge and no
-loudness column** — `grep -rniI 'lufs\|loudness' src/gui/` finds only the export dialog's existing report
-checkbox and its result label — so nothing in this release shows a level while the transport runs. Stated
-limits: the live tap measures the **master mix only** (no per-track or per-bus loudness, no R128 momentary
-history graph and no loudness range / LRA); the meter is **stereo** in the application (`DEFAULT_CHANNELS`),
+from the interface** (as first written - see the correction above): no meter bridge and no loudness column.
+Stated limits: the live tap measures the **master mix only** (per-channel loudness is the strips' own LUFS mode,
+Q050-108; no R128 momentary history graph and no loudness range / LRA); the meter is **stereo** in the application (`DEFAULT_CHANNELS`),
 while `meter.measure_file` accepts 1 to 6 channels and refuses more, typed; a reading is JSON `null` — never a
 plausible number — while the meter has no measurement (silence, or a window that has not filled), and the
 **EBU R 128 target (−23.0 LUFS-I ±0.5 LU, −1.0 dBTP) is the only thing graded** (the −14 LUFS-I streaming
@@ -1967,7 +2156,9 @@ chord sequences and no chord detection from audio in this release.
 `project.missing_assets` lists every file a project file references (sample clips, AudioFileProcessor
 and SF2 instruments, session-view audio slots) and which of those have nothing on disk at them;
 `project.hash_assets` adds a sha256 and a size per reference that is on disk, plus one digest over the
-reference set; `project.relink` points the references the caller names at the file that was found,
+reference set; each distinct referenced file is read once, and the read is bounded to 4 GiB of media
+per call, with any further reference reported unhashed and the reason (a reference over the 1 GiB
+per-file cap is reported the same way); `project.relink` points the references the caller names at the file that was found,
 refusing unless that file hashes to an `expect_sha256` the caller names. All three work on **one
 project FILE**, so they answer for a project that is not open and for one that cannot be loaded, and
 `project.relink` is reversible through a recorded action checkpoint that restores the file's previous
@@ -1981,6 +2172,22 @@ transcript** — the group's registered proof is the in-process ctest
 `ControlProjectArchiveTest`, which drives the same three ids through `ControlRegistry::invoke` and
 carries the negative control (an intact project reports no missing assets). Nothing in `src/gui/` lists
 a project's references, offers a relink or reports a hash.
+
+- **Collecting media for the OPEN project reopens it, and refuses while it is dirty (cluster
+  new-p11-25).** `project.collect_media` copies the files and rewrites the project file. When the
+  file it was given is the one the session has open, the collected document is then REOPENED in
+  that session (the load `project.open` runs), so the live references name the copies and the next
+  save writes the collection instead of putting the old external paths back — before this fix the
+  session kept the old paths, and a save from the application silently undid the collection (BUG
+  13). The reopen needs the session to hold nothing the file-based rewrite would drop, so a session
+  with UNSAVED changes is refused (`Refused`, naming `project.save`) before a single file is
+  copied: save it, then collect. One `control.undo` puts both halves back — the file's previous
+  bytes and the session they were collected from — so disk and memory never disagree, and the
+  copies stay on disk as they always did. The other two verbs of the family are unchanged file
+  verbs: `project.relink` and `project.restore_revision` rewrite the file and do NOT touch the
+  session (`project.open` is how a caller works on the new bytes). The reopen is one session load
+  per collection — bounded by the same 256 MiB project-document cap the rewrite already enforces —
+  so collecting a project of that size in an open session costs that load.
 
 ## The plugin hosts chunk, and the WASM pool renders offline — what is still not there (CODE-4, CODE-5)
 
@@ -2044,10 +2251,16 @@ What is bounded, stated rather than implied:
   own counter (`MidiPort::outputEventsWritten()`) is read where `m_midiClient->processOutEvent()` is
   called. That is a write reaching the client, **not** a proof that a lamp lit — with the dummy client
   `sendByte()` is a no-op, and nothing here has been run against a controller that could confirm it.
-- **OSC is out** — this is the MIDI controller surface only.
+- **OSC is a separate, opt-in server** (Q050-205, `osc.*`, Customise > OSC Control Server): it maps `/zene/<command-id>`
+  onto the registry; this controller-surface group stays MIDI. The OSC server sends replies to requests only - no
+  unsolicited feedback, subscriptions or meter streams - and is not remembered across restarts.
 - **No motorised-fader return path is proved.** `controller.feedback` writes the value the project
   holds; whether a given device acts on it (moves a fader rather than lighting a ring) is a property of
   the device, and is unverified here.
+- **A mapped control's feedback has no output device on ALSA-sequencer, WinMM and CoreMIDI.** `controller.map` and MIDI
+  learn subscribe the control to every input, and to no output (`bindMidiController`, `src/core/MidiLearn.cpp`), and those
+  clients deliver only to subscribed outputs. The write is counted (`output_events_written`) and goes nowhere until the
+  control's MIDI port is given an output. Found 2026-12-21 with the test MIDI client; not fixed.
 - **Feedback writes are filtered by the port's output channel**, like every other out-event
   (`MidiPort::processOutEvent`). Enabling feedback points the output channel at the channel the control
   transmits on, which is what makes the write pass; a project that later sets a different output
@@ -2117,11 +2330,12 @@ mixer channel and the socket-addressable chain from Lua and reads the engine bac
   revisions are listed with their source and their UTC time by `revisions.list` (group `revisions`,
   feature-list row 76 / OWNER-31 item 30): the **keep-3 rotation** `project.save` performs
   (`<file>.rev0` .. `<file>.rev2`, 8 MiB each), the **`<file>.bak`** a save from the interface leaves,
-  the **autosave** (`recover.mmp`, and `recover.mmp.bak` when it replaced one, each with its `.info`
-  sidecar's recorded time) and the project's own **git history** where it lives in a repository (one
-  bounded `git log`, 2500 ms, skipped entirely when no `git` is on the machine — the `git` object in the
-  reply says which). **No new store and no format change**: every entry is an artefact the engine
-  already writes. Stated limits, all structural or measured: **`revisions.compare` is a STRUCTURAL
+  the **autosave** (`recover.mmp`, timed by its `.info` sidecar's `savedUTC` value, and
+  `recover.mmp.bak` when present, timed by its file timestamp) and the project's own **git history** where it
+  lives in a repository (one bounded `git log`, 2500 ms, skipped entirely when no `git` is on the machine —
+  the `git` object in the reply says which). **No new store and no format change**: rotation, backup
+  and autosave entries are existing files; Git entries come from the project's existing repository
+  history. Stated limits, all structural or measured: **`revisions.compare` is a STRUCTURAL
   comparison** — each document's element count per tag and the tags that differ — and it is **not a
   semantic diff**; the musical diff of two project documents stays `tools/mmpz-git`'s (`mmpz-git diff`),
   outside this process; **a git entry carries no `sha256`** (hashing every listed commit would be one
@@ -2130,17 +2344,31 @@ mixer channel and the socket-addressable chain from Lua and reads the engine bac
   comparison of the two artefacts**, so a `.mmpz` revision and the equivalent `.mmp` document are
   not "identical" while their element counts are the same (a `.mmpz` container is decompressed
   before it is counted, and reported unreadable only when it cannot be read at all); **`revisions.restore` does not reload the
-  session** — it restores the FILE, and `project.open` is how a caller works on the restored bytes
-  (the same sentence `project.restore_revision` carries); the restore is reversible only through the
+  session by default** — it restores the FILE, and `project.open` is how a caller works on the restored
+  bytes (the same sentence `project.restore_revision` carries); with `reload: true`, when the file is the
+  project open in the session, it reloads the session from the restored file and ONE `control.undo`
+  puts back the file and the displaced session together, unsaved changes included (what the Revisions
+  list's Restore asks for; a session whose undo journal is not recording, or a file this build refuses to
+  load, is left as it was and the reply says so in `reload_note`); the restore is reversible only through the
   keep-3 set, so a live file over the policy's 8 MiB per-revision cap is **refused, typed, before
   anything is written** rather than restored without an inverse; and **`mmpz` documents are compared
   after `qUncompress`**, so a document over 64 MiB decompressed is reported unreadable rather than
   counted. Proof: the registered ctest `RevisionTimelineTest` (real documents, a real `.bak`/`.rev0`/
   autosave fixture, a real repository where git exists, all three ids driven through the registry).
-  **UI absence — one line: the revision timeline is drivable through the socket, not from the
-  interface** — `grep -rniI 'RevisionTimeline\|revisions\.list\|revisions\.restore\|RevisionEntry'
-  src/gui/` returns **0** hits: there is no revision panel, no timeline strip and no "restore this
-  revision" entry, and `revisions.list` is where a caller finds out what a project has.
+  **The interface (corrected 2026-11-05, Q050-438): Project tools ▸ Revisions...** opens the list over
+  `revisions.list` (`CommandLists::revisions`, `src/gui/CommandLists.cpp`) whose rows carry the id,
+  source, UTC timestamp and size; **Restore** (asking first) runs `revisions.restore` on the row's id,
+  and **Compare With Now** runs `revisions.compare` with the row as `a` and the live file as `b` and
+  shows a plain-lines comparison. The list also carries the project as it is now, as the `live` row
+  (source `project`, `include_current`), so two saves leave two entries: the older saved state and the
+  current one. The menu runs the same registered commands the socket and MCP expose, so the person
+  and an agent read one list and take one action. It keeps these limits: the list reports only the
+  artefacts above and the `live` row (at most 24 entries, 10 of them git commits) - a numbered **File ▸ Save as New
+  Version** file and a named **alternative** are separate files the session switches to, not sources;
+  the git half is optional and bounded as stated; **Compare With Now** is the structural summary, not
+  a musical diff (a change inside an element, such as a mute, shows as a difference inside elements, not
+  as a tag); and **Restore** reloads the open session from the restored file in one undo step - it
+  refuses the `live` row, and the first save of a project leaves no older revision to list.
 
 **Import detection (`detect.*`) suggests a tempo and a key, and it is drivable only through the socket.**
 `detect.analyze` reads one audio file and reports a tempo (BPM), the first transient it carries and a key;
@@ -2193,7 +2421,9 @@ all structural and all measurable through the socket:
   (`refused_knots` in `automation.ramp_get` — never an allocation), so the block interpolates over the
   knots it kept;
 * a clip **in a pattern** cannot use it at all: `automation.ramp_set` **refuses** it (`Refused`) because a
-  pattern's automation is re-read against the pattern's own tick grid and has no single block timeline;
+  pattern's automation is re-read against the pattern's own tick grid and has no single block timeline. Such
+  a clip is always rendered at block precision, so `automation.ramp_get` reports it as `block` and a `block`
+  request is answered `changed: false` — a no-op that records no checkpoint, not a second way in;
 * a transport **jump** (loop wrap or seek) that lands inside a block is read with the ramp built for that
   block's start, so the rest of that one block follows the old position's curve; the next block is exact;
 * *(Updated 2026-09-30, R1.2.)* The mode is **on by default for a clip carrying a curve** (Linear or
@@ -2285,10 +2515,12 @@ What it is bounded by, stated rather than measured-away (every number below was 
   samples move less than the floor is indistinguishable by construction, and a difference the
   programme does report is not attributed to a commit — that attribution is the reader's work.
 
-- *(Updated 2026-09-30.)* **Edit ▸ MIDI Controller Reconnect** arms and disarms it (`midi.reconnect_arm`) and
-  names what it holds - "(N bound, M live, K lost)" from `midi.reconnect_status` - each time the menu opens
-  (`MidiReconnectActionTest`). Binding a port (`midi.reconnect_set`) is still socket-only. The bullet below is
-  the pre-menu record.
+- *(Updated 2026-09-30; the dialog 2026-11-29.)* **Edit ▸ MIDI Controller Reconnect** opens a status dialog:
+  its counts line reads what `midi.reconnect_status` reports — "(N bound, M live, K lost)", zeros included, so a
+  session with nothing bound reads "0 bound, 0 live, 0 lost" — and its switch arms and disarms re-connection
+  (`midi.reconnect_arm`) (`MidiReconnectActionTest`). The menu item carries the same counts in its own text, re-read
+  each time the menu opens. Binding a port (`midi.reconnect_set`) is still socket-only. The bullet below is the
+  pre-menu record.
 - **MIDI controller auto-reconnection has no interface, and its reach is the client poll — added
   2026-09-14.** A controller assignment is remembered by IDENTITY (the MIDI client's NAME and the port's
   NAME, "<client name>:<port name>") and re-established without user action when the device comes back
@@ -2324,37 +2556,68 @@ What it is bounded by, stated rather than measured-away (every number below was 
 
 ## An interrupted save is recovered the next time you open the file — and says so (ARCH-4 S5)
 
-A save writes `<project>.new` first and only then, atomically, replaces `<project>`. If the app dies between
-those two steps (a crash, a kill, a power cut) the completed `.new` used to be orphaned forever — the save you
-asked for sat beside your project and was never opened. The next time you open that file this build now
-**adopts** a complete `<project>.new` (it is the newer save, so it replaces the file) or **deletes** a truncated
-one, and prints exactly one report line to the log/stderr either way — `Recovered interrupted save: … adopted
-as …` or `Discarded incomplete … left by an interrupted save of …`. This is a **log line, not a dialog**: a
+A save writes `<project>.zene-new` first (`DataFile::pendingWritePath`, the one spelling of that name) and only
+then, atomically, replaces `<project>`. If the app dies between those two steps (a crash, a kill, a power cut) the
+completed staged save used to be orphaned forever — the save you asked for sat beside your project and was never
+opened. The next time you open that file this build now **adopts** a complete `<project>.zene-new` (it is the newer
+save, so it replaces the file) or **deletes** a truncated one, and prints exactly one report line to the log/stderr
+either way — `Recovered interrupted save: … adopted as …` or `Discarded incomplete … left by an interrupted save of
+…`. Adoption is refused, with both files left in place, when the project is newer than the staged save or holds a
+document of another type, because that save was not this project's. This is a **log line, not a dialog**: a
 graphical user only sees it if they look at the console/log, there is no prompt asking whether to adopt, and
-adopting **overwrites** the file that was already there — so a `.new` you meant to throw away is recovered, not
-ignored. (Adds the `fsync`-before-rename durability step on POSIX; on Windows the file-buffer flush is left to
+adopting **overwrites** the file that was already there — so a `.zene-new` you meant to throw away is recovered,
+not ignored.
+
+`<project>.new` is **not** that name, and this build never adopts it and never deletes it. It is a name users and
+other tools write — a note, an export, another application's temp — so its bytes say nothing about who wrote it.
+An earlier build decided what a `.new` meant from its contents alone and removed it when it did not parse as a
+complete project, which deleted a user's `<project>.new` note on the next open. Now a `.new` beside the project
+only produces one report line naming both files, and recovering it is a rename you do by hand if it is the newer
+save. (Adds the `fsync`-before-rename durability step on POSIX; on Windows the file-buffer flush is left to
 `QSaveFile::commit()` and no explicit `FlushFileBuffers` is issued, so a power cut there is not covered by this
 guarantee. The `complete="1"` index marker the same spec section sketches is *not* implemented — it belongs to
 `<z:index>`/`DocumentIndex`, which this slice is scoped out of.)
 
-## The destructive waveform editor's first slice (`sample.*`, board card #706) — socket-only, no interface
+## The destructive waveform editor (`sample.*`, board card #706) — the Sample Editor's range edits, and the whole-source bakers
 
-Five commands exist — `sample.generate` (tone / white / pink / silence into a new audio clip),
-`sample.amplify`, `sample.normalize`, `sample.reverse` and `sample.fade` (linear, in or out) — and
-**no interface reaches any of them**: there is no waveform view, no menu entry, no toolbar button, no
-docked panel and no dialog for them in `src/gui/`, so the ONLY way to run a generator or a baker in
-this release is the control socket (the MCP bridge is the same door). **Placement is an open owner
-decision for the UI phase** — mixer-slot vs clip editor vs window — and this lane did not take it
-(board card #706, question 4; `design/specs/DECISION-706-DESTRUCTION-MODEL.md` records the same
-defer). The bounds around them, stated rather than left to be discovered: every operator transforms
-the clip's **whole source** — there is no range/selection model, a clip playing a trimmed
-`srcin/srcout` window is REFUSED with the typed error naming that limit, and a fade therefore always
-spans the whole clip and has only the linear curve (`clip.set_fade` remains the non-baking window
-fade; `clip.set_gain` remains the non-baking gain); `sample.amplify` applies **no limiter** (the
-float pipeline keeps values past 0 dBFS); each step's undo bound is the ENGINE's own — `min(100
-steps, 16 MiB)` of retained checkpoints (`docs/UNDO-BOUNDS.md`), against which a baked buffer's
-serialized bytes count — not a private stack; and the deferred verbs register **no id at all** in this
-slice: noise reduction, pitch/tempo change and chirp are named here as not started, not stubbed.
+A sample clip's menu opens **Sample Editor...**. A selection dragged across the waveform, or typed into
+Start, End and Length, is the range every edit button acts on: **-3 dB** and **+3 dB** (gain),
+**Silence**, **Delete**, **Reverse**, **Fade In**, **Fade Out** and **Crop**. Each button is one
+`sample.edit_range` call over source frames `[from, to)` with `op` = `gain` (with `gain_db`),
+`silence`, `delete`, `reverse`, `fade_in`, `fade_out` or `crop` — the same registered command an agent
+runs, so there is one implementation and one undo step per edit (a Clip checkpoint, against the
+engine's `min(100 steps, 16 MiB)` bound in `docs/UNDO-BOUNDS.md`). Silence keeps the range's length;
+Delete closes the gap, so what followed the range moves earlier; Crop keeps only the range. A delete
+that would remove everything the clip plays is refused, and a crop or delete that would move the
+clip's warp markers is refused (remove them first). The buttons are disabled while nothing is
+selected, and each reports its outcome (or its typed refusal) on the editor's status line.
+`window.sample_editor` opens the editor, or brings its open window forward, and can set its range and
+view.
+Two more buttons act on the **whole source**, not the selection: **To Mono** is `sample.edit_range`
+`op: "mono"` (every frame becomes the documented `(L + R) / 2` on both sides, one undo step; a mono
+source is refused), and **Split Stereo...** is `sample.split_stereo`, which writes the left and right
+channels as two mono WAV files and leaves the clip unchanged.
+
+The bounds, stated rather than left to be discovered: range gain multiplies the selected frames and
+applies **no limiter** (the float pipeline keeps values past 0 dBFS), and the destructive **fades are
+linear** — Fade In and Fade Out have no curve choices. The Sample Editor's range tools have
+**no noise reduction**: `sample.edit_range` registers no denoise operation (its eighth value,
+`mono`, is the whole-source downmix above). (A denoiser exists as a
+separate plug-in effect; it is not a destructive range operation.)
+
+The whole-source commands are a different surface, and a clip's **Process** menu reaches them:
+**Normalize...** (`sample.normalize`), **Amplify...** (`sample.amplify`), **Reverse**
+(`sample.reverse`) and **Fade** (`sample.fade`, direction in or out) bake the clip's **whole source**
+and are refused for a clip playing a trimmed `srcin/srcout` window; that fade is linear too, and
+**Amplify...** applies **no limiter** either. The same menu's **Convert to Mono** is the editor's
+To Mono (`sample.edit_range` `op: "mono"`). A sample track's **More** menu (the track header's and
+the Inspector's) offers `sample.generate` as **Insert Test Signal...**, which opens the command's
+own form with that track fixed and position `0`, length `192` and kind `tone` pre-filled. The MCP
+bridge and the control socket are the same commands, not a second implementation. The editor's **Crop** is `sample.edit_range` `op: "crop"` over the
+selection; a clip menu's **Crop the Sample** is `sample.crop`, which discards the source frames
+outside the clip's play window. `clip.set_fade` and `clip.set_gain` remain the non-baking window fade
+and gain. Noise reduction, pitch/tempo change and chirp still register **no id at all** — not started,
+not stubbed.
 
 ## Scheduled Lua evaluation (livecode.*) - board card #708 - 2026-09-22
 
@@ -2378,11 +2641,25 @@ measured by `ScriptClockTest` or the `ControlLivecodeCommands` transcript:
 - **The source is snapshotted at schedule time**: editing the file behind a `path` changes nothing
   until `livecode.schedule` runs again for that id (the live edit is re-scheduling it - replace in
   place, one slot).
-- **Every fire is budget-bounded** (per-fire instruction budget; `budget: 0` inherits the engine's
-  5,000,000): a runaway hits `instruction budget exceeded`, recorded typed in `last_error` /
-  `budget_exceeded` - and a schedule that ALWAYS overruns still costs its control thread that budget
-  on every bar (bounded, not free). The audio thread is never on this path, which the transcript's
-  negative control proves by reading the play head advancing across the overrun.
+- **Every fire is budget-bounded** (per-fire instruction budget, passed to that run only; `budget: 0`
+  inherits the engine's 5,000,000). A nonzero budget is scoped to its fire, as a `script.run` `budget`
+  is to its run: `lmms.instructionBudget()` reads it, and an `lmms.setInstructionBudget()` inside the
+  run ends with it, leaving the engine budget untouched. A runaway hits `instruction budget exceeded`, recorded typed in
+  `last_error` / `budget_exceeded`. A schedule that ALWAYS overruns still occupies the script worker for
+  that budget on every bar (bounded, not free), but it no longer blocks the UI thread. The audio thread
+  is never on this path, which the transcript's negative control proves by reading the play head
+  advancing across the overrun.
+- **Hook fires run asynchronously, one at a time, in rotation.** `pollOnce` runs no Lua: it queues the
+  fires the crossed boundaries owe (`pending_fires`) and starts the next one on the script worker,
+  returning at once (`in_flight` / `in_flight_id` in `livecode.get_state`). A heavy fire no longer
+  blocks the UI thread, and removing its schedule cancels the run. The cursor moves after every start,
+  so a heavy schedule takes one turn and cannot starve the ones after it. A schedule owes at most
+  `CrossCap` fires; the excess crossings are counted as `poll_budget_skips`, and a start refused
+  because the worker was busy leaves the fire owed (`busy_skips`).
+- **A hook's reads of engine objects are not serialised against UI edits.** While a fire runs the UI
+  thread stays live, so a script that READS engine objects (for example a model's value) is not held
+  still by a parked control thread the way a synchronous `script.run` is; its edits still go through
+  the queued apply side on the UI thread.
 - **Two hard caps, both stated in the live-code panel.** A single source is capped at 65,536 UTF-8 bytes
   (`ScriptClock::SourceByteCap`) and the registry holds at most 64 schedules
   (`ScriptClock::MaxScheduleCount`); scheduling past either is a typed refusal and changes nothing. The
@@ -2686,8 +2963,19 @@ Fleshed out, because both halves of that sentence hide something real:
 - PulseAudio, SDL, OSS, sndio and SoundIo stay stereo; routes beyond 1/2 answer
   `multichannel:false` / `stereo_backend`. PortAudio is not compiled in this build.
 - Input channel names and buses are labels only; JACK port names do not use them.
-- A hardware insert is bypassed during an export: the dry signal passes and it reports 0 latency.
-- `pdc.report` does not list the insert's latency per channel, although PDC includes it.
+- A hardware insert is bypassed during an (offline) export: the dry signal passes and it reports 0 latency.
+  Since Q050-089.2 (2026-10-27) `render.render` says so in its reply (`hardware_inserts`: hardware
+  `unavailable`, `bypassed`, the inserts that are on), and `render.realtime` (the channel's Hardware I/O >
+  Render Through Hardware (Real Time)...) plays the song through the device so the inserts are heard. Its
+  limits: the whole song only (no range, stems or per-track print), WAV only, at the device's sample rate
+  (no resampling to the export preset's rate), stereo master only, at most 600 s of song; the control surface
+  and the interface wait while it plays; MIDI hardware instruments are not printed. The project export
+  dialog does not offer it yet (Q050-089 stage 3).
+- ~~`pdc.report` does not list the insert's latency per channel, although PDC includes it.~~ Lifted by
+  Q050-089.1 (2026-10-27): every channel carries `hardware_insert_latency_frames` (the figure PDC counts)
+  and `hardware_insert_latency_source`, and the strip tooltip names the same frames. During an export the
+  source reads `bypassed` and the figure 0 - a real-time render (`render.realtime`, Q050-089.2) is not
+  an export, so the insert keeps its latency there.
 
 **F2, instruments (MX-114/112/120).**
 - Output buses have an interface: Instrument Setup > Output Buses on the track's header menu, its
@@ -2705,12 +2993,19 @@ Fleshed out, because both halves of that sentence hide something real:
   track's volume) and no Remove or Open there (its own window and device card do that). A layer's mute
   and solo are a gain of 0 on its bus: a muted layer still runs its notes (CPU), it is just not heard.
   A plug-in layer opens the host's view of it, not the plug-in's own editor (plugin.editor_open does
-  not address a layer).
-- Per-voice modulation has an interface: Instrument Setup > Per-Voice Modulation lists the modulators
-  (make one per-voice on the track's notes or not, bind it to a parameter of the track's instrument,
-  remove it, create one) and the modulation assignments (change a depth, remove one). The modulation
-  layer is the song's, so Modulation Assignments lists every track's assignments with a 'track' column
-  rather than only this track's; the parameter to bind is typed by its display name (plugin.param_get
+  not address a layer). Layer Zones lists the rack's zones and edits one from its row: Edit... (the row's
+  own action, so Enter or a double-click on a row does it) asks for the key and velocity range and writes the
+  zone back where it is (rack.layer_zone_set), so it keeps its place in the list and in the first-match order;
+  a field left blank keeps its value. Wanting the zone on another layer is remove + add, not an edit.
+- Per-voice modulation has an interface: Instrument Setup > Per-Voice Modulation lists the track's
+  modulators (make one per-voice on the track's notes or not, bind it to a parameter of the track's
+  instrument, remove it, create one) and the track's modulation assignments (change a depth, remove one).
+  The modulation layer is the song's: both lists are scoped to this track (new-p9-197) - a modulator
+  follows a track by its source trigger, while a route names its instrument track; a mixer-channel route
+  shows in neither. "New Modulator..." here is born per-voice on this track (new-p9-197 r3:
+  modulator.create's optional 'trigger'/'per_voice'), so it is actionable in the same dialog; an unbound
+  one made in the Modulators panel is made per-voice on the track from the menu's "Make a Modulator
+  Per-Voice..." to appear here. The parameter to bind is typed by its display name (plugin.param_get
   lists them), there is no parameter picker; and a modulator's shape and rate are edited in the
   Modulators panel, not here.
 - Layers receive the track's played notes, not the notes its chord or arpeggio functions add.
@@ -2798,8 +3093,11 @@ Fleshed out, because both halves of that sentence hide something real:
   Since 2026-10-06 (ED-194) the automation editor has a list too (`surface: "automation"`, see the section below). It has
   no List button: the List buttons (050/feat-ui-gaps) and the automation list (050/feat-editor-lanes) landed in parallel,
   so that list opens with Ctrl+Shift+L or `window.item_list` only.
-- The sample editor's keyboard route is its range fields. The waveform itself takes no keys.
-- An MPE lane key edits only the cursor note.
+- The sample editor's waveform takes keyboard focus: Left/Right move its cursor, Shift+Left/Right
+  extend the selection, Home/End go to the ends, Ctrl+Plus/Minus zoom, Ctrl+0 shows all and Ctrl+A
+  selects all; its range fields and operation buttons remain the typed route (`SampleEditorDialogTest`).
+- An MPE lane key edits every selected note in one undo step, not only the cursor note; the lane's
+  accessible value names the lane, value and selection count (`CanvasKeyboardTest`).
 - Screen readers (NVDA, VoiceOver, Orca) are reached through Qt's bridge, which the tests assert. No screen reader was run.
 
 **Lanes and the sample editor (themes 11, 15).**
@@ -2832,11 +3130,20 @@ Fleshed out, because both halves of that sentence hide something real:
 
 **Themes, shared controls and background tasks (themes 20, 23, 24).**
 - Theme changes apply at the next start, and every reply and the window say so.
-- *(Partly resolved 2026-10-16, Q050-090.)* The plug-in scan runs in the background on request
-  (`plugin.scan_start`, one file per event-loop turn) with progress and cancellation
-  (`plugin.scan_status`, `plugin.scan_cancel`) and appears in the task area; the synchronous
-  `plugin.rescan` stays for scripts. `render.render`, `render.stems` and `browser.peaks` stay
-  synchronous and are not in the task area.
+- **Long jobs and what still runs on the interface thread (Q050-010).** Plug-in scans (`plugin.scan_start`: library
+  loads on a worker, the rest one file per event-loop turn), renders (`render.queue_add`, `render.queue_bounce`), stem
+  separation (`stem.job_start`: decode, resample and separation on the worker) and waveform reads
+  (`browser.peaks_start`, the browser's waveform view) run in the background, and all four are listed and stopped
+  through `app.tasks` / `app.task_cancel` and the Tasks list. Compatibility routes that still answer only when done, so
+  they hold the interface for as long as the job takes: `plugin.rescan`, `browser.peaks` on an uncached file,
+  `render.render`, `render.stems`, `bounce.in_place`, `freeze.*`, `bounce.land`, `track.flatten` and `range.bounce`.
+  A scan resolves each descriptor on the interface thread, one per turn; a library that hangs in its load keeps its
+  worker but cannot hold the cancel. `stem.job_start` decodes nothing on the caller: a `.ds` or `.ogg` source is decoded by the job's worker (its
+  reply's `frames` is 0 until then), and any other file libsndfile cannot open is refused typed. Split to Stems writes
+  an in-memory clip's temporary WAV on a worker too, listed in the Tasks list as `stem_prepare` with Cancel.
+- *(Resolved for the interface, Q050-010; see "Long jobs and what still runs on the interface thread".)* Plug-in
+  scans, render-queue jobs, stem separation and waveform reads run in the background and are in the task area; the
+  synchronous `plugin.rescan`, `render.render`, `render.stems` and `browser.peaks` stay for scripts.
 - Accessible mode's larger targets are not re-applied if a knob later resets its own fixed size.
 
 ## 0.5.0 L08 metering — ballistics, the Selected filter, live input meters, the phase view (050/feat-meters, 2026-10-06)
@@ -2849,8 +3156,10 @@ The record of what was built is `docs/MIXER-METERING.md`; this is what each piec
   (about 116 dB/s); medium and slow are about 26 and 12 dB/s.
 - After its hold, the peak line still falls by the inherited 0.05 (linear) per tick; there is no
   "hold until clicked" setting.
-- The RMS meter mode takes the same fall-off; its reading is still one period's RMS, not a 300 ms
-  VU integration.
+- The RMS meter mode takes the same fall-off; its reading is still one period's RMS. A 300 ms VU integration
+  is its own mode since Q050-108 (a strip's `meter_mode` vu: two critically damped stages on the rectified
+  signal, 99 % at 300 ms, 0 VU at `meter.set_reference` for a steady sine; the bars still fall by the
+  fall-off between readings).
 
 **MX-005, the Selected channel filter.**
 - The selection is the mixer's own: the arranger's track selection does not feed it.
@@ -2953,6 +3262,32 @@ into an empty launcher cell: it starts on the launch quantisation, stops on the 
   quantised stop, and the grid lands the take it started into the user's `samples/Recordings` folder. There is no
   record BUTTON on the cell itself, no keyboard shortcut for it, no count-in, and the grid does not land a take it
   did not start (an agent's take is left for the agent).
+- **Clock-synced capture (Q050-277)** (`session.record_slot` `clock_sync: true`, `bars` or `steps`): the MIDI clock master
+  sends START when the take starts and STOP at its end with exactly the span's pulses between. The audio thread only QUEUES
+  these messages (a fixed lock-free ring of 512 records, no I/O); a sender thread started when the capture is armed hands them
+  to the MIDI client in order, about a millisecond later, so no client's output path (a raw device write, Core MIDI) ever runs
+  on the audio thread. The bound is the master's own: the messages are what the engine handed its MIDI client, not bytes a
+  device received - the test fixture reads the emission monitor. START is queued in the period in which the cell starts
+  (period-granular, like the take); at the stop at most 64 pulses are queued to catch up the period it falls in, never a
+  backlog that scales with the capture. If the master is turned OFF mid-capture the span ends there with a STOP and no
+  catch-up while the take goes on to its length; if the ring ever fills (a sender starved for seconds) pulses are refused and
+  counted (`MidiClock::captureOutputDropped`). A span is admitted only when its START and STOP both fit the ring; when earlier
+  output still fills it, the new capture's span is refused BEFORE START (nothing is sent, the take records unclocked,
+  `session.record_slot_status` `clock.refused` counts it), so the synth is never started without its STOP. The external synth's own latency is not compensated
+  beyond the recording round trip the take already drops. While the span is open the song transport's own START/STOP/CONTINUE
+  are not sent. The sender never calls `processOutEvent()` (the audio thread's path, a single-producer queue on ALSA): it uses
+  `MidiClient::sendFromNonAudioThread()`, serialized by a mutex the audio thread never takes. ALSA's sequencer client gives it
+  its own queue that the sequencer thread drains beside the audio one; raw clients (OSS, sndio, ALSA raw, JACK) carry only the
+  one-byte real-time messages from it, which MIDI lets stand anywhere in a stream; Core MIDI and WinMM send through their
+  thread-safe system calls. The macOS and Windows paths were not run on this host. At engine shutdown the clock lets go of
+  the MIDI client first (`MidiClock::detachClient`): a send in flight finishes, capture output not yet sent is dropped
+  (counted), so a synth started by a capture the engine is torn down under gets no STOP from Zene. One take, one cell, empty cells only, as above.
+- *(Updated 2026-10-28, Q050-493.)* Since Q050-013 a launched audio cell also plays on an instrument track's column
+  and its gain, loop region, transpose, detune and tempo warp ARE applied (`docs/050-features/Q050-013.md`); the
+  sentences below about them are the earlier record. These settings are no longer socket-only: the cell's
+  right-click menu has Playback and Warp (every `session.set_slot` playback field in one form, Warp to Song Tempo
+  and RAM Mode On/Off, a reset), and the cell shows its non-default settings after its name
+  (`docs/050-features/Q050-493.md`). RAM mode is stored and editable but still changes nothing in playback.
 - **A launched audio cell renders only on a sample track's column**, through that track, from the clip's top (or
   its loop start), looping the whole file. The cell's gain, transpose, detune, RAM mode and loop LENGTH are not
   applied to audio, and there is no warping: a file plays at its own speed whatever the tempo. A file at another
@@ -3061,9 +3396,13 @@ Evidence, all from the `050/feat-alloc-probe-fix` lane:
 `PerformView`: the setlist's song and the next one, transport and tempo, the playing scene and the next, one big
 button per scene, each column's playing cell and a large Stop All - every press a registered command
 (`PerformViewTest`). What it does not do:
-- Its keys (1-9, Up/Down, Enter, Space, Escape, Page Up/Down) are the window's own and cannot be rebound: the
-  shortcut map (`shortcuts.set`) binds main-window menu actions only. Launcher > Launch Scene 1-8 and Stop All
-  Clips remain rebindable there.
+- Its built-in keys (1-9, Up/Down, Enter, Space, Escape, Page Up/Down) are the window's own. Since Q050-055.1
+  stage 1 the shortcut map has a `perform` context (`shortcuts.set` `scope: "perform"`) covering Stop All, Start and
+  Stop Transport and Launch Scene 1-2, and a scoped key wins over the built-in table while Perform holds the focus -
+  but the remaining meanings (Up/Down, Enter, Page Up/Down, digits past 2) have no scoped action yet and cannot be
+  rebound. Launcher > Launch Scene 1-8 and Stop All Clips remain rebindable as menu actions.
+- Stage 2 of the context-aware map (keys bound to plug-in actions) is not implemented: a panel scope covers the four
+  panels' own commands only.
 - MIDI learn reaches what the launcher's controller bindings can do - launch a scene, stop everything
   (`session.bind_learn`). "Select the next scene", "launch the selected scene", play/stop, tempo and the song
   steps cannot be bound to a note.
@@ -3133,3 +3472,138 @@ that restores the whole project (`docs/A16-REVERSIBILITY.md` §1.2; `SessionChec
   builds before 0.5.0 refuse; ordinary saves stay legacy. The asset verbs (`project.missing_assets`,
   `project.hash_assets`, `project.relink`) and the revision compare do not read containers yet. See
   `docs/PROJECT-CONTAINER-V2.md`.
+
+## Plug-in editor gesture undo (Q050-214, 2026-10-31)
+
+A VST3 or CLAP editor gesture is one journal step per parameter, drained from a per-parameter queue by the 100 ms GUI poll.
+
+- **The queue is bounded.** It holds 32 marks, so 16 complete gestures on one parameter between two polls keep a step each. Marks
+  after that are dropped, not waited for: those gestures merge into one step and the plug-in's last value still arrives.
+- **A change in the same poll as a host edit.** A gesture still in the queue when a knob or an undo moves the model lands after
+  that edit, though the plug-in made it up to 100 ms before.
+- **One step per parameter.** An XY pad reporting two parameters is two steps; the journal has no group for them.
+- **Only reported changes.** Changes a plug-in reports with no gesture keep one step per polled change, as before; a change
+  it does not report as a parameter (its own preset browser's internal state) is not in the history.
+- **A plug-in that never ends a gesture** merges its later changes into that step until its next begin.
+- **The model's step applies.** A CLAP model rounds to 1 % of the range, as it always did, so an undo restores the model's
+  value rather than a finer value the plug-in held.
+- **The Undo History panel's list** still shows command steps only: a gesture is undoable from its buttons and has no row.
+- **`control.undo` after an undone agent edit** reports the newer edit as `unrecorded edit` (with its `step_serial`), the existing
+  label for a journal top the record does not match.
+
+## Update check (Q050-501, 2026-10-30)
+
+- **What is sent, exactly:** when the user has said yes, one bodyless HTTP GET of the configured feed (by default
+  `https://api.github.com/repos/KRUZZZZY/zene-studio/releases?per_page=10`; the `updatecheck/feed` config key) at most
+  once a day and on Help > Check for Updates, with `User-Agent: ZeneStudio/<version> (<kernel type>; <cpu>)`, a fixed
+  `Accept: application/json` and `Accept-Language: en`, the host, and Qt's `Accept-Encoding` and `Connection` transport
+  headers. No account, project, file, setting, locale or instance identifier. The feed's server (GitHub by default) still
+  sees the caller's IP address and the time, as with any web request. A system proxy, if set, is used.
+- **Installation stays manual.** Zene never downloads or installs anything: the notice's button opens the release's page in
+  the browser. Automatic download and installation are a later unit and need signed installers first.
+- **While the setting is off, or the question is unanswered, no request is made**, and Help > Check for Updates asks first.
+- **Hidden where something else updates the program:** a packager's `-DZENE_UPDATE_CHECK=OFF` compiles the checker, its
+  commands and its menu entry out; a Flatpak or Snap copy is recognised at run time (`/.flatpak-info`, `FLATPAK_ID`, `SNAP`)
+  and registers none of them. A distribution package that does not set the option is **not** detected, and would offer the
+  question like any other build.
+- Only https feeds and pages are followed (plain http to a loopback address exists for the tests); redirects never go from
+  https to http. Certificates are checked by Qt's normal TLS stack; the answer is not signed, so a compromised feed could
+  announce a release that does not exist and link to any https page. Nothing runs from it: its text is shown as plain text.
+- The default feed has **not been exercised by a test**: every test uses a loopback fixture and nothing leaves the machine.
+  If the repository is private or has no releases, the check reports a failure (HTTP 404) or "up to date".
+  GitHub's unauthenticated rate limit (a shared limit per IP address) can answer 403 or 429; that is a failed check and one
+  quiet line, and the next check is a day later.
+- A failed automatic check is not retried until the next day: the time of the request is stored whatever came of it.
+- The check's answer (`app.update_check_get`'s `result`, what `window.update_download_page` opens) lasts for the session.
+- The first-run question is asked once, whatever comes of it: quitting with it open leaves checks off and it does not come
+  back. Settings and Help > Check for Updates remain.
+- Answering in Settings or in the question is an undo step like any `app.update_check_set` (it can be undone with Edit > Undo).
+- The feed's version tags must be SemVer (`v1.2.3`, `1.2.3-rc.1`); a release tagged otherwise is passed over.
+
+## The Rune link's control-surface gaps (Q050-521, 2026-11-28)
+
+`transport.loop_get` / `transport.loop_set`, `clip.get_state`, `clip.rename`, `clip.move`'s `track` and the solo
+fields (`muted_by_solo`, `muted_own`) are in (`docs/050-features/Q050-521.md`). What they leave out:
+
+- **Fractional tempo: NOT DONE.** The tempo is an integer wherever it is stored or followed, so a front end cannot
+  set 120.5 BPM by any route, and the surface refuses one (`invalid_args`) rather than round it. Measured cost of
+  doing it, every place it touches:
+  - the model: `Song::m_tempoModel` is an `IntModel` (`include/Song.h:859`, mapped as `int` at `:87`) and
+    `Song::getTempo()` returns `bpm_t` = `std::uint16_t` (`include/Song.h:401`, `include/LmmsTypes.h:45`);
+    `MinTempo`/`DefaultTempo`/`MaxTempo` are `bpm_t` (`include/Song.h:78-80`). A `FloatModel` (or a second,
+    fractional model) is needed, with its step, its knob/spin box and its journal checkpoint;
+  - the readers: 72 `getTempo()` call sites in 48 files (`grep -rn 'getTempo()' src plugins include`), 36 uses of
+    `bpm_t`, and the `tempoChanged(bpm_t)` signal's emit and connect sites. They include
+    `Song::setTempo()` (`src/core/Song.cpp:378`: `NotePlayHandle::resize(bpm_t)` and its `m_origTempo`,
+    `VstSyncController::setTempo`), `Engine::updateFramesPerTick()` (`src/core/Engine.cpp:152`, which divides by the
+    integer tempo - the frames-per-tick scalar itself is already a `float`), tempo-synced knobs
+    (`TempoSyncKnobModel::calculateTempoSyncTime(bpm_t)`), `TimePos::ticksToMilliseconds(…, bpm_t)`, the MIDI
+    exporter and the VST/VST3/CLAP/Carla hosts' transport (those plug-in APIs already take a `double`);
+  - the file format: the song's `bpm` attribute is written and read by `IntModel::saveSettings/loadSettings`
+    (`src/core/Song.cpp:2555`, `:2158`); a fractional tempo needs a new attribute beside it (an older build reading
+    `bpm` must keep working), a `DataFile` upgrade rule, and the tempo automation clip on the model, whose values an
+    `IntModel` quantises to whole BPM;
+  - the tempo map: `TempoMapEvent::tempo` is an `int` (`include/TempoMap.h:90`), saved as the integer `bpm`
+    attribute (`src/core/TempoMap.cpp:352`), `tempoAtTick()` returns an `int`, and the playback follower applies
+    that rounded value (`Song::followTempoMap`, `src/core/Song.cpp:1550`, into
+    `Engine::updateFramesPerTickForTempo(int)`). A ramp's exact tempo exists (`TempoMap::exactTempoAtTick`) but is
+    used only for seconds (`secondsAtTick`), so inside a ramp playback steps at whole BPM. **The tempo map is
+    therefore not a route to a fractional tempo either**; `transport.tempo_map_add` takes an integer `bpm`.
+  - the surface: `transport.set_tempo`'s and `transport.tempo_map_add`'s `bpm` are integer properties; both would
+    gain a number form, with `transport.get_state`'s `tempo` kept an integer for existing clients.
+  Estimate: an L unit on its own (model + format + map + every reader + a render-length test at 120.5 BPM).
+- **`clip.move` to another track** keeps the clip's id, but the clip OBJECT is new (its state restored into a clip
+  the destination built - the song editor's own paste path): a take-group or comp-lane tag is cleared, as a paste
+  clears it, and ripple and following automation are not applied (both are moves along one track). A locked
+  destination track, and a locked clip the overlap mode would trim on it, refuse the move before anything is written.
+- **Solo** is exclusive in this engine (soloing a track un-solos the one before), so "several soloed tracks" means
+  a solo moved from one track to another; `mutedBeforeSolo` is kept across that move. A mute set during a solo on
+  a governed track is replaced by `mutedBeforeSolo` when the solo ends - the engine's behaviour, which
+  `muted_own` reports truthfully.
+- `clip.set_gain` still refuses MIDI clips ("audio clips only in this release").
+## Change reports on structural clip edits (Q050-520, 2026-11-28)
+
+Replies and `project_changed` events of the clip, range and undo/redo commands now carry a `changes` object
+naming every clip created, removed or modified, with the new state of each (`docs/CLIP-CHANGE-REPORT.md`).
+What it does not do:
+
+- **Clips only.** `changes` describes arrangement clips (position, length, start offset, track) and, when the
+  track set changes, track ids. Notes, fades, gains, automation points and plug-in state are not reported; a
+  crossfade overlap that only writes fades names no clip.
+- **Dry runs report nothing.** A `dry_run: true` preview carries no `changes` field: it changed nothing, and the
+  engine does not simulate the overlap/ripple rules to say what it would change.
+- **Large edits in events.** An event is bounded at 16 KiB: past about 360 modified clips the states are dropped
+  (`states_omitted`), past about 1,400 the ids too (`changes_omitted` with counts), and the client rereads. The
+  reply is never trimmed.
+- **Commands outside the declared set** (e.g. `vca.edit_*`, `track.remove`, `project.open`) answer as before;
+  a client still rereads after them.
+- **Redo of `track.add` re-creates the track under a NEW id** (seen while building this; not changed here): the
+  clip steps recorded on the old track then have nothing to apply to, so the redos after it are consumed with no
+  effect (`"redone": true` with empty `changes`, then the redo stack is empty). Reproduction:
+  `track.add`, `clip.add` x2 on it, `control.undo` x3, then `control.redo` x3.
+
+## The waveform lane: sample.peaks / sample.read / sample.release (Q050-523, 2026-11-28)
+
+Ranged peaks and sample reads with binary transport (`docs/WAVEFORM-LANE.md`). What stays open:
+
+- **No interface uses them yet.** They are for the Rune front end and agents; the Qt clip view and sample
+  editor still draw from their own thumbnail cache (`src/gui/SampleThumbnail.cpp`), and the pyramid cache is
+  not shared with `browser.peaks`'s cache.
+- **By path, only what libsndfile reads.** A file the engine decodes with another decoder (DrumSynth `.ds`, or
+  Ogg Vorbis where libsndfile lacks it) is refused by path; load it into a clip and ask by clip. A file of more
+  than two channels contributes its first two (the engine's own rule).
+- **No push lane.** While a wide range's pyramid is building the reply is `status: "building"` with a task id and
+  `retry_ms`; the caller polls (or draws a narrower range, which is always answered). There is no deferred
+  "answer when built" reply and no event when the build ends beyond `task.list`.
+- **Warped clips** get their source frames and `warped: true`, not a timeline mapping: the caller reads
+  `warp.list` and maps the buckets itself.
+- **float32 only.** There is no int16 peak format; a 2048-bucket stereo answer is 32 KiB (43 KiB as base64).
+- **Pyramid answers by path read their bucket edges from the file** (at most 255 frames a side per bucket,
+  one seek each); the clip path reads them from memory. The path case was checked for correctness but not
+  timed separately.
+- **Handle files outlive a crash.** They are removed by `sample.release`, by the store's bound (32 files,
+  128 MiB) and when the instance quits; an instance that crashes leaves its `zene-waveform-*` directory in
+  `TMPDIR`, and nothing sweeps it at the next start.
+- **A failed pyramid build is remembered** for that file version (path, modification time, size) for the rest
+  of the session, so a file repaired in place with the same time and size stays refused until the instance
+  restarts.

@@ -26,6 +26,7 @@
 #include "RetroAudioCapture.h"
 
 #include <algorithm>
+#include <atomic>
 
 #include <QElapsedTimer>
 #include <QSaveFile>
@@ -89,13 +90,18 @@ constexpr std::uint32_t generationOfTag(std::uint64_t tag)
 //! is still live through the read - so retry, and let the caller refuse a read
 //! that never settles rather than pair copied old-rate frames with a rate they
 //! were not recorded at.
+//!
+//! \a overwritten receives the ring's overwrite count for the same copy the
+//! frames come from, so the take's count and its frames are one observation
+//! (Luna cluster new-p14-242).
 bool copyTagValidated(const std::atomic<std::uint64_t>& rateTag, RetroAudioRing& ring,
-	std::vector<SampleFrame>& dst, std::size_t& copied, std::uint64_t& tag)
+	std::vector<SampleFrame>& dst, std::size_t& copied, std::uint64_t& tag,
+	std::uint64_t& overwritten)
 {
 	for (int attempt = 0; attempt < RateTagValidationAttempts; ++attempt)
 	{
 		tag = rateTag.load(std::memory_order_acquire);
-		copied = ring.copyOut(dst.data(), dst.size());
+		copied = ring.copyOut(dst.data(), dst.size(), &overwritten);
 		if (rateTag.load(std::memory_order_acquire) == tag)
 		{
 			return true;
@@ -205,13 +211,15 @@ RetroAudioCapture::Window RetroAudioCapture::takeWindow() const
 		// Bounded spin: the producer acknowledges inside its next push().
 	}
 	window.quiesced = ring.writerIdle();
-	// Inside the handshake, so the count is the one that went with these frames:
-	// a capture keeps running while the take is written, and a count read after
-	// the write also counts frames this window never contained (Luna cluster 4901).
-	window.overwritten = static_cast<std::size_t>(ring.overwrittenCount());
 	std::size_t copied = 0;
 	std::uint64_t tag = 0;
-	const bool validated = copyTagValidated(m_rateTag, ring, window.frames, copied, tag);
+	std::uint64_t overwritten = 0;
+	const bool validated = copyTagValidated(m_rateTag, ring, window.frames, copied, tag, overwritten);
+	// The count belongs to the copy the frames come from: a capture keeps
+	// running while the take is written, and a period that published between a
+	// separate count read and the copy would be counted for frames this window
+	// never contained (Luna clusters 4901, new-p14-242).
+	window.overwritten = static_cast<std::size_t>(overwritten);
 	ring.endSnapshot();
 	if (!validated)
 	{
@@ -266,6 +274,26 @@ QString takeRequestProblem(const QString& filePath, std::size_t frames, int samp
 	return QString();
 }
 
+#ifdef LMMS_TESTING
+std::atomic<bool> s_failNextTakeFinish{false};
+std::atomic<bool> s_failNextTakeMove{false};
+#endif
+
+//! Flush and close \a sf; the libsndfile error code of the first step that failed, else
+//! SF_ERR_NO_ERROR. sf_write_sync() returns nothing, so a failed header rewrite or flush is read
+//! back from sf_error() before the close.
+int finishEncoding(SNDFILE* sf)
+{
+	sf_write_sync(sf);
+	const int syncError = sf_error(sf);
+	const int closeError = sf_close(sf);
+	int finishError = syncError != SF_ERR_NO_ERROR ? syncError : closeError;
+#ifdef LMMS_TESTING
+	if (s_failNextTakeFinish.exchange(false, std::memory_order_acq_rel)) { finishError = SF_ERR_SYSTEM; }
+#endif
+	return finishError;
+}
+
 //! The write itself: clamp, encode, flush, close, and report what libsndfile
 //! accepted (measured, never assumed).
 bool writeWindow(const QString& filePath, const std::vector<SampleFrame>& window,
@@ -311,8 +339,7 @@ bool writeWindow(const QString& filePath, const std::vector<SampleFrame>& window
 
 	const auto written = sf_writef_float(sf, interleaved.data(),
 		static_cast<sf_count_t>(window.size()));
-	sf_write_sync(sf);
-	sf_close(sf);
+	const int finishError = finishEncoding(sf);
 
 	if (written < 0 || static_cast<std::size_t>(written) != window.size())
 	{
@@ -320,6 +347,26 @@ bool writeWindow(const QString& filePath, const std::vector<SampleFrame>& window
 			.arg(written).arg(window.size()).arg(filePath);
 		return false;
 	}
+	// Every frame was accepted, but a take whose flush or close failed may be
+	// truncated or carry a stale header: refused before commit(), so the
+	// destination keeps what it held (QSaveFile discards the temporary).
+	if (finishError != SF_ERR_NO_ERROR)
+	{
+		*error = QStringLiteral("could not finish writing %1: %2")
+			.arg(filePath, QString::fromUtf8(sf_error_number(finishError)));
+		return false;
+	}
+#ifdef LMMS_TESTING
+	// Test hook (cluster 5276): the final move is refused before it happens, the
+	// way a filesystem that will not replace the destination refuses it. Nothing
+	// has touched the destination by now, so it must still hold the old take.
+	if (s_failNextTakeMove.exchange(false, std::memory_order_acq_rel))
+	{
+		*error = QStringLiteral("could not commit the written take to %1: %2")
+			.arg(filePath, QStringLiteral("the move was refused"));
+		return false;
+	}
+#endif
 	if (!output.commit())
 	{
 		*error = QStringLiteral("could not commit the written take to %1: %2")
@@ -331,6 +378,20 @@ bool writeWindow(const QString& filePath, const std::vector<SampleFrame>& window
 }
 
 } // namespace
+
+
+#ifdef LMMS_TESTING
+void retroaudiotesting::failNextTakeFinish() noexcept
+{
+	s_failNextTakeFinish.store(true, std::memory_order_release);
+}
+
+
+void retroaudiotesting::failNextTakeMove() noexcept
+{
+	s_failNextTakeMove.store(true, std::memory_order_release);
+}
+#endif
 
 
 bool writeRetroAudioTake(const QString& filePath, const std::vector<SampleFrame>& window,

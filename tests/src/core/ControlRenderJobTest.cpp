@@ -31,6 +31,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QSaveFile>
 #include <QTemporaryDir>
 #include <QThread>
 
@@ -134,9 +135,11 @@ int fakeRender(int argc, char** argv)
 	const QString pidPath = qEnvironmentVariable("ZENE_FAKE_RENDER_PID_PATH");
 	if (!pidPath.isEmpty())
 	{
-		QFile pidFile(pidPath);
+		// The test reads the file as soon as it exists, so it appears with the number already in it.
+		QSaveFile pidFile(pidPath);
 		if (!pidFile.open(QIODevice::WriteOnly)) { return 6; }
 		pidFile.write(QByteArray::number(QCoreApplication::applicationPid()));
+		if (!pidFile.commit()) { return 6; }
 	}
 	const int delay = qEnvironmentVariableIntValue("ZENE_FAKE_RENDER_DELAY_MS");
 	if (delay > 0) { QThread::msleep(static_cast<unsigned long>(delay)); }
