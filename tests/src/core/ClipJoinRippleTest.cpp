@@ -33,6 +33,8 @@
 #include <limits>
 
 #include "ArrangementEdits.h"
+#include "ControlAutomationSupport.h"
+#include "ControlDeviceSupport.h"
 #include "ControlRegistry.h"
 #include "ControlVocabulary.h"
 #include "ControllerConnection.h"
@@ -93,6 +95,9 @@ private:
 private slots:
 	void initTestCase()
 	{
+		#ifdef LMMS_TEST_PLUGIN_DIR
+		qputenv("LMMS_PLUGIN_DIR", LMMS_TEST_PLUGIN_DIR);  // the build's tripleoscillator, for the track-form parameter below
+#endif
 		Engine::init(true);
 		ControlRegistry::setReady(true);
 	}
@@ -440,6 +445,62 @@ private slots:
 		QVERIFY(run(QStringLiteral("controller.unmap"), {{QStringLiteral("target"), name}}).ok);
 		QVERIFY(m_track->volumeModel()->controllerConnection() == nullptr);
 		QCOMPARE(run(QStringLiteral("controller.unmap"), {{QStringLiteral("target"), name}}).errorKind, ControlErrorKind::NotFound);
+	}
+
+	//! Both address forms at once: 'target' must not be silently dropped next to track + parameter.
+	void mappingWithBothAddressFormsIsRefused()
+	{
+		QVERIFY(m_track->loadInstrument(QStringLiteral("tripleoscillator")) != nullptr);
+		const QString track = control::trackIdOf(m_track);
+		const QJsonArray parameters = run(QStringLiteral("automation.get_state"), {{QStringLiteral("track"), track}}).result
+			.value(QStringLiteral("tracks")).toArray().first().toObject().value(QStringLiteral("parameters")).toArray();
+		QVERIFY(!parameters.isEmpty());
+		const QString parameter = parameters.first().toObject().value(QStringLiteral("id")).toString();
+		ControlTarget resolved;
+		control::AutomationParameter found;
+		ControlResult resolveError;
+		QVERIFY2(control::resolveAutomationParameter({{QStringLiteral("track"), track}, {QStringLiteral("parameter"), parameter}},
+			&resolved, &found, &resolveError), qPrintable(resolveError.errorMessage));
+		AutomatableModel* parameterModel = found.model;
+		const QString volume = m_track->volumeModel()->fullDisplayName();
+		const int depth = run(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt();
+
+		// The track form names an instrument parameter; 'target' names the track volume. Before the
+		// fix this mapped the instrument parameter and dropped 'target' without a word.
+		const ControlResult both = run(QStringLiteral("controller.map"), {{QStringLiteral("track"), track},
+			{QStringLiteral("parameter"), parameter}, {QStringLiteral("target"), volume},
+			{QStringLiteral("channel"), 2}, {QStringLiteral("controller"), 7}});
+		QVERIFY(!both.ok);
+		QCOMPARE(both.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY2(both.errorMessage.contains(QStringLiteral("target")) && both.errorMessage.contains(QStringLiteral("track")),
+			qPrintable(both.errorMessage));
+		QVERIFY(m_track->volumeModel()->controllerConnection() == nullptr);
+		QCOMPARE(run(QStringLiteral("controller.surface_state")).result.value(QStringLiteral("controls")).toArray().size(), 0);
+
+		// A 'target' that names nothing is refused too, not ignored next to a valid track form.
+		const ControlResult bogus = run(QStringLiteral("controller.map"), {{QStringLiteral("track"), track},
+			{QStringLiteral("parameter"), parameter}, {QStringLiteral("target"), QStringLiteral("no such parameter")},
+			{QStringLiteral("controller"), 7}});
+		QCOMPARE(bogus.errorKind, ControlErrorKind::InvalidArgs);
+
+		// controller.unmap shares the addressing, so it refuses the pair the same way.
+		QCOMPARE(run(QStringLiteral("controller.unmap"), {{QStringLiteral("track"), track},
+			{QStringLiteral("parameter"), parameter}, {QStringLiteral("target"), volume}}).errorKind,
+			ControlErrorKind::InvalidArgs);
+		QCOMPARE(run(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt(), depth);
+
+		// Each form alone still maps, exactly as before.
+		QVERIFY2(run(QStringLiteral("controller.map"), {{QStringLiteral("track"), track},
+			{QStringLiteral("parameter"), parameter}, {QStringLiteral("controller"), 9}}).ok, "track + parameter alone");
+		QCOMPARE(run(QStringLiteral("controller.surface_state")).result.value(QStringLiteral("controls")).toArray().size(), 1);
+		QVERIFY(parameterModel->controllerConnection() != nullptr);
+		QVERIFY2(run(QStringLiteral("controller.unmap"), {{QStringLiteral("track"), track},
+			{QStringLiteral("parameter"), parameter}}).ok, "track + parameter unmaps alone");
+		QVERIFY(parameterModel->controllerConnection() == nullptr);
+		QVERIFY2(run(QStringLiteral("controller.map"), {{QStringLiteral("target"), volume},
+			{QStringLiteral("controller"), 11}}).ok, "'target' alone");
+		QVERIFY(m_track->volumeModel()->controllerConnection() != nullptr);
+		QVERIFY(run(QStringLiteral("controller.unmap"), {{QStringLiteral("target"), volume}}).ok);
 	}
 };
 
