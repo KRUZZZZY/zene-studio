@@ -2283,6 +2283,11 @@ list(APPEND LMMS_TESTS src/core/PitchTrackGateTest.cpp)
 # counter, so a group number that outlives the clip that owned it can never be handed to a new
 # group. Its own target because StableTrackIdsTest.cpp is at Gate 7's 500-code-line limit.
 list(APPEND LMMS_TESTS src/core/TakeGroupIdReservationTest.cpp)
+# cluster new-p23-182: a note element carrying a negative or unparseable stored id keeps its
+# constructor id on the document-load path, and that kept id is counted (Note.cpp:712-713) so
+# the project counter can never hand it out again. Its own target because StableTrackIdsTest.cpp
+# is at Gate 7's 500-code-line limit (the same reason TakeGroupIdReservationTest.cpp is separate).
+list(APPEND LMMS_TESTS src/core/NegativeNoteIdTest.cpp)
 
 # Offline stem separation tests (on by default, owner decision 14; see doc/STEM-SPLIT.md).
 IF(LMMS_HAVE_STEM_SPLIT)
