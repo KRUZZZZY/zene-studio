@@ -549,6 +549,11 @@ void TrackContainerView::clearAllTracks()
 		delete tv;
 		delete t;
 	}
+	// Like removeAllTrackViews(): the deleted views may have left pinned rows in the
+	// strip and zero-height placeholders in the scrolling list, keyed by the dead
+	// view pointers. Syncing with the now-empty list drops those placeholders and
+	// hides the empty strip, instead of leaving them for the next realignTracks().
+	m_pinStrip->sync( m_trackViews, m_scrollLayout );
 }
 
 
