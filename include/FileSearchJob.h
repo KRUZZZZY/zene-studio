@@ -77,11 +77,11 @@ signals:
 	//! Emitted when the search job has found a matching path.
 	void foundMatch(quint64 generation, const QString& path);
 
-	//! Emitted when the search job has started searching.
-	void started();
+	//! Emitted when the search job has started searching, tagged with its @p generation.
+	void started(quint64 generation);
 
-	//! Emitted when the search job has finished searching.
-	void finished();
+	//! Emitted when the search job has finished searching, tagged with its @p generation.
+	void finished(quint64 generation);
 
 private:
 	void runSearch(Task task, quint64 generation);
