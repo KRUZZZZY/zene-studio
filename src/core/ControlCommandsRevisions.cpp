@@ -307,6 +307,16 @@ void registerRevisionsList(ControlRegistry& registry)
 	registry.registerCommand(cmd);
 }
 
+//! How a failed `readRevisionBytes` is typed (cluster new-p18-3, round 2): an
+//! artefact that is simply not there (unresolvable id, absent file, unreadable
+//! git commit) is NotFound; an artefact that IS there but could not be read or
+//! restored from (over the cap, not a regular file, open/read failure) is
+//! Refused. \a artefactPresent comes from `readRevisionBytes` itself.
+ControlErrorKind revisionReadFailureKind(bool artefactPresent)
+{
+	return artefactPresent ? ControlErrorKind::Refused : ControlErrorKind::NotFound;
+}
+
 // ---------------------------------------------------------------------------
 // revisions.compare
 // ---------------------------------------------------------------------------
@@ -353,14 +363,18 @@ void registerRevisionsCompare(ControlRegistry& registry)
 		QByteArray rightBytes;
 		RevisionEntry left;
 		RevisionEntry right;
-		if (!readRevisionBytes(target, recoveryFile, leftId, &leftBytes, &left, &error))
+		bool leftPresent = false;
+		if (!readRevisionBytes(target, recoveryFile, leftId, &leftBytes, &left, &error,
+			&leftPresent))
 		{
-			return ControlResult::failure(ControlErrorKind::NotFound,
+			return ControlResult::failure(revisionReadFailureKind(leftPresent),
 				QStringLiteral("'a' could not be read: %1").arg(error));
 		}
-		if (!readRevisionBytes(target, recoveryFile, rightId, &rightBytes, &right, &error))
+		bool rightPresent = false;
+		if (!readRevisionBytes(target, recoveryFile, rightId, &rightBytes, &right, &error,
+			&rightPresent))
 		{
-			return ControlResult::failure(ControlErrorKind::NotFound,
+			return ControlResult::failure(revisionReadFailureKind(rightPresent),
 				QStringLiteral("'b' could not be read: %1").arg(error));
 		}
 
@@ -588,12 +602,15 @@ void registerRevisionsRestore(ControlRegistry& registry)
 
 		// Read the revision FIRST: an unknown id, a vanished artefact or one over
 		// the cap must refuse before the undo step is recorded and before
-		// anything is written.
+		// anything is written. Typed by presence (cluster new-p18-3, round 2):
+		// absent is NotFound, present-but-unreadable is Refused.
 		QByteArray bytes;
 		RevisionEntry entry;
-		if (!readRevisionBytes(target, recoveryFile, id, &bytes, &entry, &error))
+		bool artefactPresent = false;
+		if (!readRevisionBytes(target, recoveryFile, id, &bytes, &entry, &error,
+			&artefactPresent))
 		{
-			return ControlResult::failure(ControlErrorKind::NotFound,
+			return ControlResult::failure(revisionReadFailureKind(artefactPresent),
 				QStringLiteral("revisions.restore: %1").arg(error));
 		}
 

@@ -286,6 +286,17 @@ private slots:
 	//! which takes the policy's own restore.
 	void anEmptyRevisionIsRefusedAndTheLiveProjectKept();
 
+	//! Cluster new-p18-3 (port, round 2): `revisions.restore`'s pre-read maps
+	//! every `readRevisionBytes` failure to NotFound, including an artefact
+	//! that IS there but over the cap (backup or rev0) or not a regular file
+	//! (a directory at the .bak path). Those are Refused, and the live file
+	//! is left unchanged; ids naming nothing (rev9, a gone autosave_prev)
+	//! stay NotFound.
+	void anOverCapBackupRestoreIsRefusedNotNotFound();
+	void anOverCapRev0RestoreIsRefusedNotNotFound();
+	void aBackupThatIsADirectoryRestoreIsRefusedNotNotFound();
+	void aMissingRevisionRestoreIsStillNotFound();
+
 	//! The git half, against a REAL repository with two commits of the project:
 	//! the commits are listed with their own times, and the BYTES of one commit
 	//! are what the timeline restores.
