@@ -86,7 +86,7 @@ mod record_model;
 mod record_ui;
 mod roll;
 mod roll_edit;
-// The play head is driven by the engine link (unix sockets only until Q050-524).
+// The play head is driven by the engine link (a unix socket, or a named pipe on Windows).
 #[cfg_attr(not(unix), allow(dead_code))]
 mod playhead;
 mod shell_ui;
@@ -121,9 +121,17 @@ mod ctl_lane;
 mod step_input;
 // W14 (wave 4): the piano roll's tools, single-note audition and key markers.
 mod key_marks;
+mod roll_classic;
+#[cfg(test)]
+mod roll_classic_tests;
+#[cfg(all(test, unix))]
+mod real_roll_classic_tests;
+#[cfg(all(test, unix))]
+mod real_a11y_canvas_tests;
 mod roll_tools;
 mod roll_tools_ui;
 mod w14_tools;
+mod w18_tools;
 mod follow_ui;
 mod perform;
 // W10: the shell (manual, help, views, floating panels, clock, track manager, indicators).
@@ -180,43 +188,24 @@ mod real_w10_tests;
 #[cfg(all(test, unix))]
 mod real_w10_lib_tests;
 mod ui;
-#[cfg(unix)]
 mod zene;
-#[cfg(unix)]
 mod zene_arrange;
-#[cfg(unix)]
 mod zene_audition;
-#[cfg(unix)]
 mod zene_desk;
-#[cfg(unix)]
 mod zene_proj;
-#[cfg(unix)]
 mod zene_file;
-#[cfg(unix)]
 mod zene_history;
-#[cfg(unix)]
 mod zene_journal;
-#[cfg(unix)]
 mod zene_library;
-#[cfg(unix)]
 mod zene_plugins;
-#[cfg(unix)]
 mod zene_recovery;
-#[cfg(unix)]
 mod zene_record;
-#[cfg(unix)]
 mod zene_surface;
-#[cfg(unix)]
 mod zene_sync;
-#[cfg(unix)]
 mod zene_telemetry;
-#[cfg(unix)]
 mod zene_tools;
-#[cfg(unix)]
 mod zene_transport;
-#[cfg(unix)]
 mod zene_view;
-#[cfg(unix)]
 mod zene_wave;
 // W12 (wave 3): the Studio tab, its actions, the accessibility check and the announcements.
 mod audit;
@@ -319,6 +308,11 @@ mod prefs_tests;
 #[cfg(all(test, unix))]
 mod real_prefs_tests;
 // W7: recording, takes and audio editing.
+mod bus_menu;
+mod ctl_rack;
+mod knobs;
+mod pattern_devices;
+mod track_window;
 mod audio_view;
 mod rec_extras;
 mod takes_view;
@@ -354,6 +348,10 @@ mod real_arrange_w8_tests;
 #[cfg(all(test, unix))]
 mod real_mixer_w8_tests;
 #[cfg(all(test, unix))]
+mod w17_tests;
+#[cfg(all(test, unix))]
+mod real_w17_tests;
+#[cfg(all(test, unix))]
 mod devices_w9_tests;
 #[cfg(all(test, unix))]
 mod real_devices_w9_tests;
@@ -379,6 +377,10 @@ mod roll_tools_tests;
 mod real_roll_tools_tests;
 #[cfg(all(test, unix))]
 mod w14_tools_tests;
+#[cfg(all(test, unix))]
+mod w18_tools_tests;
+#[cfg(all(test, unix))]
+mod real_w18_tools_tests;
 #[cfg(all(test, unix))]
 mod real_w14_tools_tests;
 #[cfg(all(test, unix))]
@@ -406,7 +408,6 @@ fn arg(args: &[String], name: &str) -> Option<String> {
 ///   untouched) and `--engine-log-dir DIR` for the protocol log and the engine's output.
 ///
 /// Whatever happens, the window opens; the engine chip and the status line say what happened.
-#[cfg(unix)]
 fn engine_session(args: &[String]) -> Option<zene_link::Session> {
     use zene_link::{EngineSpec, SessionOptions};
     let socket = arg(args, "--engine");
@@ -440,7 +441,6 @@ fn engine_session(args: &[String]) -> Option<zene_link::Session> {
     })
 }
 
-#[cfg(unix)]
 fn engine_app(args: &[String]) -> Option<App> {
     use engine::Engine;
     let mut engine = zene::ZeneEngine::start(engine_session(args)?);
@@ -467,7 +467,6 @@ fn engine_app(args: &[String]) -> Option<App> {
 /// duration, non-silent 100 ms windows) and prints it as JSON. This is the developer's evidence that
 /// what the transport plays is not silence; it never plays anything and is never an audible check.
 /// Exit 0 when rendered and measured, 1 otherwise.
-#[cfg(unix)]
 fn render_check_cli(args: &[String]) -> Option<i32> {
     let out = arg(args, "--render-check")?;
     let mut s = engine_session(args).or_else(|| {
@@ -495,22 +494,6 @@ fn render_check_cli(args: &[String]) -> Option<i32> {
     };
     let _ = s.stop_if_clean();
     Some(code)
-}
-
-#[cfg(not(unix))]
-fn render_check_cli(args: &[String]) -> Option<i32> {
-    arg(args, "--render-check").map(|_| {
-        eprintln!("zene-rune: --render-check needs the unix-socket engine link; Windows is Q050-524");
-        1
-    })
-}
-
-#[cfg(not(unix))]
-fn engine_app(args: &[String]) -> Option<App> {
-    if let Some(path) = arg(args, "--engine").or_else(|| arg(args, "--engine-bin")) {
-        eprintln!("zene-rune: {path}: the engine link on Windows needs the named-pipe transport (Q050-524); showing the demo");
-    }
-    None
 }
 
 fn init() -> App {
@@ -843,7 +826,7 @@ thread_local! {
 
 /// Focused controls whose arrow keys move within their group (tabs, radio chips and choices,
 /// menu items): there the arrows are the group's, never the Edit menu's nudge or transpose.
-const ARROW_GROUPS: &[&str] = &["tab-", "chip-", "root-", "tag-", "record-mon-", "color-", "render-format-", "render-range-", "render-preset-", "mi-", "pal-"];
+const ARROW_GROUPS: &[&str] = &["tab-", "chip-", "root-", "tag-", "record-mon-", "color-", "render-format-", "render-range-", "render-preset-", "mi-", "pal-", "knob:"];
 
 pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     // W6: the Space a Return was sent on as reached the app: no control took it; it never plays.

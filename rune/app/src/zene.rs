@@ -29,7 +29,7 @@
 //!
 //! Units at the view edge: the UI counts 480 ticks a beat, the engine 48; faders are decibels here
 //! and linear gain there; note velocity is 1..127 here and 0..200 (100 the default) there.
-//! Nothing here plays sound: the engine decides its audio device. Unix sockets only (Q050-524).
+//! Nothing here plays sound: the engine decides its audio device.
 
 
 use std::path::PathBuf;
@@ -1304,6 +1304,10 @@ impl Engine for ZeneEngine {
             return Err("the engine is not connected".into());
         }
         self.desk.act(cmd, args, label)
+    }
+
+    fn note_marks(&self, clip: ClipId) -> Option<&std::collections::HashMap<String, zene_link::store::model::NoteMark>> {
+        self.store.note_marks(self.engine_clip(clip)?)
     }
 
     fn tools(&self) -> Option<&crate::tools::ToolsView> {

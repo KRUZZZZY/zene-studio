@@ -16,8 +16,8 @@
 //!   (measured); no socket is opened here and the counters stay 0.
 //! - `control.version`, `control.id_contract`, `dawproject.convention`, `interchange.smf_convention`:
 //!   the shapes, with this fake's own values (the conventions' long notes are left out).
-//! - `project.copy_tracks` is refused as an engine without a clipboard refuses it; `project.paste_tracks`
-//!   as an empty clipboard is. The real engine's paste was never measured (it needs the Qt clipboard).
+//! - `project.copy_tracks` answers a payload and no clipboard, as serve mode does; `project.paste_tracks` with it is
+//!   one undo step, and without it is refused (measured; the tracks' clips are left out here).
 
 use serde_json::{Value, json};
 
@@ -27,6 +27,8 @@ use super::project::{FProject, Reply};
 pub struct FMore {
     /// (name, scene, columns).
     pub subscenes: Vec<(String, i64, Vec<i64>)>,
+    /// The tracks `project.copy_tracks` put on the engine's clipboard.
+    pub copied: Vec<super::project::FTrack>,
     named: i64,
     pub audio: Option<Value>,
 }
@@ -87,6 +89,27 @@ fn cell(p: &FProject, a: &Value) -> Result<(i64, i64), (&'static str, String)> {
         return Err(bad(format!("slot (track {t}, scene {sc}) is outside the grid ({} tracks x {} scenes); session.set_grid resizes it", g.1, g.0)));
     }
     Ok((t, sc))
+}
+
+/// Stands for the document a real payload holds.
+const PAYLOAD: &str = "AAAATHETRACKS=";
+
+fn copy_tracks(p: &mut FProject, a: &Value) -> Reply {
+    let ids: Vec<&str> = a["tracks"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    let copied: Vec<_> = p.tracks.iter().filter(|t| ids.contains(&t.id.as_str())).cloned().collect();
+    if copied.len() != ids.len() || ids.is_empty() {
+        return Err(("not_found", format!("no such track: {}", ids.join(", "))));
+    }
+    p.w16.more.copied = copied;
+    Ok(json!({"clipboard": false, "copied": ids.len(), "payload": PAYLOAD}))
+}
+
+fn paste_tracks(p: &mut FProject, a: &Value) -> Reply {
+    if a["payload"] != PAYLOAD || p.w16.more.copied.is_empty() {
+        return Err(("not_found", "the clipboard holds no tracks (project.copy_tracks puts them there; its reply's 'payload' works without one)".into()));
+    }
+    let pasted: Vec<String> = p.w16.more.copied.clone().iter().map(|t| p.add_track(&t.kind, &t.name)).collect();
+    Ok(json!({"count": pasted.len(), "created_channels": [], "pasted": pasted}))
 }
 
 fn create(p: &mut FProject, a: &Value) -> Reply {
@@ -178,8 +201,8 @@ pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
         "session.set_playlist" => playlist(p, a),
         "session.record_slot_land" => Err(("refused", "there is no finished take to land (the recorder is idle): session.record_slot records one, and it is finished once its cell has stopped".into())),
         "link.audio_set_enabled" => set_audio(p, a),
-        "project.copy_tracks" => Err(("refused", "this instance has no clipboard".into())),
-        "project.paste_tracks" => Err(("not_found", "the clipboard holds no tracks (project.copy_tracks puts them there)".into())),
+        "project.copy_tracks" => copy_tracks(p, a),
+        "project.paste_tracks" => paste_tracks(p, a),
         "session.clear" => {
             p.w16.more.subscenes.clear();
             let x = &mut p.tools;

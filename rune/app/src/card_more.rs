@@ -38,7 +38,9 @@ pub fn toggle(s: &App, t: &Theme, target: &str, dv: &DeviceView) -> El {
 /// The engine's plug-in name of a device (`dsp.get_state`), once read.
 fn plugin_name(d: &DeskView, target: &str, id: &str) -> Option<String> {
     let v = d.get("dsp.get_state", &json!({"target": target}))?;
-    v["chains"][0]["devices"].as_array()?.iter().find(|x| x["id"] == id)?["plugin"].as_str().map(String::from)
+    let own = v["chains"][0]["devices"].as_array()?.iter().find(|x| x["id"] == id);
+    // W17: or a device of the rack's parallel chains.
+    own.or_else(|| crate::knobs::rack_device(d.get("rack.get_state", &json!({"channel": target}))?, id).map(|x| x.1))?["plugin"].as_str().map(String::from)
 }
 
 fn names(s: &App, t: &Theme, target: &str, dv: &DeviceView, o: &Value) -> El {

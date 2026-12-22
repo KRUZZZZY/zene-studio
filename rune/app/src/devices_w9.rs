@@ -11,7 +11,7 @@ use crate::state::*;
 use crate::theme::Theme;
 
 /// Every view of the Devices panel, in the chooser's order.
-pub const VIEWS: &[(&str, &str)] = &[("device", "Device"), ("control", "Control"), ("instrument", "Instrument"), ("chain", "Chain"), ("rack", "Rack"), ("canvas", "Canvas"), ("drums", "Drums"), ("synth", "Synth"), ("clipfx", "Clip FX")];
+pub const VIEWS: &[(&str, &str)] = &[("device", "Device"), ("control", "Control"), ("track", "Track"), ("instrument", "Instrument"), ("chain", "Chain"), ("rack", "Rack"), ("canvas", "Canvas"), ("drums", "Drums"), ("synth", "Synth"), ("clipfx", "Clip FX")];
 
 fn shown(s: &App) -> &str {
     s.desk.choice("devices-view").unwrap_or("device")
@@ -20,6 +20,7 @@ fn shown(s: &App) -> &str {
 /// The reads of a wave-3 view while it is shown (`None`: not one of these views).
 pub fn wants(s: &App) -> Option<Vec<(String, Value)>> {
     Some(match shown(s) {
+        "track" => crate::track_window::wants(s),
         "chain" => crate::cards_ui::wants(s),
         "rack" => crate::rack_ui::wants(s),
         "canvas" => crate::patcher_ui::wants(s),
@@ -32,6 +33,7 @@ pub fn wants(s: &App) -> Option<Vec<(String, Value)>> {
 
 pub fn view(s: &App, t: &Theme, d: &DeskView, v: &str) -> Option<El> {
     Some(match v {
+        "track" => crate::track_window::view(s, t, d),
         "chain" => crate::cards_ui::view(s, t, d),
         "rack" => crate::rack_ui::view(s, t, d),
         "canvas" => crate::patcher_ui::view(s, t, d),

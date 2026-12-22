@@ -133,7 +133,7 @@ pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
         "selection.list" => json!({"count": x.selections.len(), "selections": x.selections.iter().map(|(n, c)| json!({"name": n, "clips": c})).collect::<Vec<_>>(), "max_entries": 99}),
         "transport.tempo_map_get" => x.tempo_json(),
         "project.settings" if a.as_object().is_none_or(|o| o.is_empty()) => json!({"numerator": x.sig.0, "denominator": x.sig.1, "tempo": p.tempo}),
-        "range.get" => x.range.as_ref().map_or(json!({"active": false}), |(a, b, t)| json!({"active": true, "start": a, "end": b, "tracks": t})),
+        "range.get" => x.range.as_ref().map_or(json!({"active": false}), |(a, b, t)| json!({"active": true, "start": a, "end": b, "tracks": t, "all_tracks": t.len() == p.tracks.len(), "clipboard": p.arr.copied.len()})),
         "arrangement.modes" if a.as_object().is_none_or(|o| o.is_empty()) => modes(p),
         "clip.get_state" => {
             let id = a["clip"].as_str().unwrap_or("");

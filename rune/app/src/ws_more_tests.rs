@@ -118,7 +118,7 @@ fn sub_scenes_the_scene_playlist_cell_gestures_and_clear_are_one_engine_command_
 }
 
 #[test]
-fn another_project_is_switched_to_after_the_unsaved_question_and_the_clipboards_refusal_is_shown() {
+fn another_project_is_switched_to_after_the_unsaved_question_and_tracks_go_through_the_engines_clipboard() {
     let d = std::env::temp_dir().join(format!("zr-w16-more-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
@@ -161,11 +161,16 @@ fn another_project_is_switched_to_after_the_unsaved_question_and_the_clipboards_
     let t = r.rt.state.project.tracks[0].id;
     r.run(Command::SelectTrack(t));
     go(&mut r);
-    press(&mut r, "proj-copy");
-    assert_eq!(last(&r, "project.copy_tracks"), json!({"tracks": [format!("trk-{t}")]}));
-    assert!(name_of(&r, "proj-result").ends_with("the engine refused it: this instance has no clipboard"), "{}", name_of(&r, "proj-result"));
     press(&mut r, "proj-paste");
     assert!(name_of(&r, "proj-result").contains("the clipboard holds no tracks"), "{}", name_of(&r, "proj-result"));
+    press(&mut r, "proj-copy");
+    assert_eq!(last(&r, "project.copy_tracks"), json!({"tracks": [format!("trk-{t}")]}));
+    let n = r.rt.state.project.tracks.len();
+    press(&mut r, "proj-paste");
+    go(&mut r);
+    assert_eq!(r.rt.state.project.tracks.len(), n + 1, "{}", name_of(&r, "proj-result"));
+    let name = r.rt.state.project.tracks[0].name.clone();
+    assert_eq!(r.rt.state.project.tracks.iter().filter(|t| t.name == name).count(), 2);
     let v = crate::a11y_tests::violations(&r.rt, "Workspace > Other Projects");
     assert!(v.is_empty(), "{v:#?}");
     let _ = std::fs::remove_dir_all(&d);

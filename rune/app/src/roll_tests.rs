@@ -412,9 +412,19 @@ mod unix {
         // Another client adds a note and edits one: shown within a few frames.
         r.fe.apply("note.add", json!({"clip": format!("clip-{clip}"), "key": 69, "position": 120, "length": 12})).unwrap();
         r.fe.apply("note.edit", json!({"clip": format!("clip-{clip}"), "edits": [{"note": format!("note-{}", c.id), "velocity": 50}]})).unwrap();
-        r.frames(3);
-        assert!(notes(&r).iter().any(|n| n.pitch == 69), "another client's note shows");
-        assert_eq!(note(&r, 60).vel, crate::zene_view::vel_from_engine(50));
+        // Promptly: in the frame after the link has the events and has nothing left to wait for. Counted
+        // so rather than in frames from the edit: how long the engine takes to answer is the machine's load.
+        let before = (r.link().store.stats.full_resyncs, r.link().store.stats.clip_list_reads, r.fe.count("track.list"));
+        let edited = |r: &mut Rig| r.link().log.lock().unwrap().events.iter().any(|e| e.0 == "note.edit");
+        let t0 = Instant::now();
+        let mut idle = 0;
+        while !(notes(&r).iter().any(|n| n.pitch == 69) && note(&r, 60).vel == crate::zene_view::vel_from_engine(50)) {
+            assert!(idle < 3 && t0.elapsed() < Duration::from_secs(8), "another client's note and velocity show ({idle} idle frames): {:?}", notes(&r));
+            r.frames(1);
+            idle += usize::from(edited(&mut r) && !r.link().busy());
+        }
+        let after = (r.link().store.stats.full_resyncs, r.link().store.stats.clip_list_reads, r.fe.count("track.list"));
+        assert_eq!(after, before, "shown without a resync");
         // A resync keeps the selection on the same note.
         r.fe.overflow();
         r.settle();

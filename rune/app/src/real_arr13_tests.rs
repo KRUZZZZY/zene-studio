@@ -241,23 +241,25 @@ fn real_engine_folder_routing_summary_clips_versions_bus_comp_and_pattern_tracks
     assert_eq!((pat(&r)["track_count"].as_i64(), hat["type"].as_str()), (Some(n0 + 1), Some("sample")));
     // Wave-4 integration, engine 0.4.0-alpha.8846+a483cb4: `track.set_mute` (with `track.get_state`, `track.rename`
     // and `track.set_solo`, the engine says) now reaches a Pattern Editor track, where 0.4.0-alpha.8838 answered
-    // "no track"; the mute is one undo step and `pattern.get_state` shows it. The track's clips and instrument are
-    // still out of reach: `clip.list` on it is refused in the engine's words. Both answers are kept as evidence.
+    // "no track"; the mute is one undo step and `pattern.get_state` shows it. W17: since
+    // `build/zene-w5` `clip.list` answers its clips too (until `zene-w4`: "no track"), the same ones as
+    // `pattern.get_state`. Both answers are kept as evidence.
     let d0 = r.call("control.undo_depth", json!({}))["depth"].as_i64().unwrap();
     let muted = r.c2.call("track.set_mute", json!({"track": hat["track"], "muted": true}), crate::real_w8_rig::T).map_or_else(|e| e.to_string(), |v| format!("answered: {v}"));
     assert!(muted.starts_with("answered: ") && muted.contains("\"muted\":true"), "{muted}");
     assert_eq!(r.call("control.undo_depth", json!({}))["depth"].as_i64().unwrap(), d0 + 1, "muting a Pattern Editor track is one undo step");
     let now = pat(&r)["tracks"].as_array().unwrap().iter().find(|t| t["track"] == hat["track"]).cloned().unwrap_or_default();
     assert_eq!(now["muted"], true, "{now}");
-    let outside = r.c2.call("clip.list", json!({"track": hat["track"]}), crate::real_w8_rig::T).map_or_else(|e| e.to_string(), |v| format!("answered: {v}"));
-    assert!(outside.contains("no track"), "{outside}");
+    let clips = r.call("clip.list", json!({"track": hat["track"]}));
+    let ids = |v: &Value| v["clips"].as_array().unwrap().iter().map(|c| c["clip"].clone()).collect::<Vec<_>>();
+    assert!(!ids(&clips).is_empty() && ids(&clips) == ids(&now), "{clips} against {now}");
     r.settle();
     assert_eq!(press(&mut r, &mut steps, &format!("p13-rm-{}", hat["track"].as_str().unwrap())), 1);
     assert_eq!(pat(&r)["track_count"].as_i64(), Some(n0));
     let d = r.reconcile();
     assert!(d.is_empty(), "{d:#?}");
     r.finish("tracks.mmpz", &json!({"steps": steps, "empty_folder_routing": {"refusal": refusal, "undo_steps": empty_routing, "note": "undo_steps is what this engine did: 0.4.0-alpha.8838 left a step for the refused edit (repro-routing-refusal-step.py), 0.4.0-alpha.8854 leaves none"},
-        "pattern_track_addressed_by_track_command": muted, "pattern_track_clips_by_clip_list": outside}));
+        "pattern_track_addressed_by_track_command": muted, "pattern_track_clips_by_clip_list": clips}));
 }
 
 fn select_clip(r: &mut Rig, clip: &str) {

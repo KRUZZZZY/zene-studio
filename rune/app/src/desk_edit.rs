@@ -70,6 +70,9 @@ fn field_act(key: &str, text: &str) -> Result<(&'static str, Value, &'static str
             ("track.set_delay", json!({"track": arg(1), "delay_ms": v as i64}), "Note Delay")
         }
         "quar" => ("plugin.scan_cache_quarantine_add", json!({"path": name()?, "reason": "quarantined from Rune"}), "Quarantine Plug-in"),
+        // W17: a knob of a track's or a song controller's own rows.
+        "knob" => return crate::knobs::field_act(&parts, text),
+        "ctl-name" => ("songcontroller.rename", json!({"index": parts.get(1).and_then(|i| i.parse::<i64>().ok()), "name": name()?}), "Rename Controller"),
         // W13: the Arrangement views' fields; what is not one of them is W15's typed device or mixer value
         // (`arr13::field_act` falls through to `w15_fields::field_act`, which ends the chain with the refusal).
         _ => return crate::arr13::field_act(&parts, text),
@@ -112,6 +115,7 @@ impl App {
             DeskCmd::Choose { slot, value } => self.desk.choose(&slot, &value),
             DeskCmd::Show(devices) => self.show_tab(if devices { DockTab::Devices } else { DockTab::Routing }),
             DeskCmd::Say(text) => self.status = text,
+            DeskCmd::TrackWindow(id) => self.open_track_window(id),
             DeskCmd::View(v) => {
                 // Shown, never toggled away (a view's menu item always shows it).
                 self.show_dock = true;

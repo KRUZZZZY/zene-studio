@@ -114,9 +114,14 @@ pub mod studio;
 /// W8: note pitch curves, MPE streams and step input.
 #[cfg(unix)]
 mod curves;
+/// W17 (wave 5): track knobs, song controllers, Pattern Editor track edits, bus freeze.
+#[cfg(unix)]
+pub mod w17;
 /// W14 (wave 4): single-note audition and the slice tool.
 #[cfg(unix)]
 pub mod w14;
+#[cfg(unix)]
+mod w18;
 /// W8: visibility sets, spacers, roles, presets, input transform, articulations, section moves, VCA edits.
 #[cfg(unix)]
 mod extras;
@@ -1013,7 +1018,7 @@ mod imp {
                 match st.project.edit(cmd, args)? {
                     // A batch that changed nothing (`note.edit` answered `edited: 0`): as the engine,
                     // no undo step and no event.
-                    Some(r) if super::tools::noop(cmd, &r) || super::studio::noop(cmd, &r) || super::w13_clip::noop(cmd, &r) || super::w15::noop(cmd, &r) || super::w15_mix::noop(cmd, &r) || (cmd == "window.appearance" && st.project.w16.shell.unchanged) => {
+                    Some(r) if super::tools::noop(cmd, &r) || super::studio::noop(cmd, &r) || super::w13_clip::noop(cmd, &r) || super::w15::noop(cmd, &r) || super::w15_mix::noop(cmd, &r) || super::w17::noop(cmd, &r) || (cmd == "window.appearance" && st.project.w16.shell.unchanged) => {
                         st.project.modified = before.modified;
                         Ok(r)
                     }

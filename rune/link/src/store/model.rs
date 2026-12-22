@@ -471,6 +471,24 @@ pub fn parse_clip_states(v: &Value) -> Result<Vec<(String, EClipState)>, String>
     Ok(array(v, "clips", "arrangement.get_state")?.iter().filter_map(parse_clip_state).collect())
 }
 
+/// What `note.list` says of a note beyond its place and loudness, for drawing it (W18).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NoteMark {
+    /// The syllable it is sung with (`note.lyrics`); empty: none.
+    pub lyric: String,
+    pub slide: bool,
+    pub muted: bool,
+}
+
+/// The notes of a `note.list` answer that have a mark, by note id (most clips: none).
+pub fn parse_marks(v: &Value) -> std::collections::HashMap<String, NoteMark> {
+    let on = |x: &Value| *x == true || x.as_i64() == Some(1);
+    v["notes"].as_array().into_iter().flatten().filter_map(|n| {
+        let m = NoteMark { lyric: n["lyric"].as_str().unwrap_or("").to_string(), slide: on(&n["slide"]), muted: on(&n["muted"]) };
+        (m != NoteMark::default()).then(|| Some((n["note"].as_str().or(n["id"].as_str())?.to_string(), m)))?
+    }).collect()
+}
+
 pub fn parse_notes(v: &Value) -> Result<Vec<ENote>, String> {
     let mut out = Vec::new();
     for n in array(v, "notes", "note.list")? {

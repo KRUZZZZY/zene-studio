@@ -227,6 +227,7 @@ pub fn layer(root: El, s: &App, t: &Theme) -> El {
     if let Some(m) = crate::w10_more::tools_menu(s, t) {
         root = root.child(m);
     }
+    root = root.children(crate::bus_menu::layer(s, t));
     if s.w10.whats_this {
         root = root.child(el().key("whats-this").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).hit().cursor(Cursor::Pointer).a11y_hidden()
             .on_drag(|_s: &mut App, d: &mut Drag, tx: &mut Tx| {

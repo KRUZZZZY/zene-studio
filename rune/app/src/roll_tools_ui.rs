@@ -71,6 +71,8 @@ pub fn cursor(s: &App) -> Cursor {
         NoteTool::Erase => Cursor::NotAllowed,
         NoteTool::Audition => Cursor::Pointer,
         NoteTool::Mute => Cursor::ResizeRow,
+        NoteTool::Strum => Cursor::Default,
+        NoteTool::Bend => Cursor::Crosshair,
     }
 }
 
@@ -81,9 +83,9 @@ fn rect(sh: Shape, x: f32, y: f32, w: f32, h: f32, c: rune::Color) -> Shape {
 /// Marked keys' rows, shaded across the grid.
 pub fn shade_marks(s: &App, t: &Theme, mut rows: Shape, w: f32, h: f32) -> Shape {
     for k in &s.rollx.marks.keys {
-        let y = (PITCH_HI - *k) as f32 * NOTE_H - s.pr_scroll_y;
-        if y + NOTE_H >= 0.0 && y <= h {
-            rows = rect(rows, 0.0, y, w, NOTE_H, t.accent.alpha(0.16));
+        let y = (PITCH_HI - *k) as f32 * s.row_h() - s.pr_scroll_y;
+        if y + s.row_h() >= 0.0 && y <= h {
+            rows = rect(rows, 0.0, y, w, s.row_h(), t.accent.alpha(0.16));
         }
     }
     rows
@@ -96,16 +98,16 @@ pub fn overlay(s: &App, t: &Theme, w: f32, h: f32) -> Option<El> {
     if x.stroke.is_empty() && x.painted.is_empty() && x.line.is_none() {
         return None;
     }
-    let row_y = |p: u8| (PITCH_HI - p) as f32 * NOTE_H - s.pr_scroll_y;
+    let row_y = |p: u8| (PITCH_HI - p) as f32 * s.row_h() - s.pr_scroll_y;
     let mut sh = Shape::new();
     let tint = if x.tool == NoteTool::Erase { t.meter_hot } else { t.text_faint };
     for n in s.pr_notes().iter().filter(|n| x.stroke.contains(&n.id)) {
         let (nx, nw) = (s.pr_tick_to_x(n.start as f64), ((n.len as f64 * s.pr_px_per_tick()) as f32).max(4.0));
-        sh = rect(sh, nx, row_y(n.pitch) + 1.0, nw, NOTE_H - 2.0, tint.alpha(0.7));
+        sh = rect(sh, nx, row_y(n.pitch) + 1.0, nw, s.row_h() - 2.0, tint.alpha(0.7));
     }
     let len = s.last_note_len.min(s.grid(false)).max(ENGINE_TICK);
     for (p, start) in &x.painted {
-        sh = rect(sh, s.pr_tick_to_x(*start as f64), row_y(*p) + 1.0, ((len as f64 * s.pr_px_per_tick()) as f32 - 1.0).max(3.0), NOTE_H - 2.0, t.accent.alpha(0.65));
+        sh = rect(sh, s.pr_tick_to_x(*start as f64), row_y(*p) + 1.0, ((len as f64 * s.pr_px_per_tick()) as f32 - 1.0).max(3.0), s.row_h() - 2.0, t.accent.alpha(0.65));
     }
     if let Some([_, y0, x1, y1]) = x.line {
         sh = sh.line([x1, y0.min(y1)], [x1, y0.max(y1).max(y0.min(y1) + 1.0)], 2.0, LineCap::Butt, t.select);
@@ -119,8 +121,8 @@ pub fn note_drag(s: &mut App, d: &mut Drag, tx: &mut Tx, nid: NoteId) -> bool {
         return false;
     }
     let Some(n) = s.pr_notes().iter().find(|n| n.id == nid).copied() else { return true };
-    let (x, y) = (s.pr_tick_to_x(n.start as f64) + d.x, (PITCH_HI - n.pitch) as f32 * NOTE_H - s.pr_scroll_y + 1.0 + d.y);
-    s.tool_stroke(d.phase, x, y, d.cancelled(), tx.mods().alt);
+    let (x, y) = (s.pr_tick_to_x(n.start as f64) + d.x, (PITCH_HI - n.pitch) as f32 * s.row_h() - s.pr_scroll_y + 1.0 + d.y);
+    s.tool_stroke(d.phase, x, y, d.cancelled(), tx.mods());
     tx.instant();
     true
 }
@@ -129,12 +131,12 @@ pub fn note_drag(s: &mut App, d: &mut Drag, tx: &mut Tx, nid: NoteId) -> bool {
 /// opens the key markers on that key; held and marked keys are shown on it.
 pub fn keys(mut keys: El, s: &App, t: &Theme, h: f32) -> El {
     let held = crate::roll_tools::held(s);
-    let key_y = |k: u8| (PITCH_HI - k) as f32 * NOTE_H - s.pr_scroll_y;
-    for k in s.rollx.marks.keys.iter().filter(|k| key_y(**k) + NOTE_H >= 0.0 && key_y(**k) <= h) {
-        keys = keys.child(el().key(format!("pr-mark-{k}")).absolute(0.0, key_y(*k)).size(4.0, NOTE_H - 1.0).fill(t.accent).label(format!("{} is marked", pitch_name(*k))).inert());
+    let key_y = |k: u8| (PITCH_HI - k) as f32 * s.row_h() - s.pr_scroll_y;
+    for k in s.rollx.marks.keys.iter().filter(|k| key_y(**k) + s.row_h() >= 0.0 && key_y(**k) <= h) {
+        keys = keys.child(el().key(format!("pr-mark-{k}")).absolute(0.0, key_y(*k)).size(4.0, s.row_h() - 1.0).fill(t.accent).label(format!("{} is marked", pitch_name(*k))).inert());
     }
-    for k in held.iter().filter(|k| key_y(**k) + NOTE_H >= 0.0 && key_y(**k) <= h) {
-        keys = keys.child(el().key(format!("pr-held-{k}")).absolute(0.0, key_y(*k)).size(KEYS_W - 1.0, NOTE_H - 1.0).fill(t.select.alpha(0.6)).label(format!("{} is held by the engine's audition", pitch_name(*k))).inert());
+    for k in held.iter().filter(|k| key_y(**k) + s.row_h() >= 0.0 && key_y(**k) <= h) {
+        keys = keys.child(el().key(format!("pr-held-{k}")).absolute(0.0, key_y(*k)).size(KEYS_W - 1.0, s.row_h() - 1.0).fill(t.select.alpha(0.6)).label(format!("{} is held by the engine's audition", pitch_name(*k))).inert());
     }
     let said = if held.is_empty() { String::new() } else { format!("; the engine holds {}", held.iter().map(|k| pitch_name(*k)).collect::<Vec<_>>().join(", ")) };
     keys.role("group").label(format!("Keyboard: hold a key to hear it, right-click for key markers{said}")).cursor(Cursor::Pointer)

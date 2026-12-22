@@ -57,6 +57,8 @@ pub enum Cmd {
     Panic,
     /// Clear the time range: Rune's own and the engine's (`range.clear`).
     ClearRange,
+    /// W18: take the engine's time range (`range.get`).
+    TakeRange,
 }
 
 pub fn shown(s: &App) -> &'static str {
@@ -69,7 +71,8 @@ pub fn wants(s: &App) -> Vec<(String, Value)> {
     match shown(s) {
         "folder" => crate::arr13_folder::wants(s),
         "track" => crate::arr13_track::wants(s),
-        "pattern" => vec![read("pattern.get_state", json!({}))],
+        // W17: and the steps of the pattern shown on each of the editor's tracks.
+        "pattern" => [vec![read("pattern.get_state", json!({}))], crate::pattern_devices::step_wants(s)].concat(),
         "clip" => crate::arr13_clip::wants(s),
         "video" => vec![read("video.get_state", json!({}))],
         "view" => crate::arr13_view::wants(),
@@ -116,6 +119,7 @@ impl App {
                 self.arr.range = None;
                 self.run(crate::desk_ui::act("range.clear", json!({}), "Clear Range"));
             }
+            Cmd::TakeRange => self.take_engine_range(),
             Cmd::Panic => self.run(crate::desk_ui::act("transport.panic", json!({}), "MIDI Panic")),
         }
     }

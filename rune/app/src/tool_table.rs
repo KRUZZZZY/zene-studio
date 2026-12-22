@@ -44,6 +44,8 @@ pub enum Src {
     Buses,
     /// W7: every track and channel by engine id (a chain to print through).
     Targets,
+    /// W18: the instrument tracks other than the open clip's, as `name (id)`.
+    NoteTracks,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,7 +127,7 @@ const SELECT_WHERE: &[Field] = &[
 
 pub static TOOLS: &[Tool] = &[
     // ---- pitch ----
-    t("note.transpose", "Transpose", "Pitch", Clip, &[f("semitones", "Semitones", Int, "12")], "Move the notes (the selection, else the clip) by semitones; a note that would leave 0..127 is refused by the engine"),
+    t("note.transpose", "Transpose", "Pitch", Clip, &[f("semitones", "Semitones", Int, "12")], "Move the notes (the selection, else the clip) by semitones; a note stops at the lowest or highest key"),
     t("note.transpose_in_key", "Transpose in Key", "Pitch", Clip, &[f("steps", "Scale steps", Int, "1")], "Move the notes by scale degrees of the scale context (Harmony), so they stay in key"),
     t("note.invert", "Invert", "Pitch", Clip, &[f("pivot", "Around key", Key, "")], "Mirror the pitches around a key (empty: the middle of their range)"),
     t("scale.snap_notes", "Snap to Scale", "Pitch", Clip, &[], "Move every note outside the scale context to the nearest key in it"),
@@ -208,7 +210,7 @@ pub fn all() -> impl Iterator<Item = &'static Tool> {
 }
 
 /// The sections of the note tools list, in order.
-pub const NOTE_GROUPS: &[&str] = &["Pitch", "Timing", "Velocity", "Pattern", "Expression", "One note", "Clipboard", "Live take", "Seed"];
+pub const NOTE_GROUPS: &[&str] = &["Pitch", "Timing", "Velocity", "Pattern", "Expression", "One note", "Other tracks", "Clipboard", "Live take", "Seed"];
 pub const HARMONY_GROUPS: &[&str] = &["Scale", "My scales", "Chord track", "Tuning"];
 pub const LAUNCHER_GROUPS: &[&str] = &["Launcher", "Setlist"];
 pub const CELL_GROUPS: &[&str] = &["Cell", "Scene"];

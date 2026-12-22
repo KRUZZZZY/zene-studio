@@ -40,14 +40,23 @@ fn real_engine_other_projects_launcher_extras_and_sync_w16() {
     assert!(r.rt.state.status.starts_with(&format!("Switched to {}", a.display())), "{}", r.rt.state.status);
     press(&mut r, "proj-switch-0");
     assert_eq!(r.call("project.get_state", json!({}))["file"], json!(b.display().to_string()), "Switch To the listed project");
-    // The track clipboard is the engine window's: refused without it, in the engine's words.
+    // The track clipboard: refused while it is empty, then one pasted track, one undo step.
     let t = r.rt.state.project.tracks[0].id;
     r.run(Command::SelectTrack(t));
-    press(&mut r, "proj-copy");
-    assert!(name_of(&r, "proj-result").ends_with("the engine refused it: this instance has no clipboard"), "{}", name_of(&r, "proj-result"));
     press(&mut r, "proj-paste");
     assert!(name_of(&r, "proj-result").contains("the clipboard holds no tracks"), "{}", name_of(&r, "proj-result"));
-    ev.insert("copy_refused".into(), json!(name_of(&r, "proj-result")));
+    let count = |r: &mut Rig| r.call("track.list", json!({}))["count"].as_i64().unwrap();
+    let n = count(&mut r);
+    press(&mut r, "proj-copy");
+    r.settle();
+    assert!(name_of(&r, "proj-result").ends_with("for another project: done"), "{}", name_of(&r, "proj-result"));
+    press(&mut r, "proj-paste");
+    r.settle();
+    assert_eq!(count(&mut r), n + 1, "{}", name_of(&r, "proj-result"));
+    ev.insert("pasted".into(), json!(name_of(&r, "proj-result")));
+    r.call("control.undo", json!({}));
+    r.settle();
+    assert_eq!(count(&mut r), n);
 
     // The launcher: a 3 x 2 grid with two cells in scene 1, made on the second connection.
     r.call("session.set_grid", json!({"scenes": 3, "tracks": 2}));

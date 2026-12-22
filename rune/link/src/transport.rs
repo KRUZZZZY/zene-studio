@@ -2,9 +2,8 @@
 //! [`Stream`]; the connection layer above never touches a platform type.
 //!
 //! - Linux and macOS: unix-domain sockets ([`UnixTransport`]).
-//! - Windows: the engine listens on a named pipe (`src/core/ControlServerWin32.cpp`). That transport
-//!   is Q050-524's; until it lands, [`default_transport`] answers [`LinkError::Unsupported`] with a
-//!   sentence saying so, and everything else in this crate still compiles and runs its tests.
+//! - Windows: the engine's named pipe, `\\.\pipe\<name>` (`pipe.rs`; the engine's side is
+//!   `src/core/ControlServerWin32.cpp`).
 
 use std::io::{Read, Write};
 use std::path::Path;
@@ -35,15 +34,29 @@ pub fn default_transport() -> Box<dyn Transport> {
     {
         Box::new(UnixTransport)
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        Box::new(crate::pipe::PipeTransport)
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         Box::new(Unsupported)
     }
 }
 
 /// The longest socket path the platform's `sockaddr_un` takes (Linux 108 bytes, the BSDs and
-/// macOS 104), minus the terminating NUL.
-pub const MAX_SOCKET_PATH: usize = if cfg!(target_os = "linux") { 107 } else { 103 };
+/// macOS 104), minus the terminating NUL; on Windows the longest pipe name, its prefix included.
+pub const MAX_SOCKET_PATH: usize = if cfg!(windows) {
+    256
+} else if cfg!(target_os = "linux") {
+    107
+} else {
+    103
+};
+
+/// What every pipe name starts with (Windows compares it without regard to case).
+#[cfg(windows)]
+pub const PIPE_PREFIX: &str = r"\\.\pipe\";
 
 #[cfg(unix)]
 pub use unix::UnixTransport;
@@ -88,17 +101,14 @@ mod unix {
     }
 }
 
-/// Windows until Q050-524: an honest refusal, not a compile failure.
-#[cfg(not(unix))]
+/// A platform with neither: an honest refusal, not a compile failure.
+#[cfg(not(any(unix, windows)))]
 pub struct Unsupported;
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 impl Transport for Unsupported {
     fn connect(&self, endpoint: &Path) -> Result<Box<dyn Stream>, LinkError> {
-        Err(LinkError::Unsupported(format!(
-            "the engine link on Windows needs the named-pipe transport (Q050-524); cannot reach {}",
-            endpoint.display()
-        )))
+        Err(LinkError::Unsupported(format!("the engine link has no transport here; cannot reach {}", endpoint.display())))
     }
 }
 
@@ -115,13 +125,5 @@ mod tests {
         assert!(matches!(t.connect(&missing).err(), Some(LinkError::NotFound(_))));
         let long = Path::new("/tmp").join("x".repeat(200));
         assert!(matches!(t.connect(&long).err(), Some(LinkError::PathTooLong(_))));
-    }
-
-    #[cfg(not(unix))]
-    #[test]
-    fn windows_says_not_supported_yet() {
-        let e = default_transport().connect(Path::new(r"\\.\pipe\zene")).err().unwrap();
-        assert!(matches!(e, LinkError::Unsupported(_)), "{e}");
-        assert!(e.to_string().contains("Q050-524"));
     }
 }

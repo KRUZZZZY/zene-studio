@@ -34,7 +34,7 @@ pub struct FDevices {
     pub offsets: Vec<(String, i64)>,
     pub quarantine: Vec<(String, String)>,
     /// Per channel: (extra chains' device counts, selected, macros (id, name, value)).
-    pub racks: Vec<(String, Vec<usize>, i64, Vec<(String, String, f64)>)>,
+    pub racks: Vec<(String, Vec<Vec<super::mixer::FDevice>>, i64, Vec<(String, String, f64)>)>,
     pub next_macro: u64,
     /// W9: zones, split, macro targets, layer zones and drum racks (`racks.rs`).
     pub rackx: super::racks::FRacks,
@@ -74,11 +74,10 @@ fn mods_json(p: &FProject) -> Value {
 }
 
 fn rack_json(p: &FProject, ch: &str) -> Value {
-    let own = p.chains.get(ch).map_or(0, |c| c.len());
     let r = p.desk.devices.racks.iter().find(|r| r.0 == ch);
-    let extra = r.map(|r| r.1.clone()).unwrap_or_default();
-    let mut chains = vec![json!({"chain": 0, "devices": own})];
-    chains.extend(extra.iter().enumerate().map(|(i, n)| json!({"chain": i + 1, "devices": n})));
+    let own = p.chains.get(ch).cloned().unwrap_or_default();
+    let listed = |(i, l): (usize, &Vec<super::mixer::FDevice>)| json!({"chain": i, "devices": l.len(), "device_list": l.iter().enumerate().map(|(i, d)| super::mixer::device_json(d, i)).collect::<Vec<_>>()});
+    let chains: Vec<Value> = std::iter::once(&own).chain(r.iter().flat_map(|r| r.1.iter())).enumerate().map(listed).collect();
     let macros: Vec<Value> = r.map(|r| r.3.iter().map(|m| json!({"macro": m.0, "name": m.1, "value": m.2, "target_count": 0, "targets": []})).collect()).unwrap_or_default();
     let mut v = json!({"channel": ch, "chain_count": chains.len(), "chains": chains, "selected": r.map_or(-1, |r| r.2), "macro_count": macros.len(), "macros": macros, "zone_count": 0, "zones": []});
     super::racks::extend(p, ch, &mut v);
@@ -330,7 +329,7 @@ fn rack(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
     let next = p.desk.devices.next_macro;
     let r = p.desk.devices.racks.iter_mut().find(|r| r.0 == ch).unwrap();
     match cmd {
-        "rack.add_chain" => r.1.push(0),
+        "rack.add_chain" => r.1.push(Vec::new()),
         "rack.set_selected" => r.2 = a["chain"].as_i64().unwrap_or(-1),
         "rack.macro_add" => { r.3.push((format!("macro-{next}"), s(a, "name"), a["value"].as_f64().unwrap_or(0.0))); p.desk.devices.next_macro += 1; }
         "rack.macro_set" => match r.3.iter_mut().find(|m| m.0 == s(a, "macro")) {

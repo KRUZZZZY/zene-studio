@@ -20,6 +20,13 @@ fn note_ok(p: &FProject, a: &Value) -> Result<(String, String), (&'static str, S
     Ok((c, n))
 }
 
+/// The notes `note.pitch_curve_set` writes one curve to: `notes`, else the one `note` (W18 probe p1).
+fn curve_notes(p: &FProject, a: &Value) -> Result<(String, Vec<String>), (&'static str, String)> {
+    let ids = a["notes"].as_array().filter(|v| !v.is_empty()).cloned().unwrap_or_else(|| vec![a["note"].clone()]);
+    let ns = ids.iter().map(|n| note_ok(p, &json!({"clip": a["clip"], "note": n})).map(|x| x.1)).collect::<Result<Vec<_>, _>>()?;
+    Ok((a["clip"].as_str().unwrap_or("").to_string(), ns))
+}
+
 fn stream(p: &FProject, n: &str) -> Value {
     p.tools.streams.get(n).cloned().unwrap_or_else(|| json!({"pitch": [], "pressure": [], "timbre": []}))
 }
@@ -54,14 +61,20 @@ fn sorted(v: &Value, val: &str, lo: f64, hi: f64) -> Result<Vec<Value>, (&'stati
 
 pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
     Some(match cmd {
-        "note.pitch_curve_set" => note_ok(p, a).and_then(|(c, n)| {
+        "note.pitch_curve_set" => curve_notes(p, a).and_then(|(c, ns)| {
             let mut pts = sorted(&a["points"], "semitones", -60.0, 60.0)?;
             // As the engine (W8 probe p6): a curve whose first point is later starts at 0 semitones.
             if pts.first().is_some_and(|x| x["tick"].as_i64().unwrap_or(0) > 0) {
                 pts.insert(0, json!({"semitones": 0, "tick": 0}));
             }
-            if pts.is_empty() { p.tools.pitch_curves.remove(&n); } else { p.tools.pitch_curves.insert(n.clone(), pts.clone()); }
-            Ok(json!({"clip": c, "note": n, "notes": 1, "points": pts}))
+            // A lone node of 0 semitones at the start is no curve (W18 probe p2); it is still an undo step.
+            if pts.len() == 1 && pts[0]["semitones"].as_f64() == Some(0.0) && pts[0]["tick"] == 0 {
+                pts.clear();
+            }
+            for n in &ns {
+                if pts.is_empty() { p.tools.pitch_curves.remove(n); } else { p.tools.pitch_curves.insert(n.clone(), pts.clone()); }
+            }
+            Ok(json!({"clip": c, "note": ns[0], "notes": ns.len(), "points": pts}))
         }),
         "note.expression_stream_set" => note_ok(p, a).and_then(|(c, n)| {
             let mut v = stream(p, &n);

@@ -176,7 +176,7 @@ pub fn view(s: &App, t: &Theme) -> El {
     }
     if lib.more {
         // The page's end: when it scrolls into view (or is pressed) the next page is read.
-        let more = row().key("lib-more").center().h(28.0).radius(5.0).border(1.0, t.line).cursor(Cursor::Pointer)
+        let more = row().key("lib-more").center().h(28.0).radius(5.0).border(1.0, t.line).role("button").focusable(true).focus_ring(2.0, 1.0, t.accent).cursor(Cursor::Pointer)
             .child(label(if lib.loading { "Reading more...".to_string() } else { format!("More results ({} of {})", lib.items.len(), lib.matched.map_or("?".to_string(), |m| m.to_string())) }, T_LABEL, t.text_dim))
             .on_layout(|s: &mut App, r: [f32; 4]| {
                 let l = s.lib_list_rect;

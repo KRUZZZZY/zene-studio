@@ -31,7 +31,9 @@ pub const PERIODIC: &[(&str, Duration)] = &[("mixer.send_meters", Duration::from
     // W16: a running controller script's counters (the Workspace tab's Scripts view).
     ("controller.script_state", Duration::from_millis(1000)),
     // W16: the launcher recorders' and the link audio stream's counters (the Workspace tab's Launcher and Sync views).
-    ("session.record_slot_status", Duration::from_millis(1000)), ("session.arrangement_record_status", Duration::from_millis(1000)), ("link.audio_get_state", Duration::from_millis(1000))];
+    ("session.record_slot_status", Duration::from_millis(1000)), ("session.arrangement_record_status", Duration::from_millis(1000)), ("link.audio_get_state", Duration::from_millis(1000)),
+    // W18: another client's time range (measured: `range.set` sends no event), while the Arrange tab's View view is shown.
+    ("range.get", Duration::from_millis(1000))];
 
 /// W10: the task indicator's `task.list` is read again on this period only while the last answer had a
 /// task running (the engine sends no task event; idle, nothing is polled).
@@ -129,6 +131,12 @@ impl DeskLink {
                 _ => Fresh::Stale,
             };
         }
+        self.mark();
+    }
+
+    /// W17: name the reads that are not fresh in the view (`DeskView::settled`).
+    fn mark(&mut self) {
+        self.view.rereading = self.state.iter().filter(|s| s.1 != Fresh::Fresh).map(|s| s.0.clone()).collect();
     }
 
     pub fn on_event(&mut self, ev: &Value) {
@@ -159,6 +167,7 @@ impl DeskLink {
         let at = if answered { Some(Instant::now()) } else { self.state.iter().find(|s| s.0 == key).and_then(|s| s.2) };
         self.state.retain(|s| s.0 != key);
         self.state.push((key.to_string(), f, at));
+        self.mark();
     }
 
     /// Once a frame: send the acts made since the last frame, then the reads that are due.
@@ -178,9 +187,9 @@ impl DeskLink {
                 }
             }
         }
-        // W10's plain reads (time format, ui keys, tasks, record time left) and W9's `pdc.report` (the
-        // Mixer tab's strip tooltips) need no enumerations: the catalogue is read only once a panel wants more.
-        let panel = self.wanted.iter().any(|w| w.0 != "pdc.report" && w.0 != "window.mixer_view" && !crate::w10::PLAIN.contains(&w.0.as_str()));
+        // W10's plain reads (time format, ui keys, tasks, record time left) and the Mixer tab's own (the
+        // strips' tooltips, view options and which are buses) need no enumerations: the catalogue is read only once a panel wants more.
+        let panel = self.wanted.iter().any(|w| !["pdc.report", "window.mixer_view", "bus.list"].contains(&w.0.as_str()) && !crate::w10::PLAIN.contains(&w.0.as_str()));
         if panel && self.schema_gen != Some(generation) && !self.schema_shared {
             // The enumerations, from the engine's catalogue (~0.9 MB) only once a panel is shown. The
             // catalogue is read once, by the generic command surface (W1), and shared: `give_schema`.
@@ -211,7 +220,11 @@ impl DeskLink {
     pub fn give_schema(&mut self, cat: Option<&crate::surface_model::Catalog>) {
         self.schema_shared = false;
         match cat {
-            Some(c) => self.view.enums = enums_of(&c.to_value()),
+            Some(c) => {
+                let v = c.to_value();
+                self.view.enums = enums_of(&v);
+                self.view.commands = v["commands"].as_array().into_iter().flatten().filter_map(|c| c["id"].as_str().map(String::from)).collect();
+            }
             None => self.schema_gen = None,
         }
         self.view.version += 1;
@@ -248,6 +261,9 @@ impl DeskLink {
         }
         match &c.result {
             Ok(v) => {
+                if v.get("copied").is_some() && v.get("clipboard").is_some() {
+                    self.view.copied_tracks = (v["clipboard"] == false).then(|| v["payload"].as_str().map(String::from)).flatten();
+                }
                 self.messages.push(summary(&label, v));
                 self.view.last = Some((label, None));
             }

@@ -1064,7 +1064,7 @@ fn lost_sentence(exit: &ExitInfo, info: &ProjectInfo, restarting: bool) -> Strin
 fn unreachable_reason(sock: &Path, e: &LinkError) -> String {
     let p = sock.display();
     match e {
-        LinkError::NotFound(_) => format!("No engine is running at {p} (there is no socket file)."),
+        LinkError::NotFound(_) => format!("No engine is running at {p} (there is nothing to connect to)."),
         LinkError::Refused(_) => format!("Nothing answers at {p}: the engine that made it has stopped (connection refused)."),
         LinkError::Unsupported(_) => format!("{e}."),
         e => format!("Could not reach the engine at {p}: {e}."),

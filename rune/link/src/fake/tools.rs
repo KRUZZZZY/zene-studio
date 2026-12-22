@@ -62,7 +62,7 @@ fn s<'a>(a: &'a Value, k: &str) -> Result<&'a str, (&'static str, String)> {
 
 /// An edit the engine answered as having changed nothing, so it recorded no undo step.
 pub fn noop(cmd: &str, r: &Value) -> bool {
-    if super::w14::noop(cmd, r) {
+    if super::w14::noop(cmd, r) || super::w18::noop(cmd, r) {
         return true;
     }
     match cmd {
@@ -117,7 +117,8 @@ fn note_row(p: &FProject, n: &FNote) -> Value {
     json!({"note": n.id, "key": n.key, "position": n.position, "length": n.length, "velocity": n.velocity,
         "pan": x.extra(&n.id, "pan").cloned().unwrap_or(json!(0)), "probability": x.extra(&n.id, "probability").cloned().unwrap_or(json!(1)),
         "muted": x.extra(&n.id, "muted").is_some_and(|v| v == 1 || v == true), "release_velocity": x.extra(&n.id, "release_velocity").cloned().unwrap_or(json!(-1)),
-        "selected": x.selected.contains(&n.id), "quantised": false})
+        "selected": x.selected.contains(&n.id), "quantised": false,
+        "lyric": x.extra(&n.id, "lyric").cloned().unwrap_or(json!("")), "slide": x.extra(&n.id, "slide").is_some_and(|v| v == 1 || v == true)})
 }
 
 fn clip_notes<'a>(p: &'a FProject, c: &str) -> Vec<&'a FNote> {
@@ -200,7 +201,7 @@ pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
 
 /// Carry out a W4 edit or session command, or `None`.
 pub fn edit(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
-    if let Some(r) = super::w14::edit(p, cmd, a) {
+    if let Some(r) = super::w14::edit(p, cmd, a).or_else(|| super::w18::edit(p, cmd, a)) {
         return Some(r);
     }
     let r = match cmd {
@@ -400,9 +401,8 @@ fn transform(p: &mut FProject, a: &Value, f: impl Fn(&FNote, &Value) -> i64, _ar
     known_clip(p, &c)?;
     let snapshot = p.clone();
     let targets: Vec<(String, i64)> = p.notes.iter().filter(|n| n.clip == c && in_scope(&snapshot, a, n)).map(|n| (n.id.clone(), f(n, a))).collect();
-    if targets.iter().any(|(_, k)| !(0..=127).contains(k)) {
-        return Err(bad("a note would leave the key range 0..127"));
-    }
+    // Measured (W18): a note that would leave the key range stops at its end.
+    let targets: Vec<(String, i64)> = targets.into_iter().map(|(id, k)| (id, k.clamp(0, 127))).collect();
     let mut changed = 0;
     for (id, k) in &targets {
         if let Some(n) = p.notes.iter_mut().find(|n| n.id == *id) {

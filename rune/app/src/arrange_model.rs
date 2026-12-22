@@ -315,7 +315,7 @@ pub enum ArrOp {
     SelectionSave { name: String, clips: Vec<ClipId> },
     SelectionRemove { name: String },
     /// A range operation (`split`, `delete`, `delete_ripple`, `crop`, `insert_time`, `duplicate`,
-    /// `paste`, `fade`, `consolidate`) on `range`; `range.set` goes first.
+    /// `paste`, `fade`; Consolidate is `w18_tools.rs`) on `range`; `range.set` goes first.
     Range { op: String, range: Range, at: Option<i64> },
     TempoAdd { tick: i64, bpm: Option<i64>, sig: Option<(i64, i64)> },
     TempoRemove { tick: i64 },
@@ -543,7 +543,6 @@ fn range_request(op: &str, r: &Range, at: Option<i64>, track: &dyn Fn(TrackId) -
         "copy" => return Ok(vec![plain("range.set", set), plain("range.copy", json!({}))]),
         "paste" => ("range.paste", json!({"position": e(at.unwrap_or(r.start))}), "Paste Range"),
         "fade" => ("range.fade", json!({}), "Fade Range"),
-        "consolidate" => ("range.consolidate", json!({}), "Consolidate Range"),
         o => return Err(format!("no range operation '{o}'")),
     };
     Ok(vec![plain("range.set", set), reported(cmd, args, label)])

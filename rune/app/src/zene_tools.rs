@@ -43,6 +43,8 @@ pub struct ToolsLink {
     noops: Vec<u64>,
     /// W14: edits that write inside an open undo step (a live take's later notes): no new step, yet a change.
     in_step: HashSet<u64>,
+    /// W18: edits whose own answer said why nothing changed (`range.consolidate`).
+    explained: HashSet<u64>,
     /// W14: edits answered in the same frame as their outcome (an edit that made no step is): the
     /// command of each, so its reply is still shown.
     settled: HashMap<u64, &'static str>,
@@ -54,6 +56,9 @@ pub struct ToolsLink {
 
 /// A short sentence of what an edit's reply reports (the counts the engine gives).
 pub fn summary(cmd: &str, v: &Value) -> String {
+    if let Some(s) = crate::w18_tools::said(cmd, v) {
+        return s;
+    }
     const COUNTS: &[(&str, &str)] = &[
         ("notes_changed", "notes changed"), ("edited", "notes edited"), ("added", "added"), ("removed", "removed"), ("inverted", "notes inverted"),
         ("moved", "notes moved"), ("changed", "changed"), ("created", "created"), ("count", "notes"), ("snapped", "notes moved into the scale"),
@@ -136,6 +141,9 @@ impl ToolsLink {
             if matches!(cmd, "note.record_on" | "note.record_off") {
                 self.in_step.insert(id);
             }
+            if cmd == "range.consolidate" {
+                self.explained.insert(id);
+            }
             self.view.last.insert(cmd, v.clone());
             self.view.version += 1;
         }
@@ -147,9 +155,13 @@ impl ToolsLink {
         let mut out: Vec<u64> = std::mem::take(&mut self.noops).into_iter().filter(|id| !refused.contains(id)).collect();
         if !out.is_empty() {
             let inside = out.iter().all(|id| self.in_step.contains(id));
-            self.messages.push(if inside { "Written inside the take's undo step (no new step)" } else { "The engine changed nothing, so there is no undo step for it" }.into());
+            let explained = out.iter().all(|id| self.explained.contains(id));
+            if !explained {
+                self.messages.push(if inside { "Written inside the take's undo step (no new step)" } else { "The engine changed nothing, so there is no undo step for it" }.into());
+            }
         }
         self.in_step.clear();
+        self.explained.clear();
         // A refused edit made no step either: its UI step goes too (the refusal was said).
         out.extend(refused);
         out

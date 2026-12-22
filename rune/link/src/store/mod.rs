@@ -205,6 +205,8 @@ pub struct ProjectStore {
     covered: HashMap<Scope, i64>,
     /// Per scope: the newest event applied directly (a read whose floor is below it may predate it).
     applied: HashMap<Scope, i64>,
+    /// By clip: see [`Store::note_marks`].
+    marks: HashMap<String, HashMap<String, NoteMark>>,
     last_seq: Option<i64>,
     session: Option<String>,
     subscription: u64,
@@ -269,6 +271,7 @@ impl ProjectStore {
             probes: BTreeSet::new(),
             covered: HashMap::new(),
             applied: HashMap::new(),
+            marks: HashMap::new(),
             last_seq: None,
             session: None,
             subscription: 0,
@@ -368,6 +371,10 @@ impl ProjectStore {
     /// The engine's project as last read, without edits in flight.
     pub fn base(&self) -> &EProject {
         &self.base
+    }
+    /// W18: the lyric, slide and mute of a clip's notes, as its last `note.list` said (only notes that have one).
+    pub fn note_marks(&self, clip: &str) -> Option<&HashMap<String, NoteMark>> {
+        self.marks.get(clip)
     }
     /// The engine's project with every edit in flight or awaiting confirmation shown on top.
     pub fn view(&self) -> EProject {
@@ -649,6 +656,7 @@ impl ProjectStore {
             }),
             Scope::Notes(c) => parse_notes(v).map(|notes| {
                 if self.base.clip(c).is_some() {
+                    self.marks.insert(c.clone(), parse_marks(v));
                     self.base.notes.insert(c.clone(), notes);
                 }
             }),

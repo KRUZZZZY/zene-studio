@@ -4,8 +4,8 @@
 //! Switch to Last Project, the same keeping this one as the reference, Switch To a recent project
 //! (`project.switch`, after this window's own question about unsaved changes, so `save_current` is
 //! false as the Qt entries send it), and Paste Tracks From Another Project (`project.paste_tracks`)
-//! with its counterpart Copy (`project.copy_tracks`, the selected track). The copy needs the engine
-//! window's clipboard: an engine without it refuses, and the refusal is shown.
+//! with its counterpart Copy (`project.copy_tracks`, the selected track). An engine
+//! without a clipboard (serve mode without editors) answers the copy with a payload, which the paste gives back.
 //!
 //! **Sync** is the Qt Sync menu's Link Audio entries and Quantum (`LibraryCommandMenus.cpp:207`):
 //! the PCM stream's state (`link.audio_get_state`, read again every second while shown), Start with
@@ -72,7 +72,10 @@ pub fn run(s: &mut App, c: EngCmd) {
             Some(t) => send(s, "project.copy_tracks", json!({"tracks": [t]}), "Project: copy the selected track for another project".into()),
             None => s.w16.ws.said = "Not sent: select a track to copy".into(),
         },
-        EngCmd::PasteTracks => send(s, "project.paste_tracks", json!({}), "Project: paste tracks from another project".into()),
+        EngCmd::PasteTracks => {
+            let args = s.engine.desk().and_then(|d| d.copied_tracks.as_ref()).map_or_else(|| json!({}), |p| json!({"payload": p}));
+            send(s, "project.paste_tracks", args, "Project: paste tracks from another project".into());
+        }
         EngCmd::Audio(on) => match audio_args(on, &s.w16.launch.eng.peer.text, &s.w16.launch.eng.port.text) {
             Ok(a) => send(s, "link.audio_set_enabled", a, format!("Sync: {} the link audio stream", if on { "start" } else { "stop" })),
             Err(why) => s.w16.ws.said = why,

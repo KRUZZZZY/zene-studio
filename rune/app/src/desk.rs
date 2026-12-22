@@ -31,9 +31,11 @@ pub const GROUPS: &[&str] = &["mixer", "vca", "routing", "chain", "rack", "modul
     // W13: the Arrangement panel's views (`arr13.rs`).
     "pattern", "clip", "comp", "range", "arrangement", "transport", "video",
     // W15: the Console view's buses.
-    "bus",
+    "bus", "freeze", "note",
     // W16: the Workspace tab's key maps.
-    "shortcuts"];
+    "shortcuts",
+    // W17: the controller rack.
+    "songcontroller"];
 
 /// Commands that are interface or monitor state in the engine (no journal step, no event).
 /// The desk's commands that make no undo step: the one shared list (`step_rules`).
@@ -59,6 +61,8 @@ pub enum DeskCmd {
     Say(String),
     /// W9: show the Devices panel on one of its views (`devices_w9::VIEWS`).
     View(&'static str),
+    /// W17: show a track's window: a Pattern Editor track by its engine id, or the selected track (`None`).
+    TrackWindow(Option<String>),
 }
 
 /// What the UI keeps for the desk panels: typing and choices only.
@@ -75,6 +79,11 @@ pub struct DeskUi {
     pub rack: crate::rack_ui::RackUi,
     /// W13: the Arrangement panel's views (`arr13.rs`).
     pub w13: crate::arr13::Ui,
+    /// W17: a knob being turned (`knobs.rs`) and the track window (`track_window.rs`).
+    pub knob: crate::knobs::KnobUi,
+    pub win: crate::track_window::WinUi,
+    /// W17: the open bus menu and where it is (`bus_menu.rs`).
+    pub bus_menu: Option<(crate::model::TrackId, [f32; 2])>,
 }
 
 impl DeskUi {
@@ -90,12 +99,18 @@ impl DeskUi {
 /// The engine's answers the panels show.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DeskView {
+    /// The tracks last copied from an engine that has no clipboard (`project.copy_tracks`' payload): the paste gives them back.
+    pub copied_tracks: Option<String>,
     /// Last answer per read key (`rkey`).
     pub reads: Vec<(String, Value)>,
     /// Why a read failed, in the engine's words.
     pub failed: Vec<(String, String)>,
     /// Enumerations from the schemas: (`cmd.arg`, values).
     pub enums: Vec<(String, Vec<String>)>,
+    /// W17: the ids of the engine's commands (the catalogue), so a panel offers only what this engine has.
+    pub commands: Vec<String>,
+    /// W17: the reads whose answer is out of date and asked again (or about to be).
+    pub rereading: Vec<String>,
     /// Acts in flight, by label.
     pub pending: Vec<String>,
     /// The newest act's outcome (label, refusal) for the panels' result line.
@@ -116,6 +131,10 @@ impl DeskView {
     pub fn choices(&self, cmd: &str, arg: &str) -> Vec<String> {
         let k = format!("{cmd}.{arg}");
         self.enums.iter().find(|e| e.0 == k).map(|e| e.1.clone()).unwrap_or_default()
+    }
+    /// W17: whether what `get` answers for this read is the engine's state after every act sent.
+    pub fn settled(&self, cmd: &str, args: &Value) -> bool {
+        self.pending.is_empty() && !self.rereading.contains(&rkey(cmd, args))
     }
     pub fn busy(&self, label: &str) -> bool {
         self.pending.iter().any(|p| p == label)

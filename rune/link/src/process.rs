@@ -184,13 +184,22 @@ pub mod at_exit {
     }
 }
 
-/// Windows has no engine link yet (Q050-524): nothing is started, so nothing is guarded.
+/// Windows: `job.rs` ends a guarded engine with this process, so no hook runs and there is nothing to take back;
+/// what is kept here is only which engines are guarded.
 #[cfg(not(unix))]
 pub mod at_exit {
-    pub fn guard(_pid: u32) {}
-    pub fn release(_pid: u32) {}
+    use std::sync::Mutex;
+
+    static GUARDED: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+    pub fn guard(pid: u32) {
+        GUARDED.lock().unwrap_or_else(|e| e.into_inner()).push(pid);
+    }
+    pub fn release(pid: u32) {
+        GUARDED.lock().unwrap_or_else(|e| e.into_inner()).retain(|p| *p != pid);
+    }
     pub fn guarded() -> Vec<u32> {
-        Vec::new()
+        GUARDED.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }
 
@@ -221,6 +230,12 @@ impl EngineProcess {
         if let Some(d) = &spec.cwd {
             cmd.current_dir(d);
         }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
         let child = cmd.spawn().map_err(|e| LinkError::Spawn(format!("{}: {e}", bin.display())))?;
         let pid = child.id();
         Ok(EngineProcess { child, pid, exit: None, seen: false, log_path: log_path.to_path_buf(), guarded: false })
@@ -243,6 +258,11 @@ impl EngineProcess {
     /// (see [`at_exit`]). Until its exit is seen it stays named, also after this handle is dropped.
     pub fn guard_at_exit(&mut self) {
         if !self.guarded && self.try_exit().is_none() {
+            #[cfg(windows)]
+            if let Err(e) = crate::job::hold(&self.child) {
+                eprintln!("zene-link: engine process {} may outlive this one: {e}", self.pid);
+                return;
+            }
             self.guarded = true;
             at_exit::guard(self.pid);
         }
@@ -282,7 +302,8 @@ impl EngineProcess {
         }
     }
 
-    /// Ask the process to end: SIGTERM, which serve mode treats as quit without saving.
+    /// Ask the process to end: SIGTERM, which serve mode treats as quit without saving. Windows has no such request
+    /// for a process without a window, so there it is ended at once (a session asks with `control.quit` first).
     pub fn terminate(&mut self) {
         if self.try_exit().is_some() {
             return;

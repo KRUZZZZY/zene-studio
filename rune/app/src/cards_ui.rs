@@ -9,9 +9,11 @@
 //! `oop.restart` where the engine allows it). Find Parameter (`plugin.param_search`) lists the
 //! target's parameters by name. The picker lists the engine's effect catalogue.
 //!
-//! A parallel chain's devices are not listed by any engine read (`rack.get_state` gives each
-//! chain's device count, `dsp.get_state` the channel's own chain only), so its card says how many
-//! devices it holds and offers Add: the engine gap is in the W9 report.
+//! W17: a parallel chain's devices are the same cards (`rack.get_state`'s `device_list`): the engine takes
+//! every `plugin.*` edit of one by its id with the channel as target, and `plugin.move` with its `chain` too
+//! (without it the engine answers success and moves nothing). A device stays in its chain: the engine moves
+//! none to another. The inspector shows the channel's own chain only, so Params opens such a device's
+//! parameters beside its card. Its hosting is not shown: `oop.get_state` lists the own chain only.
 
 use rune::{El, row};
 use serde_json::{Value, json};
@@ -55,7 +57,7 @@ fn insert_at(target: &str, chain: i64, pos: Option<usize>) -> Command {
 }
 
 
-fn card(s: &App, t: &Theme, d: &DeskView, target: &str, i: usize, n: usize, dv: &DeviceView) -> El {
+fn card(s: &App, t: &Theme, d: &DeskView, target: &str, chain: i64, i: usize, n: usize, dv: &DeviceView) -> El {
     let (id, name) = (dv.id.clone(), dv.name.clone());
     let dev = json!({"target": target, "plugin": id});
     let with = |k: &str, v: Value| { let mut a = dev.clone(); a[k] = v; a };
@@ -63,17 +65,18 @@ fn card(s: &App, t: &Theme, d: &DeskView, target: &str, i: usize, n: usize, dv: 
         .w(168.0).padding(6.0).gap(3.0).radius(6.0).fill(t.control).border(1.0, if dv.enabled { t.line } else { t.mute })
         .child(row().gap(3.0).center_y().child(label(name.clone(), T_LABEL, t.text).grow(1.0).truncate())
             .child(chip(t, format!("card-on-{id}"), if dv.enabled { "On" } else { "Off" }, format!("{name} on (press to bypass)"), dv.enabled, act("plugin.bypass", with("bypass", json!(dv.enabled)), if dv.enabled { "Bypass Device" } else { "Device On" }))));
+    let to = |p: usize| { let mut a = with("position", json!(p)); if chain > 0 { a["chain"] = json!(chain); } act("plugin.move", a, "Move Device") };
     let mut mv = row().gap(2.0).flex_wrap();
     if i > 0 {
-        mv = mv.child(btn(t, format!("card-left-{id}"), "<", format!("Move {name} earlier"), act("plugin.move", with("position", json!(i - 1)), "Move Device")));
+        mv = mv.child(btn(t, format!("card-left-{id}"), "<", format!("Move {name} earlier"), to(i - 1)));
     }
     if i + 1 < n {
-        mv = mv.child(btn(t, format!("card-right-{id}"), ">", format!("Move {name} later"), act("plugin.move", with("position", json!(i + 1)), "Move Device")));
+        mv = mv.child(btn(t, format!("card-right-{id}"), ">", format!("Move {name} later"), to(i + 1)));
     }
-    mv = mv.child(btn(t, format!("card-before-{id}"), "Before", format!("Insert an effect before {name}"), insert_at(target, 0, Some(i))))
-        .child(btn(t, format!("card-after-{id}"), "After", format!("Insert an effect after {name}"), insert_at(target, 0, Some(i + 1))));
+    mv = mv.child(btn(t, format!("card-before-{id}"), "Before", format!("Insert an effect before {name}"), insert_at(target, chain, Some(i))))
+        .child(btn(t, format!("card-after-{id}"), "After", format!("Insert an effect after {name}"), insert_at(target, chain, Some(i + 1))));
     c = c.child(mv).child(row().gap(2.0).flex_wrap()
-        .child(btn(t, format!("card-params-{id}"), "Params", format!("Show {name}'s parameters in the inspector"), Command::ShowDevice(Some((target.to_string(), id.clone())))))
+        .child(btn(t, format!("card-params-{id}"), "Params", format!("Show {name}'s parameters {}", if inspected(s, target, &id) { "in the inspector" } else { "beside its card" }), params(s, target, &id)))
         .child(btn(t, format!("card-fold-{id}"), "Fold", format!("Fold or open {name}'s card (view only, saved with the device)"), act("plugin.fold", dev.clone(), "Fold Device")))
         // W15: as the Qt menu, Randomise (the engine's own amount), Randomise by... and Blend A and B... (typed amounts).
         .child(btn(t, format!("card-rand-{id}"), "Random", format!("Randomise {name}'s parameters (the engine's amount)"), act("plugin.randomise", dev.clone(), "Randomise Device")))
@@ -87,14 +90,39 @@ fn card(s: &App, t: &Theme, d: &DeskView, target: &str, i: usize, n: usize, dv: 
     c
 }
 
-fn chain_row(s: &App, t: &Theme, d: &DeskView, target: &str, title: &str, devices: &[DeviceView]) -> El {
-    let mut r = row().gap(4.0).key(format!("cards-{target}")).role("group").label(format!("{title} ({target})"))
+/// Whether the inspector can show this device: it has the song tracks' and channels' own chains only.
+fn inspected(s: &App, target: &str, id: &str) -> bool {
+    s.engine.mixer_view().is_some_and(|m| m.device(target, id).is_some())
+}
+
+/// Show a device's parameters: in the inspector, or for one it does not have beside its card (again: close).
+fn params(s: &App, target: &str, id: &str) -> Command {
+    if inspected(s, target, id) {
+        return Command::ShowDevice(Some((target.to_string(), id.to_string())));
+    }
+    let open = s.desk.choice("cards-knobs") == Some(id);
+    Command::Desk(DeskCmd::Choose { slot: "cards-knobs".into(), value: if open { String::new() } else { id.to_string() } })
+}
+
+/// The parameters of a parallel chain's or a Pattern Editor track's device, as knobs and switches.
+fn knobs_of(s: &App, t: &Theme, d: &DeskView, ch: &str, dv: &DeviceView) -> Option<El> {
+    let dev = crate::knobs::device_of(d, ch, &dv.id)?;
+    let owner = crate::knobs::Owner::Device(ch.to_string(), dv.id.clone(), dv.name.clone());
+    Some(rune::col().key(format!("card-knobs-{}", dv.id)).role("group").label(format!("Parameters of {}", dv.name)).w(280.0).padding(6.0).radius(6.0).border(1.0, t.line).child(crate::knobs::group(s, t, &owner, &crate::knobs::device_rows(dev))))
+}
+
+pub fn chain_row(s: &App, t: &Theme, d: &DeskView, target: &str, chain: i64, title: &str, devices: &[DeviceView]) -> El {
+    let (key, add) = if chain > 0 { (format!("cards-{target}-{chain}"), format!("cards-add-chain-{chain}")) } else { (format!("cards-{target}"), format!("cards-add-{target}")) };
+    let mut r = row().gap(4.0).key(key).role("group").label(format!("{title} ({target})"))
         .child(rune::col().w(70.0).gap(2.0).child(label(title, T_SMALL, t.text_dim).wrap())
-            .child(btn(t, format!("cards-add-{target}"), "Add", format!("Add an effect at the end of {title}"), insert_at(target, 0, None))));
+            .child(btn(t, add, "Add", format!("Add an effect at the end of {title}"), insert_at(target, chain, None))));
     for (i, dv) in devices.iter().enumerate() {
-        r = r.child(card(s, t, d, target, i, devices.len(), dv));
+        r = r.child(card(s, t, d, target, chain, i, devices.len(), dv));
         if crate::card_more::open(s).is_some_and(|o| o.0 == target && o.1 == dv.id) {
             r = r.child(crate::card_more::more(s, t, d, target, dv));
+        }
+        if s.desk.choice("cards-knobs") == Some(&dv.id) && !inspected(s, target, &dv.id) {
+            r = r.children(knobs_of(s, t, d, target, dv));
         }
     }
     if devices.is_empty() {
@@ -125,21 +153,19 @@ pub fn picker(s: &App, t: &Theme, at: &str) -> El {
     c
 }
 
-fn rack_row(t: &Theme, ch: &str, r: &Value) -> El {
-    let mut row0 = row().gap(4.0).key("cards-rack").role("group").label("Parallel chains of the channel's rack").child(label("Parallel chains", T_SMALL, t.text_dim).w(70.0));
-    let mut any = false;
-    for k in r["chains"].as_array().into_iter().flatten().filter(|k| k["chain"].as_i64().unwrap_or(0) > 0) {
-        any = true;
-        let i = k["chain"].as_i64().unwrap_or(0);
-        row0 = row0.child(rune::col().w(168.0).padding(6.0).gap(3.0).radius(6.0).fill(t.control).border(1.0, t.line).role("group").label(format!("Parallel chain {i}: {} devices", k["devices"]))
-            .child(label(format!("Parallel chain {i}"), T_LABEL, t.text))
-            .child(label(format!("{} device(s); the engine lists no chain's devices beyond the count", k["devices"]), T_SMALL, t.text_faint).wrap())
-            .child(btn(t, format!("cards-add-chain-{i}"), "Add device", format!("Add an effect to parallel chain {i}"), insert_at(ch, i, None))));
-    }
-    if !any {
-        row0 = row0.child(note(t, "None: the Rack view adds one."));
-    }
-    row0
+/// A device of `rack.get_state`'s or `dsp.get_state`'s lists, as a card shows it.
+pub fn device_view(x: &Value) -> DeviceView {
+    let params = x["parameters"].as_array().into_iter().flatten().map(|p| crate::mixer_model::ParamView {
+        index: p["index"].as_i64().unwrap_or(0), name: p["name"].as_str().unwrap_or("").into(), value: p["value"].as_f64().unwrap_or(0.0), min: p["min"].as_f64().unwrap_or(0.0),
+        max: p["max"].as_f64().unwrap_or(1.0), step: p["step"].as_f64().unwrap_or(0.0), boolean: p["type"] == "boolean", read_only: p["read_only"] == true }).collect();
+    DeviceView { id: x["id"].as_str().unwrap_or("").into(), name: x["display_name"].as_str().unwrap_or("").into(), enabled: x["enabled"] == true, pending: false, params }
+}
+
+/// The rack's parallel chains, a row of cards each.
+fn rack_rows(s: &App, t: &Theme, d: &DeskView, ch: &str, r: &Value) -> Vec<El> {
+    let rows: Vec<El> = r["chains"].as_array().into_iter().flatten().filter_map(|k| Some((k["chain"].as_i64().filter(|c| *c > 0)?, k)))
+        .map(|(i, k)| chain_row(s, t, d, ch, i, &format!("Parallel chain {i}"), &k["device_list"].as_array().into_iter().flatten().map(device_view).collect::<Vec<_>>())).collect();
+    if rows.is_empty() { vec![row().gap(4.0).child(label("Parallel chains", T_SMALL, t.text_dim).w(70.0)).child(note(t, "None: the Rack view adds one."))] } else { rows }
 }
 
 fn found(t: &Theme, d: &DeskView, tg: &str, q: &str) -> El {
@@ -147,7 +173,7 @@ fn found(t: &Theme, d: &DeskView, tg: &str, q: &str) -> El {
     for p in d.get("plugin.param_search", &json!({"target": tg, "query": q})).and_then(|v| v["parameters"].as_array().cloned()).unwrap_or_default() {
         let (pl, dn, n) = (p["plugin"].as_str().unwrap_or("").to_string(), p["device"].as_str().unwrap_or("").to_string(), p["name"].as_str().unwrap_or("").to_string());
         let ptg = p["target"].as_str().unwrap_or(tg).to_string();
-        c = c.child(btn(t, format!("cards-found-{pl}-{}", p["index"]), &format!("{dn}: {n}"), format!("Show {dn}'s parameters ({n})"), Command::ShowDevice(Some((ptg, pl)))));
+        c = c.child(btn(t, format!("cards-found-{pl}-{}", p["index"]), &format!("{dn}: {n}"), format!("Show {dn}'s parameters ({n})"), { let chain = d.get("rack.get_state", &json!({"channel": ptg})).and_then(|r| crate::knobs::rack_device(r, &pl)).map_or(0, |x| x.0); if chain > 0 { Command::Desk(DeskCmd::Choose { slot: "cards-knobs".into(), value: pl }) } else { Command::ShowDevice(Some((ptg, pl))) } }));
     }
     c
 }
@@ -167,17 +193,18 @@ pub fn view(s: &App, t: &Theme, d: &DeskView) -> El {
                     .child(btn(t, "card-inst-panel".into(), "Panel", format!("Show {}'s panel (Synth view)", inst.name), Command::Desk(DeskCmd::Choose { slot: "devices-view".into(), value: "synth".into() })))));
         }
     }
-    let mut rows = rune::col().gap(6.0).scroll_x();
+    let mut rows = rune::col().gap(6.0);
     for (tg, title, devs) in &chains {
-        rows = rows.child(chain_row(s, t, d, tg, title, devs));
+        rows = rows.child(chain_row(s, t, d, tg, 0, title, devs));
     }
     if let Some((_, ch, _)) = crate::desk_ui::selected_channel(s) {
         if let Some(r) = d.get("rack.get_state", &json!({"channel": ch})) {
-            rows = rows.child(rack_row(t, &ch, r));
+            rows = rack_rows(s, t, d, &ch, r).into_iter().fold(rows, |c, r| c.child(r));
         }
     }
     let q = s.desk.choice("cards-find").unwrap_or("").to_string();
-    main = main.child(rows).child(row().gap(3.0).center_y().child(label("Find parameter:", T_SMALL, t.text_dim))
+    // The scroller is a box of its own: a column that scrolls sideways lays its rows side by side.
+    main = main.child(row().key("cards-scroll").w_full().scroll_x().child(rows)).child(row().gap(3.0).center_y().child(label("Find parameter:", T_SMALL, t.text_dim))
         .child(entry(t, "cards-find", "Find a parameter of this track or channel by name (Enter)", 150.0, &s.desk.rack.pfind, |s| &mut s.desk.rack.pfind, |s, text| { s.desk.choose("cards-find", text.trim()); true })));
     if let Some((tg, q)) = search(s).filter(|_| !q.is_empty()) {
         main = main.child(found(t, d, &tg, &q));

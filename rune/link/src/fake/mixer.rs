@@ -109,7 +109,7 @@ fn param_json(k: usize, p: &FParam) -> Value {
     v
 }
 
-fn device_json(d: &FDevice, i: usize) -> Value {
+pub(super) fn device_json(d: &FDevice, i: usize) -> Value {
     let params: Vec<Value> = d.params.iter().enumerate().map(|(k, p)| param_json(k, p)).collect();
     json!({"id": d.id, "index": i, "plugin": d.plugin, "display_name": d.name, "enabled": d.enabled, "processing": d.enabled, "wet": 1, "latency_frames": 0, "parameters": params})
 }
@@ -125,6 +125,8 @@ fn chain_json(target: &str, devices: &[FDevice], inst: Option<&FDevice>) -> Valu
 
 fn target_ok(p: &FProject, t: &str) -> bool {
     p.channels.iter().any(|c| c.id == t) || p.tracks.iter().any(|x| x.id == t && matches!(x.kind.as_str(), "instrument" | "sample"))
+        // W17: a Pattern Editor track, on the engine of wave 5.
+        || (!p.w17.w4 && super::w17::is_pattern_track(p, t))
         // W9: an audio clip's own chain (`clip-<n>`), as the engine (the clip effects dialog).
         || p.clips.iter().any(|c| c.id == t && c.kind == "audio")
 }
@@ -136,7 +138,7 @@ pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
             Some(t) if !target_ok(p, t) => return Some(Err(("not_found", format!("no track or channel '{t}'")))),
             Some(t) => json!({"count": 1, "chains": [chain_json(t, p.chains.get(t).map_or(&[][..], |v| v.as_slice()), p.instruments.get(t))]}),
             None => {
-                let mut targets: Vec<&String> = p.chains.iter().filter(|(_, d)| !d.is_empty()).map(|(t, _)| t).chain(p.instruments.keys()).collect();
+                let mut targets: Vec<&String> = p.chains.iter().filter(|(_, d)| !d.is_empty()).map(|(t, _)| t).chain(p.instruments.keys()).filter(|t| !super::w17::is_pattern_track(p, t)).collect();
                 targets.sort();
                 targets.dedup();
                 let chains: Vec<Value> = targets.into_iter().map(|t| chain_json(t, p.chains.get(t).map_or(&[][..], |v| v.as_slice()), p.instruments.get(t))).collect();

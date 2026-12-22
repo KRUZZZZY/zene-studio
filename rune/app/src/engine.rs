@@ -309,6 +309,10 @@ pub trait Engine {
     fn take_arrange_select(&mut self) -> Option<Vec<ClipId>> {
         None
     }
+    /// W18: the lyric, slide and mute marks of a clip's notes, by engine note id (`note-7`); only notes that have one.
+    fn note_marks(&self, _clip: ClipId) -> Option<&std::collections::HashMap<String, zene_link::store::model::NoteMark>> {
+        None
+    }
     /// Engine views beyond the store (W4: note properties, steps, harmony, tuning, the launcher);
     /// `None`: no engine (the demo).
     fn tools(&self) -> Option<&crate::tools::ToolsView> {

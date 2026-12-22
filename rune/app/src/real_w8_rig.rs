@@ -76,8 +76,15 @@ impl Rig {
     pub fn link(&mut self) -> &mut ZeneEngine {
         self.rt.state.engine.as_any().downcast_mut::<ZeneEngine>().unwrap()
     }
+    /// Until the UI has seen every event the engine has sent so far (the second connection's edits
+    /// too: on a loaded machine their events can come after three quiet frames), then until it is idle.
     pub fn settle(&mut self) {
         let t0 = Instant::now();
+        let sent = self.call("events.get_state", json!({}))["seq"].as_i64().unwrap_or(0);
+        while self.link().store.last_seq().is_none_or(|seen| seen < sent) {
+            self.frame();
+            assert!(t0.elapsed() < T, "the UI has not seen event {sent}");
+        }
         let mut quiet = 0;
         while quiet < 3 {
             self.frame();

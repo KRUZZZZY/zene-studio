@@ -219,7 +219,7 @@ fn headers(s: &App, t: &Theme) -> El {
         let name_c = if audible { t.text } else { t.text_faint };
         let mut info = col().grow(1.0).min_w(0.0).justify_center().gap(if th < 48.0 { 2.0 } else { 5.0 })
             .child(row().center_y().gap(6.0)
-                .child(icon(kind_icon(tr.kind), 13.0).color(t.text_dim))
+                .child(crate::track_window::header_icon(t, id, tr.kind, &tr.name, icon(kind_icon(tr.kind), 13.0).color(t.text_dim)))
                 .child(label(tr.name.clone(), T_STRONG, name_c).truncate().grow(1.0).min_w(0.0)));
         if let Some(m) = s.meter(id) {
             let meter = el().size(HEADER_METER_W, HEADER_METER_H).radius(2.0).fill(t.control).clip_rounded(2.0)

@@ -35,7 +35,7 @@ impl RuntimeDir {
         bases.push(std::env::temp_dir().join("zene-rune"));
         for base in bases {
             let dir = base.join(&leaf);
-            if dir.join(SOCKET_NAME).as_os_str().len() > MAX_SOCKET_PATH {
+            if endpoint_in(&dir).as_os_str().len() > MAX_SOCKET_PATH {
                 continue;
             }
             if create_private(&base).is_ok() && create_private(&dir).is_ok() {
@@ -52,13 +52,28 @@ impl RuntimeDir {
     }
 
     pub fn socket_path(&self) -> PathBuf {
-        self.path.join(SOCKET_NAME)
+        endpoint_in(&self.path)
     }
 
     /// Remove the directory and what is in it.
     pub fn remove(&self) {
         let _ = std::fs::remove_dir_all(&self.path);
     }
+}
+
+/// The control endpoint of the engine whose runtime directory is `dir`: a socket file in it.
+#[cfg(not(windows))]
+fn endpoint_in(dir: &Path) -> PathBuf {
+    dir.join(SOCKET_NAME)
+}
+
+/// The control endpoint of the engine whose runtime directory is `dir`: pipes live in a namespace of their own, so
+/// the name is made from the directory's (its end, which holds this process's id, when it is too long for one).
+#[cfg(windows)]
+fn endpoint_in(dir: &Path) -> PathBuf {
+    let name: Vec<char> = dir.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let tail: String = name[name.len().saturating_sub(200)..].iter().collect();
+    PathBuf::from(format!("{}zene-{tail}", crate::transport::PIPE_PREFIX))
 }
 
 #[cfg(unix)]
@@ -84,7 +99,18 @@ pub enum Prepared {
     RemovedStale,
 }
 
+/// Make `path` usable for a new engine's pipe: a name is free unless an engine serves it (a dead one leaves nothing).
+#[cfg(windows)]
+pub fn prepare_socket(path: &Path, transport: &dyn Transport) -> Result<Prepared, LinkError> {
+    match transport.probe(path) {
+        Ok(()) | Err(LinkError::Refused(_)) => Err(LinkError::InUse(path.display().to_string())),
+        Err(LinkError::NotFound(_)) => Ok(Prepared::Free),
+        Err(e) => Err(e),
+    }
+}
+
 /// Make `path` usable for a new engine's socket, by the rule in the module comment.
+#[cfg(not(windows))]
 pub fn prepare_socket(path: &Path, transport: &dyn Transport) -> Result<Prepared, LinkError> {
     let shown = path.display().to_string();
     if path.as_os_str().len() > MAX_SOCKET_PATH {
@@ -115,7 +141,7 @@ fn is_socket(meta: &std::fs::Metadata) -> bool {
     meta.file_type().is_socket()
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 fn is_socket(_meta: &std::fs::Metadata) -> bool {
     false
 }
@@ -150,6 +176,8 @@ impl Sandbox {
             ("LMMS_STEM_OFFLINE".to_string(), "1".to_string()),
             // The engine's temporary files (waveform handles, renders' scratch) stay in the sandbox.
             ("TMPDIR".to_string(), s(&tmp)),
+            ("TMP".to_string(), s(&tmp)),
+            ("TEMP".to_string(), s(&tmp)),
         ];
         Ok(Sandbox { root: root.to_path_buf(), config, workspace, env })
     }
@@ -190,6 +218,8 @@ mod tests {
         let b = RuntimeDir::create().unwrap();
         assert_ne!(a.path, b.path);
         assert!(a.socket_path().as_os_str().len() <= MAX_SOCKET_PATH);
+        assert_ne!(a.socket_path(), b.socket_path());
+        assert_eq!(prepare_socket(&a.socket_path(), &*crate::transport::default_transport()), Ok(Prepared::Free));
         a.remove();
         b.remove();
         assert!(!a.path.exists());

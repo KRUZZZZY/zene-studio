@@ -6,7 +6,8 @@ platform CI runs with the product's hosted CI. It is the Phase 0 prototype: by d
 data with simulated playback and **produces no sound**. With an engine it binds the same UI to a real
 Zene Studio engine through the engine link crate `link/` (Q050-506): `zene-rune --engine-bin PATH`
 starts and supervises `zene --engine` (serve mode: no Qt window), `zene-rune --engine SOCKET` attaches
-to a running engine. Unix sockets only for now; Windows needs the named-pipe transport (Q050-524).
+to a running engine. The link is a unix socket, or a named pipe on Windows (`link/src/pipe.rs`). The Windows side
+has unit tests against a pipe server of its own; it has not yet been run against a Windows engine (Q050-524).
 
 **It is not part of the product build.** The default CMake build, the Qt application, `ctest` and
 `tests/run-all-gates.sh` do not build or run anything here. Its checks are `cargo test` and the hosted
@@ -2356,7 +2357,7 @@ What the merge decided, beyond keeping both sides of every conflict:
   certain: `undo_right_after_an_edit_does_not_wait_for_the_reread_of_the_engines_counts` (it failed with
   that status before the change). The Redo side has the same shape of check and was left as it is: no
   failure of it was seen and no test of it was written.
-- **Counts.** `MIN_TESTS` is 182: `wincount.py` gives 181 on the merged tree and does not walk
+- **Counts.** (Wave 5: `MIN_TESTS` is 189, seven new tests run on Windows; Linux runs 587 and ignores 3.) `MIN_TESTS` was 182: `wincount.py` gives 181 on the merged tree and does not walk
   `app/tests/snap_engine.rs` (one more). Linux runs 550 tests and ignores 3. The dock's tab counts are
   those of W16's second part (Lists, Notes and Workspace), and the shortcut-uniqueness test covers every
   chord of the four lanes.
@@ -2424,6 +2425,67 @@ unix); unit tests in `ws_scripts.rs`, `ws_launch.rs`, `ws_engine.rs`, `lib_tree.
 `real_engine_library_tree_waveform_preview_output_and_save_clip_w16`,
 `real_engine_other_projects_launcher_extras_and_sync_w16` and the pan column in
 `real_engine_item_lists_w16`.
+
+## Track window, controllers, parallel chains, bus freeze and the Pattern Editor (wave 5, W17)
+
+What exists, each control one engine command and one undo step:
+
+- **Track window** (`track_window.rs`; Devices > Track, the track's icon in its header, Track > Track Window...): the
+  knobs `track.param_list` publishes, drawn from its rows alone. A dotted name is a page (`env.vol.lfo.wave`: page
+  `env`, group `vol.lfo`), so an engine that publishes more shows more. The test keyboard auditions notes and edits nothing.
+- **Knobs from rows** (`knobs.rs`): one drawn knob, switch and selector for the track's rows, a controller's, and a
+  device's. Two LFO shapes and a multiplier that the engine sends as bare numbers are named there.
+- **Controller rack** (`ctl_rack.rs`; Devices > Control): add an LFO, its knobs, name, order, remove, connect and disconnect.
+- **Parallel chains** (`cards_ui.rs`; Devices > Chain): a row of cards per chain, edited by device id.
+- **Bus menu** (`bus_menu.rs`; Mixer): a bus strip's kind line or a right-click: Freeze bus / Unfreeze bus.
+- **Pattern Editor tracks** (`arr13_pattern.rs`, `pattern_devices.rs`; Arrangement > Pattern): name, mute, solo, steps
+  per pattern, and in the track window the instrument and the effects.
+
+Measured on `build/zene-w5` (970 commands; first on `zene-w4`), and copied by the fake (`fake/w17.rs`, `fake/racks.rs`):
+
+- `track.param_set` and `songcontroller.param_set` are not in the engine's coalescing list, so every one is an undo
+  step: a knob's drag is drawn here and sent once, when it is let go. It is not heard while it moves.
+- After an undo or a project load a knob's `default` is the restored value, so Reset goes there.
+- `env.*.lfo.wave` (0..6) and a controller's `wave` (0..8) come without `choices`, and their `max` is one past the last
+  shape. `filter.enabled`, `chord.enabled`, `arp.enabled` and `tuning.range_import` come without a display name.
+- `plugin.move` on a parallel chain's device needs `chain`. Without it, or with another chain's number, it answers success
+  and moves nothing (with another's number it records an undo step too). `oop.get_state` lists the own chain only.
+- `freeze.bus` on a bus with something routed in but nothing to play fails with "the bus render failed (exit 1)".
+- `plugin.load` of an instrument cannot be undone. A Pattern Editor track made without an instrument has none.
+- `clip.list` names a pattern's clips, and note commands edit them, but `clip.move`, `clip.resize` and `clip.delete` answer
+  "no clip clip-N (the song has 0)"; `note.audition_start` and `track.move` refuse a Pattern Editor track.
+
+Not built: choosing an LFO's user wave file, connecting a track's own knob to a controller, and which parameters a
+controller drives (the engine has no command, no id and no read for them); a pattern's length, cloned steps and track order
+(refused, above); a step's velocity and a pattern clip in the piano roll (allowed by the engine, not built).
+
+Tests: `w17_tests.rs` (fake engine, unix), unit tests in `knobs.rs` and `track_window.rs` (all platforms), and on a real
+engine `real_w17_tests.rs`: `real_engine_a_tracks_window_sets_its_own_knobs`, `real_engine_the_controller_rack`,
+`real_engine_a_parallel_chains_devices_are_cards`, `real_engine_a_bus_is_frozen_and_unfrozen_from_its_strip`,
+`real_engine_a_pattern_track_is_named_muted_soloed_and_set`.
+
+## Classic piano-roll tools, note tools across clips, lyrics, canvas accessibility (wave 5, W18)
+
+**What exists.** In the piano roll: Fill (Shift+F), Cut Overlaps (Shift+C), Min and Max Length as
+Last and Reverse (Shift+R) on the selection, else every note; a Strum (Shift+J) and a Pitch Bend
+(Shift+T) tool in the Notes menu, the bend drawn on the note; key rows from 25% to 400% (Ctrl+wheel over the keyboard), syllables and slide bands
+on the notes. In the note tools: a *Selected clips* switch (`note.across`), Move Notes to Track, Split Clip
+by Pitch. In Record Options: Add a Trim Lane and Write to End. In Arrangement > View: the time range another
+client set, with *Use it here*. Consolidate Range says what the engine refused, or that there was
+nothing to do. Redo is offered at once after an undo, without waiting for the engine's counts. Every
+edit is one engine command and one undo step.
+
+**Measured** (engines `0.4.0-alpha.8854` and `.8857`). `note.transpose` stops a note at key 0 or 127, it
+does not refuse (the fake did). `range.set` sends no event, so `range.get` is read once a second while the View
+view is shown. `note.list` carries `lyric` and `slide`; the store keeps them from its own read, so drawing them costs
+no request. The accessibility check passes on every canvas of a real project (`real_a11y_canvas_tests.rs`);
+it found the library's *More results* button out of Tab's reach, now fixed. No person has used a screen
+reader on it.
+
+**Not built.** Glue (`note.edit` cannot remove a note, so it would be two undo steps), `.xpt` clip files (no command reads
+or writes one), drawing a slide note in one stroke (two commands), a bend on several notes whose curves
+differ (`note.pitch_curve_set` writes one curve to all), `chain.rename` (its list is in the devices
+panel), step input from a MIDI keyboard.
 
 ## Hosted CI
 

@@ -106,7 +106,8 @@ const IGNORED_GROUPS: &[&str] = &[
     "session", "app", "automation", "browser", "chord", "clock", "collab", "controller", "crash", "device", "dsp", "export", "feedback", "groove",
     "key_names", "link", "livecode", "location", "marker", "meter", "midi", "modulator", "mts", "oop", "osc", "patcher", "pdc",
     "port", "rack", "remote", "render", "safestart", "scale", "script", "section", "selection", "settings", "shortcuts",
-    "surface", "task", "telemetry", "theme", "tuner", "video", "view", "wasm", "window", "workflow",
+    // W17: a song controller's knobs and connections are read by its panel.
+    "songcontroller", "surface", "task", "telemetry", "theme", "tuner", "video", "view", "wasm", "window", "workflow",
 ];
 
 /// Commands of groups the store otherwise ignores that rewrite one clip's notes (`clip` argument):
@@ -231,6 +232,8 @@ pub fn classify(ev: &Value, p: &EProject) -> Effect {
         }
         // W13: the Pattern Editor's own tracks are not song tracks; its first track makes the song's first pattern track.
         "pattern" => Effect::Dirty(vec![Scope::Tracks]),
+        // W17: a track's own knobs are read by its window.
+        "track" if cmd == "track.param_set" => Effect::Ignore,
         "track" | "bus" | "vca" | "freeze" => Effect::Dirty(vec![Scope::Tracks, Scope::Mixer]),
         // W7: take lanes, warp maps and baked sample edits change one track's clips (lane tags,
         // windows, frames); a detection writes the tempo map.
@@ -239,6 +242,12 @@ pub fn classify(ev: &Value, p: &EProject) -> Effect {
         "mixer" => Effect::Dirty(vec![Scope::Mixer, Scope::Tracks]),
         "chain" => Effect::Dirty(vec![Scope::Mixer, Scope::Tracks, Scope::Devices(None)]),
         "clip" => Effect::Dirty(clip_scopes(cmd, args, p)),
+        // W18: these three reach other clips and tracks than the one they name.
+        "note" if cmd == "note.across" && args["clips"].is_array() && args.get("tracks").is_none() => {
+            Effect::Dirty(args["clips"].as_array().into_iter().flatten().filter_map(|c| c.as_str()).map(|c| Scope::Notes(c.to_string())).collect())
+        }
+        "note" if cmd == "note.move_to_track" => Effect::Dirty(clip_scopes(cmd, args, p)),
+        "note" if cmd == "note.split_by_pitch" => Effect::Dirty(vec![Scope::Tracks, Scope::Mixer]),
         "note" => match str_arg(args, "clip") {
             Some(c) => Effect::Dirty(vec![Scope::Notes(c.to_string())]),
             None => Effect::Full(format!("{cmd} without a clip")),

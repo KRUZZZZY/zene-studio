@@ -88,7 +88,11 @@ pub fn section_view(s: &App, t: &Theme) -> El {
         }
     }
     let scope = if s.sel_notes.is_empty() { "the whole clip (nothing selected)".to_string() } else { format!("the {} selected notes", s.sel_notes.len()) };
-    c.child(section(t, "Note tools")).child(label(format!("Each runs once on {scope}: one engine step."), T_SMALL, t.text_faint).wrap())
+    let (on, clips) = (s.tools.across, crate::w18_tools::across_clips(s).len());
+    let scope = if on { format!("the open clip and every selected MIDI clip ({clips} in all)") } else { scope };
+    let across = on_cmd(toggle(t, on, t.accent).key("nt-across").role("switch").checked(on).label("Selected clips: run the note tools on every selected MIDI clip")
+        .child(label("Selected clips", T_SMALL, if on { t.on_accent } else { t.text_dim })), Command::Tools(TCmd::Across));
+    c.child(section(t, "Note tools")).child(row().child(across)).child(label(format!("Each runs once on {scope}: one engine step."), T_SMALL, t.text_faint).wrap())
         .child(crate::tool_form::groups(s, t, NOTE_GROUPS))
 }
 

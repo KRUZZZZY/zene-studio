@@ -429,6 +429,7 @@ impl App {
             A::RangeFromSelection => match self.sel_range() { Some(r) => self.arr.range = Some(r), None => self.status = "Select clips first".into() },
             A::ClearRange => self.arr.range = None,
             A::RangeOp(op) => match self.arr.range.clone() {
+                Some(r) if op == "consolidate" => self.consolidate_range(&r),
                 Some(r) => { self.arr_op(ArrOp::Range { op: op.into(), range: r, at: Some(here) }); }
                 None => self.status = "Set a range first (Range tool, or Navigate > Range from Loop)".into(),
             },

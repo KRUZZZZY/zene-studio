@@ -6,9 +6,9 @@
 //! the project's seed), the Harmony tab (scales of your own, the tuning table) and the Record panel
 //! (a parameter's automation trim and record flag, the MIDI ports the engine sees).
 //!
-//! Left out on purpose (still deferred in the inventory): `note.across`, `note.move_to_track` and
-//! `note.split_by_pitch` (they make clips and tracks the store would have to follow),
-//! `automation.add_trim` and `automation.write_to_end` (they make lanes), `midi.reconnect_set` (it
+//! W18 added the forms that make clips, tracks and lanes (`note.move_to_track`, `note.split_by_pitch`,
+//! `automation.add_trim`, `automation.write_to_end`; what they need beside their fields is in
+//! `w18_tools.rs`). Left out on purpose (still deferred in the inventory): `midi.reconnect_set` (it
 //! binds a live MIDI port of the machine), `record.arm_track`/`disarm_track` and the take journal.
 
 use crate::tool_table::{Field, Kind, Src, Target, Tool};
@@ -36,6 +36,8 @@ pub static W14_TOOLS: &[Tool] = &[
     t("note.move", "Move To", "One note", Note, &[f("position", "To (song position)", ClipPos, "")], "Move the selected note to a position inside the clip (empty: the play head)"),
     t("note.probability_set", "Set Chance", "One note", Note, &[f("probability", "Chance 0..1", Num, "0.5")], "The chance the selected note plays in a take (1: always; rolled with the project's seed)"),
     t("note.slide_set", "Slide", "One note", Note, &[f("slide", "Slide", Bool, "true")], "Mark the selected note as a slide: its pitch glides from the note before it"),
+    t("note.move_to_track", "Move Notes to Track", "Other tracks", Clip, &[f("track", "Track", Choice(Src::NoteTracks), "")], "Move the notes (the selection, else the clip's) out of this clip into a new clip on another instrument track, at the same place"),
+    t("note.split_by_pitch", "Split Clip by Pitch", "Other tracks", Clip, &[], "Make one new track per key the clip holds, each a copy of its track whose clip keeps only that key: a drum loop into its drums. The clip itself is kept"),
     read(t("note.copy", "Copy Notes (engine clipboard)", "Clipboard", Clip, &[], "Copy the selection (else the clip's notes) to the engine's note clipboard; no undo step")),
     t("note.cut", "Cut Notes (engine clipboard)", "Clipboard", Clip, &[], "Copy the selection (else the clip's notes) to the engine's note clipboard and delete them"),
     t("note.paste", "Paste Notes (engine clipboard)", "Clipboard", Clip, &[f("position", "Earliest at (song position)", ClipPos, "")], "Add the engine clipboard's notes to the open clip, the earliest at a position (empty: the play head)"),
@@ -52,6 +54,8 @@ pub static W14_TOOLS: &[Tool] = &[
     // ---- the Record panel ----
     read(t("automation.trim_get", "Read a Trim", "Automation trim", SelTrack, &[PARAM], "The offset added to a parameter's written automation as it plays (read only)")),
     t("automation.trim_set", "Set a Trim", "Automation trim", SelTrack, &[PARAM, f("offset", "Offset (the control's unit)", Num, "-10")], "Move a parameter's whole written automation up or down while it plays; the curve itself is not changed"),
+    t("automation.add_trim", "Add a Trim Lane", "Automation trim", SelTrack, &[PARAM], "Add a lane under the track whose distance from the middle of the range is added to the parameter's own automation"),
+    t("automation.write_to_end", "Write to End", "Automation trim", SelTrack, &[PARAM, f("ticks", "From (song position; empty: play head)", Pos, ""), f("value", "Value (empty: its value now)", Num, "")], "From a position to the song's end the parameter holds one value; every later point is removed"),
     t("automation.record_mode_set", "Automation Record Flag", "Automation trim", SelTrack, &[PARAM, f("mode", "Record", Choice(Src::Schema), "on")], "Write the control's manual value into its automation clip while the transport runs (on), or stop (off)"),
     read(t("automation.last_touched", "Last Touched Parameter", "Automation trim", Project, &[], "The parameter a person or a command changed last, ready for a lane (read only)")),
     read(t("midi.clients_list", "List MIDI Ports", "MIDI ports", Project, &[], "Every MIDI client and port the engine can see right now (read only)")),

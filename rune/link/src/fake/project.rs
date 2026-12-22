@@ -119,6 +119,8 @@ pub struct FProject {
     pub w13: super::w13::FW13,
     /// W13: clip gain envelopes, pre-fades, snap points and the arranger's view preferences (`w13_clip.rs`).
     pub w13c: super::w13_clip::FW13Clip,
+    /// W17 (wave 5): track knobs, song controllers, frozen buses (`w17.rs`).
+    pub w17: super::w17::FW17,
     next: u64,
     next_ch: u64,
 }
@@ -272,6 +274,13 @@ impl FProject {
 
     /// Answer a read-only command, or `None` if `cmd` is not one.
     pub fn read(&self, cmd: &str, args: &Value) -> Option<Reply> {
+        // W17: a device of a rack's parallel chain.
+        if let Some(r) = super::racks::read_in_chain(self, cmd, args) {
+            return Some(r);
+        }
+        if let Some(r) = super::w17::read(self, cmd, args) {
+            return Some(r);
+        }
         if let Some(r) = super::w16::read(self, cmd, args) {
             return Some(r);
         }
@@ -355,6 +364,16 @@ impl FProject {
 
     /// Carry out an edit. `Ok(None)` when `cmd` is not an edit this fake knows.
     pub fn edit(&mut self, cmd: &str, a: &Value) -> Result<Option<Value>, (&'static str, String)> {
+        // W17: a device of a rack's parallel chain, as one of the channel's own.
+        if let Some(r) = super::racks::in_chain(self, cmd, a) {
+            return r.map(Some);
+        }
+        // W17: track knobs, song controllers, Pattern Editor tracks, bus freeze.
+        if let Some(r) = super::w17::edit(self, cmd, a) {
+            let r = r?;
+            self.modified |= !super::w17::noop(cmd, &r) && cmd != "track.param_get";
+            return Ok(Some(r));
+        }
         // W16: the project notes (modified only when they change).
         if let Some(r) = super::w16::edit(self, cmd, a) {
             let r = r?;

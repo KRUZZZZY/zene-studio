@@ -788,7 +788,7 @@ impl App {
         self.scroll_y = y.clamp(0.0, (content - self.lanes_rect[3]).max(0.0));
     }
     pub fn pr_set_scroll_y(&mut self, y: f32) {
-        let content = (PITCH_HI - PITCH_LO + 1) as f32 * NOTE_H;
+        let content = (PITCH_HI - PITCH_LO + 1) as f32 * self.row_h();
         self.pr_scroll_y = y.clamp(0.0, (content - self.pr_rect[3]).max(0.0));
     }
 

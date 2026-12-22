@@ -452,6 +452,8 @@ pub static ACTIONS: &[Action] = &[
     act("arr.add_automation", "Add Automation Track", M::Track, None, "Add an automation track", C::Arr(AC::AddTrack("automation"))),
     act("arr.add_pattern", "Add Pattern Track", M::Track, None, "Add a pattern (beat/bassline) track", C::Arr(AC::AddTrack("pattern"))),
     act("arr.add_folder", "Add Folder Track", M::Track, None, "Add a folder track to group tracks under", C::Arr(AC::AddTrack("folder"))),
+    // W17: the Qt track window.
+    act("track.window", "Track Window...", M::Track, None, "The selected instrument or sample track's own window: volume, panning, pitch, every other knob of its own the engine publishes, and a test keyboard (the Devices panel's Track view)", C::Desk(crate::desk::DeskCmd::TrackWindow(None))),
     act("arr.remove_track", "Remove Track", M::Track, None, "Delete the selected track with its clips (one undo step brings it back)", C::Arr(AC::RemoveTrack)),
     div(act("arr.track_up", "Move Track Up", M::Track, None, "Move the selected track one place up", C::Arr(AC::MoveTrack(-1)))),
     act("arr.track_down", "Move Track Down", M::Track, None, "Move the selected track one place down", C::Arr(AC::MoveTrack(1))),
@@ -502,6 +504,7 @@ pub static ACTIONS: &[Action] = &[
     act("arr.crossfade_editor", "Crossfade Editor...", M::Clip, None, "Edit the crossfade of the two selected overlapping audio clips: lengths, shapes and mode, drawn", C::Arr(AC::CrossfadeEditor)),
     div(act("arr.range_loop", "Range from Loop", M::Range, None, "The range is the loop region on every track", C::Arr(AC::RangeFromLoop))),
     act("arr.range_sel", "Range from Selection", M::Range, None, "The range spans the selected clips on their tracks", C::Arr(AC::RangeFromSelection)),
+    act("arr.range_take", "Range from Engine", M::Range, None, "Take the time range another client set in the engine (shown in the Arrange tab's View view)", C::Arr(AC::W13(crate::arr13::Cmd::TakeRange))),
     act("arr.range_clear", "Clear Range", M::Range, None, "Forget the range", C::Arr(AC::ClearRange)),
     act("arr.range_split", "Split at Range", M::Range, None, "Cut every clip on the range's tracks at its start and end", C::Arr(AC::RangeOp("split"))),
     act("arr.range_delete", "Delete in Range", M::Range, None, "Remove what lies inside the range, leaving a gap", C::Arr(AC::RangeOp("delete"))),
@@ -539,6 +542,18 @@ pub static ACTIONS: &[Action] = &[
     act("roll.tool_mute", "Tool: Mute", M::Notes, key('t'), "The piano roll's Mute tool: drag across notes to mute them, or unmute when the first is muted (one undo step)", C::Roll(crate::roll_tools::RollCmd::Tool(crate::roll_tools::NoteTool::Mute))),
     act("roll.sound_note", "Sound Selected Note", M::Notes, Some(Chord { primary: false, shift: true, key: ChordKey::Char('a') }), "Press the selected note's key (C4 with none selected) on the clip's track for half a second through the engine's audio device", C::Roll(crate::roll_tools::RollCmd::Sound)),
     act("roll.key_markers", "Key Markers...", M::Notes, None, "Mark the selected note's key, its octaves, the scale or a chord on the piano roll's keyboard, or select every note on the key (also: right-click a key)", C::Roll(crate::roll_tools::RollCmd::Marks(crate::key_marks::MarkCmd::Open(None)))),
+    // W18: the classic piano roll's note tools and row height (`roll_classic.rs`).
+    act("roll.tool_strum", "Tool: Strum", M::Notes, Some(Chord { primary: false, shift: true, key: ChordKey::Char('j') }), "The piano roll's Strum tool: drag a note of a selected chord to spread the chord's starts; hold Shift to curve the spread (one undo step)", C::Roll(crate::roll_tools::RollCmd::Tool(crate::roll_tools::NoteTool::Strum))),
+    act("roll.tool_bend", "Tool: Pitch Bend", M::Notes, Some(Chord { primary: false, shift: true, key: ChordKey::Char('t') }), "The piano roll's Pitch Bend tool: draw a note's pitch curve on the note, a semitone a row (one undo step)", C::Roll(crate::roll_tools::RollCmd::Tool(crate::roll_tools::NoteTool::Bend))),
+    div(act("roll.fill", "Fill", M::Notes, Some(Chord { primary: false, shift: true, key: ChordKey::Char('f') }), "Lengthen the selected notes (or all) to the next note's start, the last ones to the end of the bar", C::Roll(crate::roll_tools::RollCmd::Classic(crate::roll_classic::ClassicCmd::Fill)))),
+    act("roll.cut_overlaps", "Cut Overlaps", M::Notes, Some(Chord { primary: false, shift: true, key: ChordKey::Char('c') }), "Shorten the selected notes (or all) that reach past the next note's start", C::Roll(crate::roll_tools::RollCmd::Classic(crate::roll_classic::ClassicCmd::CutOverlaps))),
+    act("roll.min_length", "Min Length as Last", M::Notes, None, "Lengthen the selected notes (or all) that are shorter than the note last drawn, pressed or resized", C::Roll(crate::roll_tools::RollCmd::Classic(crate::roll_classic::ClassicCmd::MinLength))),
+    act("roll.max_length", "Max Length as Last", M::Notes, None, "Shorten the selected notes (or all) that are longer than the note last drawn, pressed or resized", C::Roll(crate::roll_tools::RollCmd::Classic(crate::roll_classic::ClassicCmd::MaxLength))),
+    act("roll.reverse", "Reverse Notes", M::Notes, Some(Chord { primary: false, shift: true, key: ChordKey::Char('r') }), "Mirror the selected notes (or all) in time, inside the span they cover", C::Roll(crate::roll_tools::RollCmd::Classic(crate::roll_classic::ClassicCmd::Reverse))),
+    div(act("roll.rows_taller", "Taller Key Rows", M::Notes, None, "Zoom the piano roll's key rows in (25% to 400%). Ctrl+wheel over the keyboard does the same", C::Roll(crate::roll_tools::RollCmd::Classic(crate::roll_classic::ClassicCmd::Rows(1))))),
+    act("roll.rows_shorter", "Shorter Key Rows", M::Notes, None, "Zoom the piano roll's key rows out", C::Roll(crate::roll_tools::RollCmd::Classic(crate::roll_classic::ClassicCmd::Rows(-1)))),
+    act("roll.rows_reset", "Default Key Rows", M::Notes, None, "The piano roll's key rows at 100% height", C::Roll(crate::roll_tools::RollCmd::Classic(crate::roll_classic::ClassicCmd::Rows(0)))),
+    act("roll.across", "Note Tools on Selected Clips", M::Notes, None, "Run the note tools on the open clip and every MIDI clip selected in the timeline, as one undo step", C::Tools(crate::tools_ui::TCmd::Across)),
     act("roll.step_input", "Step Input Mode", M::Notes, None, "Enter notes one key at a time at the step cursor: Z..M and Q..P are two octaves, - and = shift them, Right/Left move a step, Escape leaves", C::Tools(crate::tools_ui::TCmd::StepInput)),
     act("note.groove_quantize", "Quantise with Strength and Swing", M::Notes, None, "Quantise with the settings of the Quantise tool in the inspector (grid, strength, swing)", C::Tools(crate::tools_ui::TCmd::Run("groove.quantize"))),
     act("launcher.stop_all", "Stop All Cells", M::Launcher, None, "Stop every playing launcher cell (the engine's command, not an edit)", C::Tools(crate::tools_ui::TCmd::StopAll)),
@@ -1202,7 +1217,7 @@ impl App {
                 // Centre the clip's notes vertically; an empty clip opens around middle C.
                 let (lo, hi) = c.notes().iter().fold((127u8, 0u8), |(lo, hi), n| (lo.min(n.pitch), hi.max(n.pitch)));
                 let mid = if lo > hi { 60.0 } else { (lo as f32 + hi as f32) / 2.0 };
-                self.pr_set_scroll_y((PITCH_HI as f32 - mid) * NOTE_H - 70.0);
+                self.pr_set_scroll_y((PITCH_HI as f32 - mid) * self.row_h() - 70.0);
                 if self.pr_clip != Some(id) {
                     self.sel_notes.clear();
                     self.pr_scroll = 0.0;

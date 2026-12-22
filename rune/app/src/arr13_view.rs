@@ -21,7 +21,7 @@ pub const RULER_LANES: [&str; 4] = ["sections", "markers", "tempo", "chords"];
 pub const MODIFIERS: [&str; 3] = ["alt", "ctrl", "shift"];
 
 pub fn wants() -> Vec<(String, Value)> {
-    ["arrangement.ruler_lanes", "arrangement.navigator", "arrangement.modifier_tools"].iter().map(|c| read(c, json!({}))).collect()
+    ["arrangement.ruler_lanes", "arrangement.navigator", "arrangement.modifier_tools", "range.get"].iter().map(|c| read(c, json!({}))).collect()
 }
 
 fn ruler_col(t: &Theme, d: &DeskView) -> El {
@@ -57,7 +57,7 @@ fn modifier_col(t: &Theme, d: &DeskView) -> El {
     c
 }
 
-fn range_col(s: &App, t: &Theme) -> El {
+fn range_col(s: &App, t: &Theme, d: &DeskView) -> El {
     let mut c = column(t, "v13-range", "Time range and panic", Some(280.0));
     // Rune's own range (the one its Range menu works on; the engine is given it with each operation).
     let clear = |go: Command| btn(t, "v13-range-clear".into(), "Clear range", "Clear the time range, here and in the engine".into(), go);
@@ -69,9 +69,15 @@ fn range_col(s: &App, t: &Theme) -> El {
         }
         None => c = c.child(note(t, "No time range is set.")).child(clear(say("No time range is set"))),
     }
+    // The engine's range, when another client set one that is not the one shown here.
+    if let Some(r) = d.get("range.get", &json!({})).and_then(crate::w18_tools::engine_range).filter(|r| s.arr.range.as_ref() != Some(r)) {
+        let over = if r.tracks.is_empty() { "every track".to_string() } else { format!("{} tracks", r.tracks.len()) };
+        c = c.child(label(format!("The engine's range: beats {} to {} over {over}", beats(r.start / 10), beats(r.end / 10)), T_SMALL, t.text_dim).wrap().key("v13-range-engine"))
+            .child(btn(t, "v13-range-take".into(), "Use it here", "Make the engine's time range the one the Range menu works on".into(), Command::Arr(crate::arrange_cmd::ArrCmd::W13(crate::arr13::Cmd::TakeRange))));
+    }
     c.child(crate::ui::section(t, "MIDI")).child(btn(t, "v13-panic".into(), "Panic: stop every note", "Stop every sounding note of every instrument now (a stuck note); nothing in the project changes".into(), act("transport.panic", json!({}), "MIDI Panic")))
 }
 
 pub fn view(s: &App, t: &Theme, d: &DeskView, r0: El) -> El {
-    r0.child(ruler_col(t, d)).child(modifier_col(t, d)).child(range_col(s, t))
+    r0.child(ruler_col(t, d)).child(modifier_col(t, d)).child(range_col(s, t, d))
 }

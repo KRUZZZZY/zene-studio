@@ -197,7 +197,14 @@ fn strip(s: &App, t: &Theme, o: &crate::mixer_opts::MixerOpts, tr: &Track, info:
         e = e.child(row().center_y().gap(4.0).child(hint(pan, s, "Pan. Drag sideways (Shift for fine moves); double-click to centre; arrows when focused")));
     }
     let kind_line = if by_solo { "BY SOLO".to_string() } else if o.inserts { format!("{kind}{fx}") } else { kind.to_string() };
-    e = e.child(label(kind_line, T_SMALL, if by_solo { t.solo } else { t.text_faint }).truncate().max_w(sw - 6.0).key(format!("strip-kind-{id}")))
+    // W17: a bus's kind line opens its menu (Freeze / Unfreeze), as a right-click on the strip does.
+    let bus = crate::bus_menu::bus(s, id);
+    let frozen = bus.as_ref().is_some_and(|b| b.1);
+    let kind_line = label(if frozen { format!("FROZEN{fx}") } else { kind_line }, T_SMALL, if by_solo { t.solo } else if frozen { t.accent } else { t.text_faint }).truncate().max_w(sw - 8.0).key(format!("strip-kind-{id}"));
+    if bus.is_some() {
+        e = e.on_secondary_press(move |s: &mut App, p, _tx: &mut Tx| crate::bus_menu::open(s, id, Some([p.x, p.y])));
+    }
+    e = e.child(if bus.is_some() { crate::bus_menu::opener(t, id, &tr.name, frozen, kind_line) } else { kind_line })
         .child(row().gap(6.0).child(meter).child(hint(fader, s, "Volume fader. Drag (Shift for fine moves); double-click for 0 dB; arrows when focused (1 dB a step); type a value in the inspector")))
         .child(label(fader_text(tr.volume_db).replace(" (silent)", ""), T_NUM_SMALL, t.text).key(format!("db-{id}")));
     if o.meter_info {
@@ -264,7 +271,7 @@ pub fn view(s: &App, t: &Theme) -> El {
         let pk = peak.map(|(db, c)| ((db * 10.0).round() as i32, c));
         let ver = (crate::timeline::track_hash(tr), s.sel == Selection::Track(tr.id), s.project.audible(tr), out, s.theme, s.meter(tr.id).is_some(), info.map(info_hash), pk, mv.map(|m| m.soloists.len()),
             // W9: the tooltip's delay compensation (`pdc.report`) is part of what the strip shows.
-            crate::devices_w9::strip_tip(s, info, &tr.name), format!("{o:?}"));
+            crate::devices_w9::strip_tip(s, info, &tr.name), format!("{o:?}{:?}", crate::bus_menu::bus(s, tr.id)));
         rune::memo(format!("strip-{}", tr.id), ver, || strip(s, t, &o, tr, info, peak))
     };
     // Lane strips, a separator (`None`), then buses and the master.

@@ -19586,6 +19586,387 @@
 "args_schema": {
 "additionalProperties": false,
 "properties": {
+"name": {
+"type": "string"
+},
+"type": {
+"enum": [
+"lfo"
+],
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Add an LFO controller at the end of the song's list ('type' is 'lfo', the default and the only one this makes; 'name' is optional - the engine numbers it otherwise). The reply is its row. A controller's row: `index` (its place in the list, from 0 - the number every other songcontroller.* command takes, and the one a saved connection names), `name`, `type` (lfo, peak, midi, dummy), `connections` (how many parameters it drives) and `params`. One undo step.",
+"group": "songcontroller",
+"id": "songcontroller.add",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"index": {
+"type": "integer"
+},
+"parameter": {
+"type": "string"
+},
+"target": {
+"type": "string"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"index"
+],
+"type": "object"
+},
+"description": "Connect a parameter to the controller at 'index', so the controller drives it: the parameter as automation.* addresses it (track + parameter) or by the name controller.surface_state shows ('target'). Refused, with nothing changed, when the parameter already has a connection or a MIDI mapping (take it off first) and when it is a knob of that controller itself. The reply gives `control` (the parameter's full name), `index` and `connected`. One undo step.",
+"group": "songcontroller",
+"id": "songcontroller.connect",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"parameter": {
+"type": "string"
+},
+"target": {
+"type": "string"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+},
+"description": "Take a parameter's connection to a song controller off (the parameter addressed as songcontroller.connect takes it). not_found when it has none; a MIDI mapping is controller.unmap's. The reply gives `control`, the `index` of the controller it was connected to and `connected` (false). One undo step, which connects it to the same controller again.",
+"group": "songcontroller",
+"id": "songcontroller.disconnect",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "The song's controllers - the Controller Rack's LFO controllers and the peak controllers its Peak Controller effects publish - in the order the project keeps them. A controller's row: `index` (its place in the list, from 0 - the number every other songcontroller.* command takes, and the one a saved connection names), `name`, `type` (lfo, peak, midi, dummy), `connections` (how many parameters it drives) and `params`. `params` lists an lfo's knobs with `param`, `display_name`, `type` (float, int), `value`, `min`, `max` and `step`; it is empty for the other types (a peak controller's knobs are its effect's: plugin.param_get). An lfo's knobs: base (0..1), speed, amount (-1..1), phase (degrees), wave (0 sine, 1 triangle, 2 saw, 3 square, 4 moog saw, 5 exponential, 6 white noise, 7 user wave) and multiplier (0 x1, 1 x100, 2 /100) - the names the project file saves them under. Read-only.",
+"group": "songcontroller",
+"id": "songcontroller.list",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"index": {
+"type": "integer"
+},
+"param": {
+"type": "string"
+},
+"value": {
+"type": "number"
+}
+},
+"required": [
+"index",
+"param",
+"value"
+],
+"type": "object"
+},
+"description": "Set one knob of the LFO controller at 'index'. An lfo's knobs: base (0..1), speed, amount (-1..1), phase (degrees), wave (0 sine, 1 triangle, 2 saw, 3 square, 4 moog saw, 5 exponential, 6 white noise, 7 user wave) and multiplier (0 x1, 1 x100, 2 /100) - the names the project file saves them under. 'value' is a number inside the knob's range (a whole number for wave and multiplier); anything else is refused invalid_args and nothing is written - no clamping. The reply reads the knob back with `previous` and `changed`. One undo step; none when the knob already has that value.",
+"group": "songcontroller",
+"id": "songcontroller.param_set",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"index": {
+"type": "integer"
+}
+},
+"required": [
+"index"
+],
+"type": "object"
+},
+"description": "Remove the LFO controller at 'index'. Refused, with nothing removed, while a parameter is connected to it (disconnect each first: a removal would drop the connections with no way back) and for a controller that is not an lfo (a peak controller goes with its effect). The controllers after it move down one place. One undo step, which makes the controller again from its saved form at the same place.",
+"group": "songcontroller",
+"id": "songcontroller.remove",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"index": {
+"type": "integer"
+},
+"name": {
+"type": "string"
+}
+},
+"required": [
+"index",
+"name"
+],
+"type": "object"
+},
+"description": "Give the controller at 'index' the name 'name' (any type of controller). The reply is its row with `previous` and `changed`. One undo step; none when it already has that name.",
+"group": "songcontroller",
+"id": "songcontroller.rename",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"index": {
+"type": "integer"
+},
+"to": {
+"type": "integer"
+}
+},
+"required": [
+"index",
+"to"
+],
+"type": "object"
+},
+"description": "Move the controller at 'index' to place 'to' of the list; the ones between close up, and what each one drives stays as it is. The reply is its row at its new `index`, with `previous` (the place it had) and `changed`. One undo step; none when it is already there.",
+"group": "songcontroller",
+"id": "songcontroller.move",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"param": {
+"type": "string"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track",
+"param"
+],
+"type": "object"
+},
+"description": "One of a track's own knobs, by the name track.param_list gives it: its value, range, step, default and whether it is automated. A name the track does not have is not_found. Read-only. 'track' is a trk-<n> id: a song track, or one of the Pattern Editor's own (pattern.get_state lists those).",
+"group": "track",
+"id": "track.param_get",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"automated": {
+"type": "boolean"
+},
+"default": {
+"type": "number"
+},
+"display_name": {
+"type": "string"
+},
+"max": {
+"type": "number"
+},
+"min": {
+"type": "number"
+},
+"param": {
+"type": "string"
+},
+"step": {
+"type": "number"
+},
+"track": {
+"type": "string"
+},
+"type": {
+"enum": [
+"float",
+"int",
+"bool"
+],
+"type": "string"
+},
+"value": {
+"type": "number"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track"
+],
+"type": "object"
+},
+"description": "A track's own knobs - not its instrument's or its effects' (plugin.param_get) and not its mixer channel's (mixer.get_state). An instrument track has vol (volume, percent), pan (panning, -100..100), pitch (cents), pitchrange (semitones), basenote, firstkey, lastkey (keys) and usemasterpitch (a switch); a sample track has vol and pan. They are the names the project file saves them under. Each row: `param`, `display_name`, `type` (float, int, bool), `value`, `min`, `max`, `step`, `default` and `automated`. A track type with no knobs of its own answers an empty list. Read-only. 'track' is a trk-<n> id: a song track, or one of the Pattern Editor's own (pattern.get_state lists those).",
+"group": "track",
+"id": "track.param_list",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"count": {
+"type": "integer"
+},
+"params": {
+"type": "array"
+},
+"track": {
+"type": "string"
+},
+"type": {
+"type": "string"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"param": {
+"type": "string"
+},
+"track": {
+"type": "string"
+},
+"value": {
+"type": "number"
+}
+},
+"required": [
+"track",
+"param",
+"value"
+],
+"type": "object"
+},
+"description": "Set one of a track's own knobs. An instrument track has vol (volume, percent), pan (panning, -100..100), pitch (cents), pitchrange (semitones), basenote, firstkey, lastkey (keys) and usemasterpitch (a switch); a sample track has vol and pan. They are the names the project file saves them under. 'value' is a number inside the knob's range (a whole number for an int knob; 0 or 1 for a switch); anything else is refused invalid_args and nothing is written - no clamping. The reply reads the knob back, with `previous` and `changed`. One undo step (the model's journal checkpoint); none when the knob already has that value. 'track' is a trk-<n> id: a song track, or one of the Pattern Editor's own (pattern.get_state lists those).",
+"group": "track",
+"id": "track.param_set",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"additionalProperties": false,
+"properties": {
+"automated": {
+"type": "boolean"
+},
+"changed": {
+"type": "boolean"
+},
+"default": {
+"type": "number"
+},
+"display_name": {
+"type": "string"
+},
+"max": {
+"type": "number"
+},
+"min": {
+"type": "number"
+},
+"param": {
+"type": "string"
+},
+"previous": {
+"type": "number"
+},
+"step": {
+"type": "number"
+},
+"track": {
+"type": "string"
+},
+"type": {
+"enum": [
+"float",
+"int",
+"bool"
+],
+"type": "string"
+},
+"value": {
+"type": "number"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
 "track": {
 "type": "string"
 }
@@ -24137,8 +24518,226 @@
 "required": [],
 "type": "object"
 }
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"args": {
+"type": "object"
+},
+"clips": {
+"type": "array"
+},
+"command": {
+"type": "string"
+},
+"tracks": {
+"type": "array"
+}
+},
+"required": [
+"command"
+],
+"type": "object"
+},
+"description": "Edit several clips at once: run one clip-scoped note command ('command': note.transpose, note.velocity_scale, note.velocity_offset, note.randomize, note.scale, note.ratchet, note.transform_where, note.restore_timing, groove.quantize, groove.apply or scale.snap_notes) with the same 'args' on every cl",
+"group": "note",
+"id": "note.across",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+},
+"scope": {
+"enum": [
+"clip",
+"selection"
+],
+"type": "string"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"clip",
+"track"
+],
+"type": "object"
+},
+"description": "Move the notes in 'scope' ('selection' when left out, or 'clip') out of their clip into a new clip on instrument track 'track', at the same place. One undo step.",
+"group": "note",
+"id": "note.move_to_track",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"clip": {
+"type": "string"
+}
+},
+"required": [
+"clip"
+],
+"type": "object"
+},
+"description": "Split a clip by key: one new track per key it holds, each a copy of the clip's track (its instrument and effects) whose clip keeps only that key's notes - a drum loop into its drums. One undo step.",
+"group": "note",
+"id": "note.split_by_pitch",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"parameter": {
+"type": "string"
+},
+"track": {
+"type": "string"
+}
+},
+"required": [
+"track",
+"parameter"
+],
+"type": "object"
+},
+"description": "A trim lane: a RELATIVE clip under the track whose distance from the middle of the parameter's range is added to what the parameter's own automation (or its value) says - the offset curve of trim automation. One undo step.",
+"group": "automation",
+"id": "automation.add_trim",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {
+"parameter": {
+"type": "string"
+},
+"ticks": {
+"maximum": 2147483647,
+"minimum": 0,
+"type": "integer"
+},
+"track": {
+"type": "string"
+},
+"value": {
+"type": "number"
+}
+},
+"required": [
+"track",
+"parameter",
+"ticks"
+],
+"type": "object"
+},
+"description": "Write to end: from 'ticks' (song ticks) to the song's end the control holds 'value' (its own unit, range-checked; its current value when left out). Every later point is removed, the point at 'ticks' steps from the curve's value there to the new one, and a point at the song's end (the end of its last",
+"group": "automation",
+"id": "automation.write_to_end",
+"mutating": true,
+"requires": [],
+"result_schema": {
+"type": "object"
+}
+},
+{
+"args_schema": {
+"additionalProperties": false,
+"properties": {},
+"required": [],
+"type": "object"
+},
+"description": "Render each covered sample track's clips inside the range into ONE clip (clip.consolidate per track - clips crossing an edge are refused: range.split first). The tracks' consolidations are one undo step, which control.undo reverts for every track together.",
+"group": "range",
+"id": "range.consolidate",
+"mutating": false,
+"requires": [],
+"result_schema": {
+"properties": {
+"changes": {
+"additionalProperties": false,
+"description": "Every arrangement clip this call created, removed or modified (position, length, start offset or track), each named once, side effects of the overlap and ripple rules included; states maps each created or modified clip to [track, position, length, start_offset]. docs/CLIP-CHANGE-REPORT.md",
+"properties": {
+"created": {
+"items": {
+"type": "string"
+},
+"type": "array"
+},
+"modified": {
+"items": {
+"type": "string"
+},
+"type": "array"
+},
+"removed": {
+"items": {
+"type": "string"
+},
+"type": "array"
+},
+"states": {
+"type": "object"
+},
+"tracks": {
+"additionalProperties": false,
+"properties": {
+"created": {
+"items": {
+"type": "string"
+},
+"type": "array"
+},
+"removed": {
+"items": {
+"type": "string"
+},
+"type": "array"
+}
+},
+"required": [],
+"type": "object"
+}
+},
+"required": [
+"created",
+"removed",
+"modified",
+"states"
+],
+"type": "object"
+}
+},
+"type": "object"
+}
 }
 ],
-"count": 613,
+"count": 624,
 "proto": 1
 }

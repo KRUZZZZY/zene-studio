@@ -901,9 +901,12 @@
    ]
   },
   "range.consolidate": {
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "sent by Range > Consolidate (rune/app/src/arrange_model.rs:546) but not proven: on the real engine, over a bar holding MIDI clips, it made no undo step and changed no clip (W13: test:real_engine_video_lane_view_preferences_range_clear_and_panic records it in evidence.json, range_operations); a range of audio clips was not tried"
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w18_tools.rs:134",
+    "test:consolidate_range_says_what_the_engine_did_and_the_engines_range_can_be_taken",
+    "test:real_engine_w18_note_automation_and_range_controls"
+   ]
   },
   "mixer.create_return": {
    "status": "equivalent",
@@ -1359,12 +1362,22 @@
    "blocked_by": "serve mode refuses it: \"command 'shortcuts.set' requires an interface: this instance has no main window\" (measured on 0.4.0-alpha.8846, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p10.py, output p10.out line 42). Rune sends it from Workspace > Key Maps and shows that refusal (rune/app/src/ws_layouts.rs:71, test:real_engine_workspace_look_layouts_and_key_maps_w16); Rune's own key map binds its own actions only"
   },
   "project.copy_tracks": {
-   "status": "blocked",
-   "blocked_by": "serve mode refuses it: \"this instance has no clipboard\" (measured on 0.4.0-alpha.8853, W16; reproduction ~/.cache/zene-tmp/rune-w16/probe/p15.py, output p15.out). Rune sends it from Workspace > Other Projects and shows the refusal (rune/app/src/ws_engine.rs:72, test:real_engine_other_projects_launcher_extras_and_sync_w16)"
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/ws_engine.rs:71",
+    "test:another_project_is_switched_to_after_the_unsaved_question_and_tracks_go_through_the_engines_clipboard",
+    "test:real_engine_other_projects_launcher_extras_and_sync_w16"
+   ],
+   "note": "an engine without a clipboard answers a payload, which Rune keeps for the paste"
   },
   "project.paste_tracks": {
-   "status": "blocked",
-   "blocked_by": "its only source is project.copy_tracks, which serve mode refuses (\"this instance has no clipboard\"), so a real engine answers every paste \"the clipboard holds no tracks\": the success path cannot be reached or verified (reproduction ~/.cache/zene-tmp/rune-w16/probe/p15.py). Rune sends it from Workspace > Other Projects and shows the refusal (rune/app/src/ws_engine.rs:75, test:real_engine_other_projects_launcher_extras_and_sync_w16)"
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/ws_engine.rs:75",
+    "test:another_project_is_switched_to_after_the_unsaved_question_and_tracks_go_through_the_engines_clipboard",
+    "test:real_engine_other_projects_launcher_extras_and_sync_w16"
+   ],
+   "note": "real engine: refused while nothing was copied, then one pasted track and one undo step"
   },
   "session.launch_group": {
    "status": "equivalent",
@@ -1388,7 +1401,7 @@
    "status": "equivalent",
    "evidence": [
     "rune/app/src/zene_file.rs:183",
-    "test:another_project_is_switched_to_after_the_unsaved_question_and_the_clipboards_refusal_is_shown",
+    "test:another_project_is_switched_to_after_the_unsaved_question_and_tracks_go_through_the_engines_clipboard",
     "test:real_engine_other_projects_launcher_extras_and_sync_w16"
    ]
   },
@@ -1424,6 +1437,54 @@
    ],
    "note": "BLOCKED by the owner's rule of 2026-12-03 (a fake-engine proof alone does not count as equivalent): the engine refuses it for a control with no MIDI binding, and binding one on a real engine listens on the machine's MIDI inputs: not sent to a real engine (refusals measured, ~/.cache/zene-tmp/rune-w16/probe/p16.out)",
    "blocked_by": "needs a control with a MIDI binding, and binding one on a real engine listens on the machine's MIDI inputs, which the test rules forbid: proven on the fake engine only (refusals measured on the real engine)"
+  },
+  "note.across": {
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w18_tools.rs:74",
+    "test:a_note_tool_runs_on_every_selected_clip_as_one_step",
+    "test:real_engine_w18_note_automation_and_range_controls"
+   ]
+  },
+  "note.move_to_track": {
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w14_tools.rs:39",
+    "test:notes_move_to_another_track_and_a_clip_splits_by_pitch_as_one_step_each",
+    "test:real_engine_w18_note_automation_and_range_controls"
+   ]
+  },
+  "note.split_by_pitch": {
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w14_tools.rs:40",
+    "test:notes_move_to_another_track_and_a_clip_splits_by_pitch_as_one_step_each",
+    "test:real_engine_w18_note_automation_and_range_controls"
+   ]
+  },
+  "automation.add_trim": {
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w14_tools.rs:57",
+    "test:a_trim_lane_and_write_to_end_are_one_step_each_on_the_selected_track",
+    "test:real_engine_w18_note_automation_and_range_controls"
+   ]
+  },
+  "automation.write_to_end": {
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/w14_tools.rs:58",
+    "test:a_trim_lane_and_write_to_end_are_one_step_each_on_the_selected_track",
+    "test:real_engine_w18_note_automation_and_range_controls"
+   ]
+  },
+  "range.get": {
+   "status": "equivalent",
+   "evidence": [
+    "rune/app/src/arr13_view.rs:24",
+    "test:consolidate_range_says_what_the_engine_did_and_the_engines_range_can_be_taken",
+    "test:real_engine_w18_note_automation_and_range_controls"
+   ]
   }
  },
  "rows": [
@@ -2876,9 +2937,9 @@
    "groups": [
     "note"
    ],
-   "status": "deferred",
-   "note": "Deferred at the wave-4 integration: W14 closed the two gaps the row was blocked on, but the whole Qt scope was not re-audited then, and an audit of src/gui/editors/PianoRoll.cpp against the Rune sources finds these not built in Rune's piano roll: the Note tools menu's Glue (PianoRoll.cpp:5425), Cut overlaps (5447), Min length as last and Max length as last (5451, 5454) and Reverse Notes (5457), for which the engine has no dedicated command either (a client would compose them from note.edit, note.resize and note.remove); clip import and export as an .xpt file (5382, 5384); vertical zooming (5497: Rune's key rows have one height); and the pitch-bending tool, which draws a note's detuning curve on the note (4677), where Rune types the curve into a form (note.pitch_curve_set). The audit was a search of the Rune sources for each tool the Qt toolbars and menus construct, not a session by a person. Built and tested: Single-note audition: a key held on the roll's keyboard, a pressed or dragged note, a note added by a click and the Play tool sound through the engine's note.audition_start/_stop (engine a483cb4c29), never an undo step; on the real engine the held key is read back through a second connection. Tests run on the Dummy device, so no person has HEARD it. The keyboard's semitone-marker menu (right-click a key, or Notes > Key Markers): mark or unmark the key, the key in every octave, the scale context from the key, one of the engine's chords on the key, unmark all, select all notes on the key; marks shade rows and are view state as in the Qt editor (the Qt menu's scale and chord come from its two combo boxes; Rune's are the engine's scale context and a chord stepper). Also W14: the note editor's tools (draw, select, slice, erase, play, paint, mute), each stroke one engine command and one undo step. Earlier lanes: W8 range selection and the note menu. Evidence of what is built: test:real_engine_roll_tools_audition_and_key_markers, test:real_engine_piano_roll_note_editing, test:a_key_or_a_note_held_sounds_through_the_engines_audition_and_is_never_an_undo_step, test:each_stroke_tool_commits_once_as_one_engine_command_and_one_undo_step, test:the_keyboards_menu_marks_keys_octaves_and_selects_the_notes_on_a_key, test:the_select_and_play_tools_and_the_engines_tool_list, test:shift_click_selects_a_range_and_the_menu_key_opens_the_note_menu",
-   "owner_accepted": false
+   "status": "blocked",
+   "blocked_by": "Two engine gaps, measured by W18 on 0.4.0-alpha.8854 and .8857: (1) Glue (PianoRoll.cpp:5425) cannot be one undo step: joining notes is a resize plus removals, and note.edit refuses the removal (\"note.edit: edits[0].remove is not an editable note field\"), so it needs a command such as note.glue; (2) .xpt clip files (5382, 5384): clip.import_file answers \"is neither a MIDI file nor audio this build reads\" and no command writes one. Also not built: drawing a slide note directly (note.add and note.slide_set are two steps)",
+   "note": "W18 built: Cut overlaps, Min length as last, Max length as last, Reverse Notes and Fill, on the selection or else all notes, each one note.edit and one undo step (a note never passes the clip's end, where Qt would grow the clip); the Strum tool; the pitch-bend tool, which draws a note's curve on the note through note.pitch_curve_set, one undo step a drag (selected notes whose curves differ are bent one at a time: the command writes one curve to all the notes it names); vertical zoom of the key rows, 25% to 400%, by menu, keys and Ctrl+wheel over the keyboard. Built and tested: Single-note audition: a key held on the roll's keyboard, a pressed or dragged note, a note added by a click and the Play tool sound through the engine's note.audition_start/_stop (engine a483cb4c29), never an undo step; on the real engine the held key is read back through a second connection. Tests run on the Dummy device, so no person has HEARD it. The keyboard's semitone-marker menu (right-click a key, or Notes > Key Markers): mark or unmark the key, the key in every octave, the scale context from the key, one of the engine's chords on the key, unmark all, select all notes on the key; marks shade rows and are view state as in the Qt editor (the Qt menu's scale and chord come from its two combo boxes; Rune's are the engine's scale context and a chord stepper). Also W14: the note editor's tools (draw, select, slice, erase, play, paint, mute), each stroke one engine command and one undo step. Earlier lanes: W8 range selection and the note menu. Evidence of what is built: test:real_engine_classic_note_tools_and_drawn_pitch_bend, test:real_engine_roll_tools_audition_and_key_markers, test:real_engine_piano_roll_note_editing, test:a_key_or_a_note_held_sounds_through_the_engines_audition_and_is_never_an_undo_step, test:each_stroke_tool_commits_once_as_one_engine_command_and_one_undo_step, test:the_keyboards_menu_marks_keys_octaves_and_selects_the_notes_on_a_key, test:the_select_and_play_tools_and_the_engines_tool_list, test:shift_click_selects_a_range_and_the_menu_key_opens_the_note_menu"
   },
   {
    "kind": "qt_workflow",
@@ -2889,9 +2950,9 @@
    "groups": [
     "note"
    ],
-   "status": "blocked",
-   "blocked_by": "note.list reports no lyrics and no slide flag (W4 gap, re-measured by W8 probe ~/.cache/zene-tmp/rune-w8/p5.py on 0.4.0-alpha.8823): lyrics can be set (the Lyrics form) but not drawn on the notes. Built by W8: drawn CC, pitch-bend, aftertouch, per-note pitch-curve and MPE lanes (test:a_cc_lane_is_drawn_and_edited_by_click_drag_and_keys, test:a_notes_pitch_curve_and_mpe_stream_are_drawn_lanes), the keyboard Step Input mode with the Qt mode's two QWERTY rows, octave keys, rests and the cursor (test:keyboard_step_input_enters_notes_at_the_cursor, test:real_engine_drawn_controller_lanes_and_step_input); a MIDI keyboard is not a step source (Rune opens no MIDI port)",
-   "note": "evidence of what is built: test:keyboard_step_input_enters_notes_at_the_cursor"
+   "status": "deferred",
+   "note": "Not built: step input from a MIDI keyboard (the Qt editor's step recorder takes one; Rune opens no MIDI port), so the row is not equivalent. The gap it was blocked on is closed: note.list reports each note's lyric and slide (0.4.0-alpha.8854 and .8857), and W18 draws them, a syllable on the note and a band at a slide note's end, both also in the note's accessible value, from the store's own read of the clip (test:real_engine_lyrics_and_slides_are_drawn_on_the_notes, test:lyrics_and_slides_are_drawn_on_the_notes_and_follow_the_engine). Built by W18 besides: the note tools on every selected clip, notes to another track and split by pitch (test:real_engine_w18_note_automation_and_range_controls). Built by W8: drawn CC, pitch-bend, aftertouch, per-note pitch-curve and MPE lanes (test:a_cc_lane_is_drawn_and_edited_by_click_drag_and_keys, test:a_notes_pitch_curve_and_mpe_stream_are_drawn_lanes), the keyboard Step Input mode with the Qt mode's two QWERTY rows, octave keys, rests and the cursor (test:keyboard_step_input_enters_notes_at_the_cursor, test:real_engine_drawn_controller_lanes_and_step_input)",
+   "owner_accepted": false
   },
   {
    "kind": "qt_workflow",
@@ -2973,9 +3034,9 @@
     "note",
     "track"
    ],
-   "status": "blocked",
-   "note": "W4: the melodic step grid works on song MIDI clips; launcher cells can play patterns by number. W13: the Arrangement panel's Pattern view lists the patterns and the Pattern Editor's own tracks (pattern.get_state) and adds and removes them (pattern.track_add, pattern.track_remove; test:real_engine_folder_routing_summary_clips_versions_bus_comp_and_pattern_tracks, test:the_pattern_view_lists_adds_and_removes_pattern_editor_tracks). The three pattern.* commands have command rows since the wave-4 integration recaptured the surface (955 ids), with these two tests as their evidence. Not built in Rune, though the engine now allows it: muting, soloing and renaming a Pattern Editor track, and editing a pattern clip's steps and notes (the engine lane states that note.list/add/remove/move/resize/velocity_set/edit, note.step_get_state/step_set and roll.get_state resolve a pattern clip since a483cb4c29; no Rune test drives them on one)",
-   "blocked_by": "the instrument and the clips of a Pattern Editor track are out of the control surface's reach. Measured at the wave-4 integration on engine 0.4.0-alpha.8846+a483cb4 (~/.cache/zene-tmp/rune-w4int/probe/p4.py, output p4.out): track.get_state, track.rename and track.set_mute now answer for a Pattern Editor track (one undo step each for the two edits; on 0.4.0-alpha.8838 track.set_mute answered 'no track trk-N (the song has M)'), but plugin.load on one and clip.list on one answer 'no track trk-N (the song has M)', and track.remove answers that the id is 'a Pattern Editor track, not a song track', so a pattern track's instrument cannot be chosen or edited from Rune. The real-engine test keeps both answers in its evidence.json (pattern_track_addressed_by_track_command, pattern_track_clips_by_clip_list). Earlier reproduction: ~/.cache/zene-tmp/rune-w4/repro-pattern-editor.json (W4 report)"
+   "status": "deferred",
+   "note": "Measured in W17 (wave 5) on build/zene-w5 (970 commands). Built in the Arrangement panel's Pattern view: the patterns, the Pattern Editor's own tracks (add, remove, name, mute, solo) and, for the pattern chosen, each instrument track's steps (sixteenths; a press sets or clears one, one undo step each); Open shows a track's window: its instrument with its parameters, choosing another, its effects as cards, and its own knobs (test:real_engine_a_pattern_track_is_named_muted_soloed_and_set, test:pattern_tracks_are_programmed_by_steps, test:a_pattern_tracks_instrument_and_effects_are_edited_in_its_window, test:a_pattern_track_is_named_muted_soloed_and_opened_from_the_pattern_view, test:real_engine_folder_routing_summary_clips_versions_bus_comp_and_pattern_tracks). Deferred, not equivalent: a pattern's length cannot be changed and its steps not cloned (clip.move, clip.resize and clip.delete answer \"no clip clip-N\" for a pattern's clip); tracks cannot be reordered (track.move: \"is a Pattern Editor track, not a song track\"); not built in Rune though the engine allows it: a step's velocity, and opening a pattern's clip in the piano roll; the samples and automation of such tracks are only listed",
+   "owner_accepted": false
   },
   {
    "kind": "qt_workflow",
@@ -3125,9 +3186,12 @@
    "groups": [
     "freeze"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "Measured at the wave-4 integration on engine 0.4.0-alpha.8846+a483cb4 (~/.cache/zene-tmp/rune-w4int/probe/p3.py, output p3.out): freeze.bus refuses a regular channel by design ('only a bus can be frozen; freeze.track freezes a track'), as the Qt menu shows the entry on a bus only (MixerBusFreezeMenu.cpp:40); on a bus.create bus with nothing routed it answers 'nothing is routed to the bus: there is nothing to render'; with a channel routed in and an empty song it answers 'the bus render failed (exit 1)' (also W15's ~/.cache/zene-tmp/rune-w15/probe10.out); with a channel routed in whose track has a clip with a note it freezes the bus (frozen true, audio_ready true, one undo step) and freeze.unfreeze_bus thaws it. So the engine can do the Qt workflow; the earlier reason ('refuses every channel') described the bus of track.add_to_new_bus, which is not a bus.create bus. Deferred, not equivalent: no Rune test, fake or real, drives a bus freeze that succeeds (test:real_engine_audio_tools_w7 sends Freeze Bus from the Audio panel and shows the refusal), and Rune offers it as a form in the Audio panel, not on the bus strip's own menu as the Qt mixer does. The empty-song failure names no reason a person can act on (engine wart, reported)"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_a_bus_is_frozen_and_unfrozen_from_its_strip",
+    "test:a_bus_strips_menu_freezes_and_unfreezes_it_and_a_plain_channel_has_none"
+   ],
+   "note": "Measured in W17 (wave 5) on build/zene-w5 (970 commands). The bus strip's own menu (its kind line, or a right-click on the strip) has Freeze bus, or Unfreeze bus while it is frozen; a plain channel has none, as in Qt. The real-engine test freezes a bus.create bus with a channel and a note routed in, undoes, redoes and unfreezes it (one step each), and shows the engine's refusal for a bus with nothing routed in"
   },
   {
    "kind": "qt_workflow",
@@ -3254,9 +3318,14 @@
     "plugin",
     "rack"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "Measured at the wave-4 integration on the engine built from 9366e3f4af (it reports 0.4.0-alpha.8854+0274469; 964 ids in 80 groups): rack.get_state now lists each chain's devices (`device_list`, with their parameters; ~/.cache/zene-tmp/rune-w4int/probe/p7.py, output p7.out), which closes the gap this row was blocked on (it read: 'no engine read lists a parallel chain's devices', ~/.cache/zene-tmp/rune-w9/repro_parallel_chain_devices.py, measured on an older engine). Deferred: Rune still shows a parallel chain as a device count with Add, not a card for each of its devices as the Qt panel draws, and the fake's rack.get_state has no device_list. Built in W9's Devices > Chain: cards in signal order for the track's and the channel's own chain (on/off, move, Insert Before / After, Add, parameters, fold, randomise, blend, remove, hosting, More), each parallel chain with its device count and Add (test:device_cards_insert_before_after_move_bypass_fold_and_parallel_chains, test:real_engine_device_cards_drum_rack_and_clip_effects)"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_a_parallel_chains_devices_are_cards",
+    "test:real_engine_device_cards_drum_rack_and_clip_effects",
+    "test:device_cards_insert_before_after_move_bypass_fold_and_parallel_chains",
+    "test:a_parallel_chains_devices_are_cards_that_edit_them_and_leave_the_own_chain_alone"
+   ],
+   "note": "Measured in W17 (wave 5) on build/zene-w5 (970 commands). Devices > Chain: cards in signal order for the track's and the channel's own chain and for each parallel chain of the channel's rack (rack.get_state's device_list): on / off, move within the chain, Insert Before / After, Add, parameters, fold, randomise, blend, remove, More. The parameters of a parallel chain's device open beside its card, not in the inspector; its hosting line is not shown, because oop.get_state lists the channel's own chain only"
   },
   {
    "kind": "qt_workflow",
@@ -3306,7 +3375,7 @@
     "plugin"
    ],
    "status": "blocked",
-   "blocked_by": "Linux X11/XWayland only (FABLE-RUNE-REPORT Q050-515: KWin checked, openbox not run); Windows: the engine link is not built (named pipe, Q050-524); macOS: no cross-process child windows, on-top only, never run; native Wayland: no parent relation",
+   "blocked_by": "Linux X11/XWayland only (FABLE-RUNE-REPORT Q050-515: KWin checked, openbox not run); Windows: the engine link (named pipe) has not run against a Windows engine yet (Q050-524); macOS: no cross-process child windows, on-top only, never run; native Wayland: no parent relation",
    "evidence": [
     "test:an_editor_opens_beside_rune_comes_to_the_front_and_closes_every_way"
    ]
@@ -3337,8 +3406,9 @@
     "track",
     "plugin"
    ],
-   "status": "blocked",
-   "blocked_by": "the engine has no command for the window's Envelope / filter / LFO page, its Chord stacking and arpeggio page, MIDI input, the Tuning page or the test keyboard (no command id of the 964 on the surface names them; earlier reproduction ~/.cache/zene-tmp/rune-w9/repro_instrument_window_gaps.py). Measured at the wave-4 integration on the engine built from 9366e3f4af (it reports 0.4.0-alpha.8854+0274469; 964 ids in 80 groups): track.param_list / param_get / param_set now publish an instrument track's own vol, pan, pitch, pitchrange, basenote, firstkey, lastkey and usemasterpitch (~/.cache/zene-tmp/rune-w4int/probe/p5.py, output p5.out), so the window's volume, panning, pitch and pitch range knobs are no longer an engine gap; Rune does not drive track.param_* yet. Built in Devices > Instrument and Synth: the track's name, mute, solo, mixer channel, note delay, Open file, Save / Load preset (W9), the Plugin page as a grouped panel of drawn controls (W9 Synth view), the Effects page (W9 Chain view), MIDI out and controller maps (W8), the layer rack with zones and a layer's instrument (test:the_track_column_names_mutes_routes_delays_and_opens_files_for_instrument_and_sample_tracks, test:the_instrument_panel_groups_knobs_selectors_and_switches, test:real_engine_card_more_and_the_track_column, test:real_engine_every_builtin_instrument_has_a_grouped_panel)"
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "Measured in W17 (wave 5) on build/zene-w5 (970 commands). Built in Devices > Track: every knob track.param_list publishes of an instrument track (83: volume, panning, pitch, pitch range, base / first / last note, master pitch; the three envelopes with their LFOs; filter; chord stacking; arpeggio; MIDI input and output; tuning), a page per dotted prefix, with typed values, key steps, a reset to the engine's default, named selectors, one undo step per edit, and a test keyboard (test:real_engine_a_tracks_window_sets_its_own_knobs, test:the_track_window_sets_every_knob_as_one_step_and_follows_undo_and_other_clients, test:the_other_pages_have_their_knobs_switches_and_selectors); beside it the track's name, mute, solo, channel, note delay, files and presets (test:real_engine_card_more_and_the_track_column), the Plugin page (Synth view) and the Effects page (Chain view). Deferred, not equivalent: an LFO's user wave file cannot be chosen (no command names it); these knobs cannot be connected to a controller or automated from the window (songcontroller.connect and automation take <plugin>/<index> ids, and a track's own knobs have none); the envelope and LFO are knobs, not the Qt page's drawn graph; a knob's drag is sent when it is let go, because the engine merges no track.param_set steps, so it is not heard while it moves; no arrows to the previous and next instrument"
   },
   {
    "kind": "qt_workflow",
@@ -3384,9 +3454,13 @@
    "groups": [
     "track"
    ],
-   "status": "deferred",
-   "owner_accepted": false,
-   "note": "Measured at the wave-4 integration on the engine built from 9366e3f4af (it reports 0.4.0-alpha.8854+0274469; 964 ids in 80 groups): track.param_list / track.param_get / track.param_set publish a sample track's own vol and pan (~/.cache/zene-tmp/rune-w4int/probe/p5.py, output p5.out), which closes the gap this row was blocked on (no command for the window's VOL and PAN knobs). Deferred: Rune does not drive track.param_* yet, so the two knobs are not offered. Built in W9's Devices > Instrument for a selected sample track: its name, mute, solo, the mixer channel it feeds and its effects (the Chain view) (test:the_track_column_names_mutes_routes_delays_and_opens_files_for_instrument_and_sample_tracks, test:real_engine_card_more_and_the_track_column)"
+   "status": "equivalent",
+   "evidence": [
+    "test:real_engine_a_tracks_window_sets_its_own_knobs",
+    "test:real_engine_card_more_and_the_track_column",
+    "test:a_sample_track_has_its_two_knobs_and_an_automation_track_no_window"
+   ],
+   "note": "Measured in W17 (wave 5) on build/zene-w5 (970 commands). Devices > Track for a sample track (opened from the track's icon, the Track menu or the palette): its volume and panning knobs (track.param_*), name, mute, solo, the mixer channel it feeds, and its effects through the Chain view. A knob's drag is sent when it is let go (one undo step), so it is not heard while it moves"
   },
   {
    "kind": "qt_workflow",
@@ -3739,15 +3813,16 @@
    "title": "Accessible canvas descriptions and key cursor",
    "source": "src/gui/AccessibleCanvas.cpp:72",
    "groups": [],
-   "status": "deferred",
-   "note": "DEFERRED by the owner's rule of 2026-12-03 (a fake-engine proof alone does not count as equivalent): no real-engine test runs the accessibility check on these canvases yet. W12 + W14 (accessibility is the UI's own, so the proof is against the fake engine): timeline clips, piano-roll notes, tempo events, launcher cells, automation-lane points and controller-lane points are named, focusable list items that say their position and value and take keys; the waveform says its selection, each take lane says its takes and where they lie (added by W14), the composite says its segments, the take lanes say where the keyboard cursor is, the crossfade editor names its curves and every control; the accessibility check finds nothing nameless, roleless, stateless or unreachable on any of them with content. The Qt canvas's painted key cursor has no separate counterpart: every drawn item is itself a focusable node and the focus ring marks it. Not checked with a screen reader by a person",
+   "status": "equivalent",
+   "note": "W18: the accessibility check runs on every canvas of a REAL engine's project and finds nothing nameless, roleless, stateless or unreachable: the timeline with an automation lane, the piano roll with a controller lane, the tempo lane, the launcher, the waveform, the take lanes and their composite, the crossfade curves and the XY pad (the Qt editor's described canvases). Clips, notes, tempo events, launcher cells, automation points and controller points are named, focusable items that say their position and value; the waveform says its selection, a take lane its takes and where they lie, the composite its segments. The keyboard alone moved a clip, raised a note, an automation point, a controller point and a tempo event, launched a cell, comped a range and moved the XY pad, each read back through a second connection. The Qt canvas's painted key cursor has no separate counterpart: every drawn item is itself a focusable node and the focus ring marks it. Not checked with a screen reader by a person",
    "evidence": [
+    "test:real_engine_every_canvas_passes_the_accessibility_check_and_takes_keys",
+    "test:real_engine_waveform_takes_crossfade_and_xy_pad_pass_the_accessibility_check",
     "test:the_drawn_editors_pass_the_accessibility_check",
     "test:automation_points_and_controller_points_are_named_focusable_items",
     "test:the_waveforms_selection_take_lanes_and_the_crossfade_editor_say_what_is_drawn",
     "test:notes_are_focusable_named_objects_in_the_accessibility_tree"
-   ],
-   "owner_accepted": false
+   ]
   },
   {
    "kind": "qt_workflow",
@@ -3876,8 +3951,9 @@
     "controller",
     "songcontroller"
    ],
-   "status": "blocked",
-   "blocked_by": "the engine has no command that renames a song controller or moves it up or down, which the Qt rack offers on each controller (ControllerView.cpp:160-165). Measured at the wave-4 integration on the engine built from 9366e3f4af (it reports 0.4.0-alpha.8854+0274469; 964 ids in 80 groups): songcontroller.list, songcontroller.add (an LFO controller), songcontroller.param_set, songcontroller.remove, songcontroller.connect and songcontroller.disconnect now exist (~/.cache/zene-tmp/rune-w4int/probe/p5.py, output p5.out; only the list was called, on an empty song), so adding, listing, editing, removing and connecting are no longer an engine gap (the earlier reproduction, ~/.cache/zene-tmp/rune-w9/repro_controller_rack.py, was on an older engine); Rune drives none of them yet. Built: MIDI controller maps (W8) and modulators with rate, shape, routes, formula and note trigger (W3, W8) (test:the_instrument_view_layers_maps_controllers_and_sets_modulator_formulas, test:real_engine_console_and_instrument_views)"
+   "status": "deferred",
+   "owner_accepted": false,
+   "note": "Measured in W17 (wave 5) on build/zene-w5 (970 commands). Built in Devices > Control: the song's controllers in order, Add LFO, an LFO's six knobs with its wave shapes and multipliers by name, rename, move up and down, remove (the engine's refusal of a connected or a peak controller is shown), and connecting or disconnecting any parameter of the devices of the selected track or its channel (test:real_engine_the_controller_rack, test:the_controller_rack_adds_sets_connects_moves_renames_and_removes); beside it MIDI controller maps and modulators (test:real_engine_console_and_instrument_views). Deferred, not equivalent: an LFO's user-defined wave file cannot be chosen (no command names it); a track's own volume, panning or pitch cannot be connected (\"'vol' is not a parameter id of the form <plugin>/<index>\"); and no engine read says which parameters a controller drives, only how many"
   },
   {
    "kind": "qt_workflow",
@@ -4275,7 +4351,7 @@
     "plugin"
    ],
    "status": "blocked",
-   "blocked_by": "Linux X11/XWayland only (FABLE-RUNE-REPORT Q050-515: KWin checked, openbox not run); Windows: the engine link is not built (named pipe, Q050-524); macOS: no cross-process child windows, on-top only, never run; native Wayland: no parent relation; loading is engine-level",
+   "blocked_by": "Linux X11/XWayland only (FABLE-RUNE-REPORT Q050-515: KWin checked, openbox not run); Windows: the engine link (named pipe) has not run against a Windows engine yet (Q050-524); macOS: no cross-process child windows, on-top only, never run; native Wayland: no parent relation; loading is engine-level",
    "evidence": [
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle"
    ]
@@ -4304,7 +4380,7 @@
     "plugin"
    ],
    "status": "blocked",
-   "blocked_by": "Linux X11/XWayland only (FABLE-RUNE-REPORT Q050-515: KWin checked, openbox not run); Windows: the engine link is not built (named pipe, Q050-524); macOS: no cross-process child windows, on-top only, never run; native Wayland: no parent relation; loading is engine-level",
+   "blocked_by": "Linux X11/XWayland only (FABLE-RUNE-REPORT Q050-515: KWin checked, openbox not run); Windows: the engine link (named pipe) has not run against a Windows engine yet (Q050-524); macOS: no cross-process child windows, on-top only, never run; native Wayland: no parent relation; loading is engine-level",
    "evidence": [
     "test:real_engine_plugin_parameters_editors_automation_and_lifecycle"
    ]
@@ -4773,7 +4849,7 @@
     "plugin"
    ],
    "status": "blocked",
-   "blocked_by": "Linux X11/XWayland only (FABLE-RUNE-REPORT Q050-515: KWin checked, openbox not run); Windows: the engine link is not built (named pipe, Q050-524); macOS: no cross-process child windows, on-top only, never run; native Wayland: no parent relation",
+   "blocked_by": "Linux X11/XWayland only (FABLE-RUNE-REPORT Q050-515: KWin checked, openbox not run); Windows: the engine link (named pipe) has not run against a Windows engine yet (Q050-524); macOS: no cross-process child windows, on-top only, never run; native Wayland: no parent relation",
    "evidence": [
     "test:an_editor_opens_beside_rune_comes_to_the_front_and_closes_every_way"
    ]
@@ -5085,7 +5161,7 @@
    "title": "Windows x64: msvc-x64 and mingw64 .exe artifacts",
    "source": "docs/RELEASING.md:158",
    "status": "blocked",
-   "blocked_by": "the engine link needs the named-pipe transport (Q050-524): on Windows Rune shows the demo project only; MSVC hosted build and tests pass; mingw64 not built; no Rune package, installer or signed build exists",
+   "blocked_by": "the engine link (named pipe, rune/link/src/pipe.rs) has not run against a Windows engine yet (Q050-524); MSVC hosted build and tests pass; mingw64 not built; no Rune package, installer or signed build exists",
    "evidence": [
     "ci:https://github.com/KRUZZZZY/zene-studio/actions/runs/46211321232"
    ]

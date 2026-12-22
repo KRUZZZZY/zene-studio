@@ -12,15 +12,11 @@
 
 use std::collections::HashMap;
 
-#[cfg(unix)]
 use serde_json::{Value, json};
-#[cfg(unix)]
 use zene_link::store::model::EProject;
-#[cfg(unix)]
 use zene_link::{Completion, Connection};
 
 use crate::model::TrackId;
-#[cfg(unix)]
 use crate::zene_view::{CH_BASE, ViewMaps};
 
 /// A mixer or device edit the engine carries out (each one UI step; the engine's undo steps are
@@ -131,7 +127,6 @@ impl MixerView {
 }
 
 /// The effect catalogue: one `plugin.list {kind: effect}` per connection (built-ins, LADSPA, LV2...).
-#[cfg(unix)]
 #[derive(Default)]
 pub struct Catalog {
     pub entries: Vec<EffectEntry>,
@@ -140,7 +135,6 @@ pub struct Catalog {
     pub version: u64,
 }
 
-#[cfg(unix)]
 impl Catalog {
     pub fn start(&mut self, conn: &Connection) {
         self.entries.clear();
@@ -165,7 +159,6 @@ impl Catalog {
     }
 }
 
-#[cfg(unix)]
 pub fn parse_catalog(v: &Value) -> Vec<EffectEntry> {
     let mut out: Vec<EffectEntry> = v["devices"]
         .as_array()
@@ -184,7 +177,6 @@ pub fn parse_catalog(v: &Value) -> Vec<EffectEntry> {
     out
 }
 
-#[cfg(unix)]
 fn chain(v: &EProject, target: &str, title: &str) -> ChainView {
     let devices = v.chains.get(target).map_or(Vec::new(), |list| {
         list.iter()
@@ -201,7 +193,6 @@ fn chain(v: &EProject, target: &str, title: &str) -> ChainView {
 }
 
 /// The mixer facts of `v` for the UI strips `maps` names.
-#[cfg(unix)]
 pub fn build(v: &EProject, maps: &ViewMaps, catalog: &Catalog) -> MixerView {
     let name_of = |ch: &str| v.channel(ch).map_or_else(|| ch.to_string(), |c| c.name.clone());
     let sends = |ch: &str| v.channel(ch).map_or(Vec::new(), |c| c.routes.iter().map(|r| SendView { to: name_of(&r.to), amount: r.amount, pre_fader: r.pre_fader }).collect());

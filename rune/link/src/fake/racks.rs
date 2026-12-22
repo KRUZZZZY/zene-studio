@@ -247,11 +247,16 @@ fn chains(p: &mut FProject, cmd: &str, a: &Value) -> Reply {
                 return Err(("not_found", format!("no device {m} on {ch} (its own chain carries {})", own.len())));
             }
             let mut ids = Vec::new();
-            for _ in &names { ids.push(p.next_id("fx")); }
+            let mut moved = Vec::new();
+            for d in own.iter().filter(|d| names.contains(&d.id)) {
+                let id = p.next_id("fx");
+                ids.push(id.clone());
+                moved.push(super::mixer::FDevice { id, ..d.clone() });
+            }
             p.chains.entry(ch.clone()).or_default().retain(|d| !names.contains(&d.id));
             let all = a.get("plugins").is_none();
             let r = p.desk.devices.racks.iter_mut().find(|r| r.0 == ch).unwrap();
-            r.1.push(names.len());
+            r.1.push(moved);
             if all { r.2 = r.1.len() as i64; }
             Ok(json!({"channel": ch, "chain": r.1.len(), "plugins": ids, "selected": r.2}))
         }
@@ -353,15 +358,54 @@ fn layer_zone(p: &mut FProject, cmd: &str, a: &Value) -> Reply {
 
 /// A track's layer zones (for `rack.layers`).
 /// A device loaded into a parallel chain of the rack (`plugin.load {chain: n}`, n > 0): the one fake
-/// of `plugin.load` (`mixer.rs`) hands these here. No engine read lists such a device, so only the
-/// chain's count is kept.
+/// of `plugin.load` (`mixer.rs`) hands these here.
 pub fn load_into_chain(p: &mut FProject, a: &Value) -> Reply {
     let (ch, c) = (s(a, "target"), a["chain"].as_i64().unwrap_or(0));
     let n = chain_count(p, &ch);
     if c as usize >= n { return Err(bad(format!("'chain' {c} is not a chain of this rack (0..{})", n - 1))); }
-    let id = p.next_id("fx");
-    if let Some(r) = p.desk.devices.racks.iter_mut().find(|r| r.0 == ch) { r.1[c as usize - 1] += 1; }
-    Ok(json!({"chain": c, "device": a["device"], "id": id, "index": 0, "kind": "effect", "target": ch}))
+    let mut plain = a.clone();
+    plain["chain"] = json!(0);
+    swap(p, &ch, c as usize);
+    let r = super::mixer::edit(p, "plugin.load", &plain).unwrap_or_else(|| Err(bad("args".into())));
+    swap(p, &ch, c as usize);
+    r.map(|mut v| { v["chain"] = json!(c); v })
+}
+
+/// Put parallel chain `c` in the place of the channel's own chain, or back (the same act).
+fn swap(p: &mut FProject, ch: &str, c: usize) {
+    if let Some(l) = p.desk.devices.racks.iter_mut().find(|r| r.0 == ch).and_then(|r| r.1.get_mut(c - 1)) {
+        std::mem::swap(l, p.chains.entry(ch.to_string()).or_default());
+    }
+}
+
+/// The parallel chain (1..) that carries the device a `plugin.*` command names.
+fn holder(p: &FProject, cmd: &str, a: &Value) -> Option<(String, usize)> {
+    let (ch, id) = (a["target"].as_str()?, a["plugin"].as_str()?);
+    if !cmd.starts_with("plugin.") { return None; }
+    let r = p.desk.devices.racks.iter().find(|r| r.0 == ch)?;
+    r.1.iter().position(|l| l.iter().any(|d| d.id == id)).map(|i| (ch.to_string(), i + 1))
+}
+
+/// A device of a parallel chain is addressed by its own id with the channel as target (measured, W17): every
+/// `plugin.*` edit works on it as on one of the channel's own chain. `plugin.move` alone needs `chain`: without
+/// it, or with another chain's number, the engine answers success and moves nothing.
+pub fn in_chain(p: &mut FProject, cmd: &str, a: &Value) -> Option<Reply> {
+    let (ch, c) = holder(p, cmd, a)?;
+    if cmd == "plugin.move" && a["chain"].as_u64() != Some(c as u64) {
+        return Some(Ok(json!({"plugin": a["plugin"], "from": 0, "position": a["position"]})));
+    }
+    swap(p, &ch, c);
+    let r = p.edit(cmd, a);
+    swap(p, &ch, c);
+    r.transpose()
+}
+
+/// A read of a parallel chain's device.
+pub fn read_in_chain(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
+    let (ch, c) = holder(p, cmd, a)?;
+    let mut q = p.clone();
+    swap(&mut q, &ch, c);
+    q.read(cmd, a)
 }
 
 pub fn layer_zones(p: &FProject, t: &str) -> Vec<Value> {

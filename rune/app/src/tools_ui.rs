@@ -81,6 +81,8 @@ pub struct ToolsUi {
     pub ctl: crate::ctl_lane::CtlUi,
     /// W8: follow-action chain drafts and Perform Mode (`follow_ui.rs`, `perform.rs`).
     pub follow: crate::follow_ui::FollowUi,
+    /// W18: a note tool runs on every selected clip (`note.across`).
+    pub across: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -113,6 +115,8 @@ pub enum TCmd {
     CtlLane(Option<crate::ctl_lane::Ctl>),
     CtlOff,
     StepInput,
+    /// W18: run the note tools on the selected clips, or on the open one again.
+    Across,
     /// W8: Perform Mode on or off (the Launcher tab's Perform view).
     Perform,
 }
@@ -244,6 +248,7 @@ impl App {
             Kind::Choice(Src::Roots) | Kind::RootIndex => ROOTS.iter().map(|r| r.to_string()).collect(),
             Kind::Choice(Src::Chords) => names(&ToolKey::Progressions, "chords", ""),
             Kind::Choice(Src::Grooves) => names(&ToolKey::Grooves, "templates", "name"),
+            Kind::Choice(Src::NoteTracks) => crate::w18_tools::note_tracks(self),
             Kind::Choice(Src::Buses | Src::Targets) => crate::w7_ui::choices(self, fd.kind),
             _ => Vec::new(),
         }
@@ -295,6 +300,7 @@ impl App {
             Target::SelTrack | Target::SelTarget | Target::AudioClip => crate::w7_ui::target(self, tl, &mut e)?,
         }
         crate::w7_ui::complete(self, tl, &mut e)?;
+        crate::w18_tools::complete(self, tl, &mut e)?;
         if tl.cmd.starts_with("chord.") || tl.cmd.starts_with("scale.") {
             e.refresh.extend([ToolKey::Chords, ToolKey::Scale(clip)]);
         }
@@ -365,6 +371,10 @@ impl App {
                         }
                         crate::w14_tools::before(self, tl);
                         self.send_ask(ask, tl.journal.then_some(tl.title));
+                        if tl.cmd == "note.move_to_track" {
+                            // The selection leaves this clip with its notes.
+                            self.sel_notes.clear();
+                        }
                     }
                     Err(e) => self.status = e,
                 }
@@ -410,6 +420,10 @@ impl App {
             TCmd::CtlLane(k) => self.set_ctl_lane(k),
             TCmd::CtlOff => self.set_ctl_lane(None),
             TCmd::StepInput => self.toggle_step_input(),
+            TCmd::Across => {
+                self.tools.across = !self.tools.across;
+                self.status = if self.tools.across { "The note tools run on the open clip and every selected MIDI clip" } else { "The note tools run on the open clip" }.into();
+            }
             TCmd::Perform => self.toggle_perform(),
             TCmd::Lane(l) => {
                 self.tools.lane = l;
@@ -470,6 +484,7 @@ impl App {
         w.extend(crate::w16::tool_wants(self));
         // W14: mute states for the Mute tool; the engine's chords while the key-marker menu is open.
         w.extend(crate::roll_tools::wants(self));
+        w.extend(self.bend_wants());
         w.extend(crate::key_marks::wants(self));
         // W12: launcher changes are spoken while the transport plays (`speech.rs`).
         w.extend(crate::speech::tools_wants(self));

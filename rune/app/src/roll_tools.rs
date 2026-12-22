@@ -39,11 +39,17 @@ pub enum NoteTool {
     Audition,
     Paint,
     Mute,
+    /// The classic piano roll's own (`roll_classic.rs`).
+    Strum,
+    Bend,
 }
 
 impl NoteTool {
     /// In the engine's order (`window.tool_menu`'s entries).
     pub const ALL: [NoteTool; 7] = [NoteTool::Draw, NoteTool::Select, NoteTool::Slice, NoteTool::Erase, NoteTool::Audition, NoteTool::Paint, NoteTool::Mute];
+    /// The classic piano roll's tools: in the Notes menu, not in the tool menu, which is the engine's
+    /// note-editor list.
+    pub const CLASSIC: [NoteTool; 2] = [NoteTool::Strum, NoteTool::Bend];
     /// The engine's name for the tool.
     pub fn id(self) -> &'static str {
         match self {
@@ -54,6 +60,8 @@ impl NoteTool {
             NoteTool::Audition => "audition",
             NoteTool::Paint => "paint",
             NoteTool::Mute => "mute",
+            NoteTool::Strum => "strum",
+            NoteTool::Bend => "bend",
         }
     }
     pub fn of(id: &str) -> Option<NoteTool> {
@@ -69,6 +77,8 @@ impl NoteTool {
             NoteTool::Audition => "Play",
             NoteTool::Paint => "Paint",
             NoteTool::Mute => "Mute",
+            NoteTool::Strum => "Strum",
+            NoteTool::Bend => "Pitch Bend",
         }
     }
     pub fn help(self) -> &'static str {
@@ -80,6 +90,8 @@ impl NoteTool {
             NoteTool::Audition => "Hold a key or a note to hear it through the engine",
             NoteTool::Paint => "Drag to lay a note on every grid cell crossed",
             NoteTool::Mute => "Drag across notes to mute them (or unmute, when the first is muted)",
+            NoteTool::Strum => "Drag a note of a selected chord to spread the chord's starts (Shift and up or down curves the spread)",
+            NoteTool::Bend => "Drag on a note to draw its pitch curve, a semitone a row; Alt-drag or right-click removes nodes, Shift-click opens the curve lane",
         }
     }
     /// A stroke tool takes every press on the grid, on a note or not.
@@ -108,6 +120,13 @@ pub struct RollX {
     /// The pointer anywhere in the window (the tool menu opens there) and the window's size.
     pub pointer: Option<[f32; 2]>,
     pub window: [f32; 2],
+    /// W18 (`roll_classic.rs`): the row height, the stroke in progress, and the curve last sent.
+    pub row_level: i8,
+    pub strum: Option<crate::roll_classic::Strum>,
+    pub bend: Option<crate::roll_classic::Bend>,
+    pub bent: Option<(Vec<NoteId>, crate::roll_classic::Points, u64)>,
+    /// Ctrl+wheel over the keyboard, gathered up to a step of the row height.
+    pub wheel: f32,
     /// W14 (`key_marks.rs`): the marked keys and the keyboard's menu.
     pub marks: crate::key_marks::Marks,
 }
@@ -118,6 +137,7 @@ pub enum RollCmd {
     /// Press the lead selected note's key for half a second (the keyboard's way to hear a note).
     Sound,
     Marks(crate::key_marks::MarkCmd),
+    Classic(crate::roll_classic::ClassicCmd),
 }
 
 /// The note under a point of the grid (the grid's own points).
@@ -172,6 +192,7 @@ impl App {
             }
             RollCmd::Sound => self.sound_selected(),
             RollCmd::Marks(m) => self.mark_cmd(m),
+            RollCmd::Classic(c) => self.classic_cmd(c),
         }
     }
 
@@ -262,12 +283,21 @@ impl App {
 
     /// A press, move or release of a stroke tool at a point of the grid. False with the Draw or
     /// Select tool: the roll's own gestures take it.
-    pub fn tool_stroke(&mut self, phase: rune::Phase, x: f32, y: f32, cancelled: bool, alt: bool) -> bool {
-        let tool = self.rollx.tool;
+    pub fn tool_stroke(&mut self, phase: rune::Phase, x: f32, y: f32, cancelled: bool, mods: rune::Mods) -> bool {
+        let (tool, alt) = (self.rollx.tool, mods.alt);
         if !tool.strokes() {
             return false;
         }
         self.pr_active = true;
+        match tool {
+            NoteTool::Strum => self.strum(phase, x, y, cancelled, mods.shift),
+            NoteTool::Bend => self.bend(phase, x, y, cancelled, mods),
+            _ => self.sweep(tool, phase, x, y, cancelled, alt),
+        }
+        true
+    }
+
+    fn sweep(&mut self, tool: NoteTool, phase: rune::Phase, x: f32, y: f32, cancelled: bool, alt: bool) {
         match phase {
             rune::Phase::Down => {
                 self.rollx.stroke.clear();
@@ -303,7 +333,6 @@ impl App {
                 self.rollx.line = None;
             }
         }
-        true
     }
 
     fn audition_at(&mut self, x: f32, y: f32) {

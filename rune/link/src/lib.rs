@@ -4,8 +4,7 @@
 //! Layers, bottom up:
 //!
 //! - [`transport`]: a byte stream to the engine's control endpoint. Unix-domain sockets on Linux
-//!   and macOS. Windows (a named pipe, `ControlServerWin32.cpp`) is Q050-524's job: there the
-//!   transport answers [`LinkError::Unsupported`] instead of failing to compile.
+//!   and macOS, the engine's named pipe on Windows.
 //! - [`proto`]: the JSON-lines wire format (`{"id","cmd","args","proto":1}` out, one reply line or
 //!   an event line back).
 //! - [`conn`]: one connection. Requests go out without the caller waiting; a reader thread matches
@@ -39,7 +38,11 @@ pub mod editors;
 pub mod error;
 pub mod export;
 pub mod fake;
+#[cfg(windows)]
+mod job;
 pub mod media;
+#[cfg(windows)]
+mod pipe;
 pub mod plog;
 pub mod process;
 pub mod proto;

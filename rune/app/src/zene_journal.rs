@@ -7,7 +7,8 @@
 //! `zene_history.rs`), anything else is another connection's (named after its command, undone one
 //! engine step at a time). A run the engine merges (same command, same target, inside its 400 ms
 //! window, `docs/UNDO-BOUNDS.md`) is merged here too. The engine's own counts stay the authority:
-//! Undo is offered only when its `can_undo` says so.
+//! Undo and Redo are offered when `can_undo`/`can_redo` say so. Counts read before the newest event or
+//! completion are stale; until the next read the mirror decides, in both directions.
 //!
 //! Measured on `0.4.0-alpha.8818` (see `rune/README.md`) and decided here:
 //! - `transport.seek` is a journal step: a ruler click is undoable, and is named as a play-head move.
@@ -84,6 +85,9 @@ pub struct Journal {
     window: Duration,
     /// The session was replaced by an open: the step the engine may have kept for it is named so.
     replaced_by_open: bool,
+    /// Undone steps the engine holds that this mirror does not know (made before a reconnect or a
+    /// jump), as its last counts said.
+    redo_unknown: u32,
     /// `control.undo_depth` reads sent (measurements).
     pub reads: u64,
     /// Engine steps this UI sent outside its history (`sent_other`): (command, request, name).
@@ -106,6 +110,7 @@ impl Default for Journal {
             coalesce: ["clip.move", "clip.resize", "mixer.set_pan", "mixer.set_volume", "plugin.param_set", "arrangement.nudge", "chord.set", "mixer.console_strip", "rack.macro_set", "rack.macro_set_pair"].map(String::from).to_vec(),
             window: Duration::from_millis(400),
             replaced_by_open: false,
+            redo_unknown: 0,
             reads: 0,
             named: VecDeque::new(),
         }
@@ -223,9 +228,15 @@ impl Journal {
         self.seen.contains(&req)
     }
 
+    /// A new step was made: the engine dropped every undone one.
+    fn drop_redo(&mut self) {
+        self.redo.clear();
+        self.redo_unknown = 0;
+    }
+
     fn push(&mut self, e: Entry) {
         if e.what != What::Save {
-            self.redo.clear();
+            self.drop_redo();
         }
         if let Some(top) = self.stack.last_mut() {
             let same = top.cmd == e.cmd && top.target == e.target && self.coalesce.contains(&e.cmd) && e.at.duration_since(top.at) < self.window;
@@ -266,6 +277,8 @@ impl Journal {
                 }
             } else if let Some(e) = self.redo.pop() {
                 self.stack.push(e);
+            } else {
+                self.redo_unknown = self.redo_unknown.saturating_sub(1);
             }
             return;
         }
@@ -275,7 +288,7 @@ impl Journal {
         }
         if REPLACES.contains(&cmd.as_str()) {
             self.stack.clear();
-            self.redo.clear();
+            self.drop_redo();
             self.expect.clear();
             self.replaced_by_open = cmd == "project.open" || cmd == "project.alternative_switch";
             return;
@@ -313,7 +326,7 @@ impl Journal {
                     if same_step {
                         reqs.push(id);
                         top.at = at;
-                        self.redo.clear();
+                        self.drop_redo();
                         return;
                     }
                 }
@@ -339,6 +352,8 @@ impl Journal {
             if let Some(i) = i {
                 let e = self.redo.remove(i);
                 self.stack.push(e);
+            } else {
+                self.redo_unknown = self.redo_unknown.saturating_sub(1);
             }
             return;
         }
@@ -417,6 +432,19 @@ impl Journal {
         if !d.can_redo && d.redo_depth == 0 && self.own_moves == 0 {
             self.redo.clear();
         }
+        if self.redo.is_empty() {
+            self.redo_unknown = d.redo_depth;
+        }
+    }
+
+    /// The engine's counts were read before something that may have changed them.
+    fn counts_stale(&self) -> bool {
+        self.dirty || self.read.is_some()
+    }
+
+    /// The UI's newest step is on its way to the engine, which will drop the undone steps for it.
+    fn edit_coming(&self, history: &History) -> bool {
+        history.newest().is_some_and(|t| !history.undo_queued(t) && history.unconfirmed(t, |id| self.was_seen(id) || !self.expect.iter().any(|e| e.2 == id)))
     }
 
     fn own_token(e: &Entry, history: &History) -> Option<u64> {
@@ -441,7 +469,7 @@ impl Journal {
             return match self.stack.last() {
                 Some(e) if e.what == What::Save => UndoTarget::Blocked(Self::blocked(e)),
                 // Counts read before the mirror's newest step say nothing of it: the step is there.
-                _ if !d.can_undo && !((self.dirty || self.read.is_some()) && !self.stack.is_empty()) => UndoTarget::Nothing,
+                _ if !d.can_undo && !(self.counts_stale() && !self.stack.is_empty()) => UndoTarget::Nothing,
                 // This UI's own steps (and its seeks) are unwound by its own step bookkeeping, as
                 // since Q050-509, so an undo and its redo stay symmetric; only another
                 // connection's step goes one engine step at a time.
@@ -453,7 +481,19 @@ impl Journal {
                 None => UndoTarget::Engine("the engine's last step".into()),
             };
         }
-        if !d.can_redo {
+        if self.edit_coming(history) {
+            return UndoTarget::Nothing;
+        }
+        // An undo still on its way: the redo queues behind it.
+        if let Some(label) = history.engine_undo_queued() {
+            return UndoTarget::Engine(label.to_string());
+        }
+        if let Some(t) = own_top.map_or_else(|| history.next_redo_queued(), |t| Some(t).filter(|t| history.undo_queued(*t))) {
+            return UndoTarget::Own(t);
+        }
+        // Counts read before the newest undo, redo or edit say nothing of it: this mirror does.
+        let offered = if self.counts_stale() { !self.redo.is_empty() || self.redo_unknown > 0 } else { d.can_redo };
+        if !offered {
             return UndoTarget::Nothing;
         }
         match self.redo.last() {
@@ -474,10 +514,12 @@ impl Journal {
             _ => None,
         };
         let undo = self.target(false, own_top, history);
-        let pending_own = matches!(undo, UndoTarget::Own(_));
+        let redo = self.target(true, None, history);
+        let acts = |t: &UndoTarget| matches!(t, UndoTarget::Own(_) | UndoTarget::Engine(_));
         HistoryInfo {
-            can_undo: d.can_undo || pending_own,
-            can_redo: d.can_redo,
+            // The controls offer what a press would do now, not what the last counts said.
+            can_undo: d.can_undo || acts(&undo),
+            can_redo: acts(&redo),
             undo_blocked: match &undo {
                 UndoTarget::Blocked(w) => Some(w.clone()),
                 _ => None,
@@ -488,7 +530,7 @@ impl Journal {
                 Some(e) if e.what == What::Seek && !pending_unconfirmed(own_top, history, self) => Some(e.label.clone()),
                 _ => name(undo),
             },
-            redo_label: name(self.target(true, None, history)),
+            redo_label: name(redo),
             depth: d.depth,
             redo_depth: d.redo_depth,
             cap: d.cap,

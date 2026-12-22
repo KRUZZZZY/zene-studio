@@ -330,6 +330,81 @@ mod unix {
         assert_eq!(r.fe.count("control.undo"), 1);
     }
 
+    /// What the Redo control offers, and whether a press would act.
+    fn redo_offer(r: &mut Rig) -> (bool, Option<String>) {
+        let h = r.link().history().unwrap();
+        (h.can_redo, h.redo_label)
+    }
+
+    #[test]
+    fn redo_right_after_an_undo_does_not_wait_for_the_reread_of_the_engines_counts() {
+        let mut r = Rig::new(song(120));
+        r.until("the first counts", |r| r.link().journal.depth.is_some_and(|d| !d.can_redo) && !r.link().busy());
+        r.run(Command::SetLoop { start: 0, end: 2 * BAR });
+        r.until("set", |r| r.fe_loop().2 == 384 && r.link().journal.depth.is_some_and(|d| d.can_undo));
+        assert_eq!(redo_offer(&mut r), (false, None));
+        r.fe.hold_replies(Some("control.undo_depth"));
+        r.run(Command::Undo);
+        r.until("undone, reply and event read", |r| r.fe.count("control.undo") == 1 && !r.link().history.busy());
+        r.frames(10);
+        assert!(r.link().journal.depth.is_some_and(|d| !d.can_redo), "the counts are still those from before the undo");
+        assert_eq!(redo_offer(&mut r), (true, Some("Set loop".into())), "the button offers it");
+        r.run(Command::Redo);
+        assert!(r.rt.state.status.starts_with("Redo sent to the engine"), "{}", r.rt.state.status);
+        r.until("redone in the engine", |r| r.fe.count("control.redo") == 1 && !r.link().history.busy());
+        assert_eq!(r.fe_loop().2, 384);
+        // The one undone step is back: nothing is left to redo, whatever the old counts say.
+        assert_eq!(redo_offer(&mut r), (false, None));
+        r.run(Command::Redo);
+        assert!(r.rt.state.status.starts_with("Nothing to redo"), "{}", r.rt.state.status);
+        r.fe.release_replies();
+        r.frames(10);
+        assert_eq!((r.fe.count("control.undo"), r.fe.count("control.redo")), (1, 1));
+    }
+
+    #[test]
+    fn an_undo_and_its_redo_pressed_in_one_frame_both_reach_the_engine_in_order() {
+        let mut r = Rig::new(song(120));
+        r.run(Command::SetLoop { start: 0, end: 2 * BAR });
+        r.until("set", |r| r.fe_loop().2 == 384 && r.link().journal.depth.is_some_and(|d| d.can_undo) && !r.link().busy());
+        r.run(Command::Undo);
+        assert_eq!(redo_offer(&mut r), (true, Some("Set loop".into())));
+        r.run(Command::Redo);
+        assert!(r.rt.state.status.starts_with("Redo sent to the engine"), "{}", r.rt.state.status);
+        r.until("both done", |r| r.fe.count("control.redo") == 1 && !r.link().history.busy());
+        assert_eq!((r.fe.count("control.undo"), r.fe_loop().2), (1, 384));
+    }
+
+    #[test]
+    fn a_redo_the_engine_dropped_is_not_offered_while_its_counts_are_reread() {
+        // Another connection's edit, then this UI's own: each empties the engine's redo.
+        for own in [false, true] {
+            let mut r = Rig::new(song(120));
+            r.run(Command::SetLoop { start: 0, end: 2 * BAR });
+            r.until("set", |r| r.fe_loop().2 == 384 && r.link().journal.depth.is_some_and(|d| d.can_undo) && !r.link().busy());
+            r.run(Command::Undo);
+            r.until("redo counted", |r| r.link().journal.depth.is_some_and(|d| d.can_redo) && !r.link().busy());
+            assert!(redo_offer(&mut r).0);
+            r.fe.hold_replies(Some("control.undo_depth"));
+            if own {
+                // Not even a frame later: the edit is on its way and will drop the undone step.
+                r.run(Command::SetLoop { start: 0, end: 3 * BAR });
+            } else {
+                r.fe.apply("track.rename", json!({"track": "trk-1", "name": "Low"})).unwrap();
+                r.until("the event", |r| r.link().journal.describe().contains("Rename Track"));
+            }
+            assert!(r.link().journal.depth.is_some_and(|d| d.can_redo), "the counts are still the old ones");
+            assert_eq!(redo_offer(&mut r), (false, None), "own edit: {own}");
+            r.run(Command::Redo);
+            assert!(r.rt.state.status.starts_with("Nothing to redo"), "{}", r.rt.state.status);
+            r.frames(20);
+            assert_eq!(redo_offer(&mut r), (false, None), "own edit: {own}");
+            r.fe.release_replies();
+            r.frames(10);
+            assert_eq!(r.fe.count("control.redo"), 0);
+        }
+    }
+
     #[test]
     fn a_ruler_drag_sets_the_loop_once_at_its_end() {
         let mut r = Rig::new(song(120));

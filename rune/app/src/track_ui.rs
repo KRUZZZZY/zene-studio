@@ -7,17 +7,15 @@
 //! Player) and the track preset (`track.preset_save` / `track.preset_load`, the window's Save
 //! button). The window's Effects tab is the Chain view; its Plugin tab the Synth view.
 //!
-//! Not here, because the engine has no command for them (W9 report,
-//! `repro_instrument_window_gaps.py`): the track's own volume, panning, pitch and pitch range, the
-//! envelope / filter / LFO page, chord stacking and arpeggio, MIDI input, the tuning page and the
-//! test keyboard. The fader and pan of the channel the track feeds are on its mixer strip.
+//! The track's own knobs (volume, panning, pitch, ...) are the track window's (W17, `track_window.rs`),
+//! which has this column as its first; the Instrument view's copy opens it.
 
 use rune::{El, row};
 use serde_json::{Value, json};
 
 use crate::command::Command;
 use crate::desk::{DeskCmd, DeskView};
-use crate::desk_ui::{act, btn, chip, column, note, value};
+use crate::desk_ui::{act, btn, chip, column, value};
 use crate::model::TrackKind;
 use crate::state::*;
 use crate::theme::*;
@@ -36,9 +34,6 @@ pub fn wants(s: &App) -> Vec<(String, Value)> {
         _ => Vec::new(),
     }
 }
-
-const GAPS_INSTRUMENT: &str = "The engine has no command for this track's own volume, panning, pitch and pitch range, its envelopes, filter and LFOs, chord stacking and arpeggio, MIDI input or tuning: they are not shown. The channel's fader and pan are on the mixer strip.";
-const GAPS_SAMPLE: &str = "The engine has no command for a sample track's own volume and panning: they are not shown. The channel's fader and pan are on the mixer strip.";
 
 pub fn track_col(s: &App, t: &Theme, d: &DeskView) -> Option<El> {
     let (id, tr, name, inst) = track(s)?;
@@ -71,5 +66,8 @@ pub fn track_col(s: &App, t: &Theme, d: &DeskView) -> Option<El> {
                 .child(btn(t, "trk-preset-save".into(), "Save preset", format!("Save {name}'s instrument, effects and settings to the chosen file"), act("track.preset_save", json!({"track": tr, "path": f}), "Save Track Preset")))
                 .child(btn(t, "trk-preset-load".into(), "Load preset", format!("Put the chosen preset file on {name}"), act("track.preset_load", json!({"track": tr, "path": f}), "Load Track Preset"))));
     }
-    Some(c.child(note(t, if inst { GAPS_INSTRUMENT } else { GAPS_SAMPLE })))
+    if s.desk.choice("devices-view") != Some("track") {
+        c = c.child(btn(t, "trk-window".into(), "Track window...", format!("{name}'s own volume, panning and other knobs"), Command::Desk(DeskCmd::TrackWindow(None))));
+    }
+    Some(c)
 }

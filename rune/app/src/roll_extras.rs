@@ -38,15 +38,15 @@ pub fn shade_scale(s: &App, t: &Theme, rows: Shape, w: f32, h: f32) -> Shape {
     let Some((mask, root)) = scale_mask(s) else { return rows };
     let mut rows = rows;
     for p in PITCH_LO..=PITCH_HI {
-        let y = (PITCH_HI - p) as f32 * NOTE_H - s.pr_scroll_y;
-        if y + NOTE_H < 0.0 || y > h {
+        let y = (PITCH_HI - p) as f32 * s.row_h() - s.pr_scroll_y;
+        if y + s.row_h() < 0.0 || y > h {
             continue;
         }
         let pc = p as usize % 12;
         if !mask[pc] {
-            rows = rows.fill(vec![[0.0, y], [w, y], [w, y + NOTE_H], [0.0, y + NOTE_H]], t.mute.alpha(0.07));
+            rows = rows.fill(vec![[0.0, y], [w, y], [w, y + s.row_h()], [0.0, y + s.row_h()]], t.mute.alpha(0.07));
         } else if pc == root {
-            rows = rows.line([0.0, y + NOTE_H - 1.0], [w, y + NOTE_H - 1.0], 1.0, LineCap::Butt, t.accent.alpha(0.35));
+            rows = rows.line([0.0, y + s.row_h() - 1.0], [w, y + s.row_h() - 1.0], 1.0, LineCap::Butt, t.accent.alpha(0.35));
         }
     }
     rows
@@ -60,11 +60,11 @@ pub fn ghosts(s: &App, t: &Theme, rows: Shape, w: f32, h: f32) -> Shape {
         for n in other.notes() {
             let start = other.start + n.start - clip.start;
             let (x, nw) = (s.pr_tick_to_x(start as f64), (n.len as f64 * s.pr_px_per_tick()) as f32);
-            let y = (PITCH_HI - n.pitch) as f32 * NOTE_H - s.pr_scroll_y;
-            if x > w || x + nw < 0.0 || y + NOTE_H < 0.0 || y > h {
+            let y = (PITCH_HI - n.pitch) as f32 * s.row_h() - s.pr_scroll_y;
+            if x > w || x + nw < 0.0 || y + s.row_h() < 0.0 || y > h {
                 continue;
             }
-            rows = rows.fill(vec![[x, y + 2.0], [x + nw.max(3.0), y + 2.0], [x + nw.max(3.0), y + NOTE_H - 2.0], [x, y + NOTE_H - 2.0]], t.text.alpha(0.08));
+            rows = rows.fill(vec![[x, y + 2.0], [x + nw.max(3.0), y + 2.0], [x + nw.max(3.0), y + s.row_h() - 2.0], [x, y + s.row_h() - 2.0]], t.text.alpha(0.08));
         }
     }
     rows

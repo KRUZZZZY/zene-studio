@@ -67,7 +67,7 @@ pub fn read(p: &FProject, cmd: &str, a: &Value) -> Option<Reply> {
         "bus.list" => {
             let buses: Vec<Value> = p.channels.iter().enumerate().filter(|(_, c)| is_bus(p, &c.id)).map(|(i, c)| {
                 let sends: Vec<Value> = routes(p).iter().filter(|x| x.from == c.id).map(|x| json!({"amount": x.amount, "compensation_frames": 0, "from": x.from, "pre_fader": x.pre_fader, "to": x.to})).collect();
-                json!({"id": c.id, "index": i, "is_bus": true, "is_master": false, "muted": c.muted, "name": c.name, "send_count": sends.len(), "sends": sends, "volume": c.volume, "frozen": false})
+                json!({"id": c.id, "index": i, "is_bus": true, "is_master": false, "muted": c.muted, "name": c.name, "send_count": sends.len(), "sends": sends, "volume": c.volume, "frozen": p.w17.frozen.contains(&c.id), "frozen_audio": "", "frozen_audio_ready": p.w17.frozen.contains(&c.id)})
             }).collect();
             Ok(json!({"buses": buses, "channel_count": p.channels.len(), "count": buses.len()}))
         }

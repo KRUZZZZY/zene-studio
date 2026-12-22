@@ -177,6 +177,19 @@ impl History {
         !self.queue.is_empty()
     }
 
+    /// The last thing asked for step `token` is an undo the engine has not finished.
+    pub fn undo_queued(&self, token: u64) -> bool {
+        self.queue.iter().rev().find(|o| o.token == token).is_some_and(|o| !o.redo)
+    }
+    /// The newest request is an undo of one engine step (not a step of this UI): its name.
+    pub fn engine_undo_queued(&self) -> Option<&str> {
+        self.queue.back().filter(|o| o.token == 0 && !o.redo).map(|o| o.label.as_str())
+    }
+    /// The step a redo acts on once the queued undos are done (the newest are undone first).
+    pub fn next_redo_queued(&self) -> Option<u64> {
+        self.queue.iter().map(|o| o.token).filter(|t| *t != 0 && self.undo_queued(*t)).min()
+    }
+
     /// The step's accepted requests, or `None` while some are unanswered.
     fn accepted(&self, token: u64) -> Option<Vec<Change>> {
         let s = self.steps.get(&token)?;

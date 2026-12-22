@@ -17,6 +17,7 @@
 //! values. Only the notes on screen are built, each memoised on what it shows.
 
 use rune::shape::LineCap;
+use zene_link::store::model::NoteMark;
 use rune::{Cursor, Drag, El, MagnifyEvent, Phase, Shape, Tx, WheelEvent, canvas, col, el, icon, memo, row, text};
 
 use crate::command::Command;
@@ -55,7 +56,7 @@ fn pr_wheel(s: &mut App, e: WheelEvent) -> bool {
 }
 
 pub(crate) fn pitch_at(s: &App, y: f32) -> u8 {
-    (PITCH_HI as i32 - ((y + s.pr_scroll_y) / NOTE_H).floor() as i32).clamp(PITCH_LO as i32, PITCH_HI as i32) as u8
+    (PITCH_HI as i32 - ((y + s.pr_scroll_y) / s.row_h()).floor() as i32).clamp(PITCH_LO as i32, PITCH_HI as i32) as u8
 }
 
 /// A note's accessible name and value: pitch, song position, length, velocity, selection.
@@ -68,9 +69,9 @@ fn note_name(n: &Note, cstart: i64, selected: bool) -> (String, String) {
 }
 
 /// The left and right resize grips of a note `w` points wide.
-fn grips(nid: NoteId, w: f32) -> (El, El) {
+fn grips(nid: NoteId, w: f32, rh: f32) -> (El, El) {
     let g = |left: bool| {
-        el().absolute(if left { 0.0 } else { (w - 6.0).max(1.0) }, 0.0).size(if w >= 14.0 { 5.0 } else { 3.0 }, NOTE_H - 2.0).cursor(Cursor::ResizeColumn).hit()
+        el().absolute(if left { 0.0 } else { (w - 6.0).max(1.0) }, 0.0).size(if w >= 14.0 { 5.0 } else { 3.0 }, (rh - 2.0).max(1.5)).cursor(Cursor::ResizeColumn).hit()
             .key(format!("note-{}-{nid}", if left { "start" } else { "end" }))
             .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| {
                 match d.phase {
@@ -97,14 +98,22 @@ fn grips(nid: NoteId, w: f32) -> (El, El) {
 
 /// One note on the grid, at `(x, y)` and `w` points wide.
 #[allow(clippy::too_many_arguments)]
-fn note_el(t: &Theme, n: &Note, selected: bool, cid: ClipId, cstart: i64, hue: rune::Color, x: f32, y: f32, w: f32, names: bool, stroke: bool) -> El {
+fn note_el(t: &Theme, n: &Note, mark: &NoteMark, selected: bool, cid: ClipId, cstart: i64, hue: rune::Color, x: f32, y: f32, w: f32, rh: f32, names: bool, stroke: bool) -> El {
     let nid = n.id;
     let (pitch, vel) = (n.pitch, n.vel);
-    let (name, value) = note_name(n, cstart, selected);
+    let (name, mut value) = note_name(n, cstart, selected);
+    if !mark.lyric.is_empty() {
+        value.push_str(&format!(", lyric {}", mark.lyric));
+    }
+    for (on, word) in [(mark.slide, ", slide"), (mark.muted, ", muted")] {
+        if on {
+            value.push_str(word);
+        }
+    }
     let w = w.max(4.0) - 1.0;
-    let (left, right) = grips(nid, w);
+    let (left, right) = grips(nid, w, rh);
     // Lightness follows velocity, so loudness reads without the lane.
-    let mut ne = el().key(format!("note-{nid}")).absolute(x, y + 1.0).size(w, NOTE_H - 2.0).radius(2.0)
+    let mut ne = el().key(format!("note-{nid}")).absolute(x, y + 1.0).size(w, (rh - 2.0).max(1.5)).radius(2.0)
         .fill(t.bg.mix(hue, 0.4 + 0.6 * n.vel as f32 / 127.0)).cursor(Cursor::Grab)
         .role("listitem").label(name).a11y_value(value).focusable(true).focus_selected(selected).focus_ring(2.0, 1.0, t.accent)
         .on_key(move |s: &mut App, ev: &rune::KeyEvent, _tx: &mut Tx| {
@@ -118,8 +127,14 @@ fn note_el(t: &Theme, n: &Note, selected: bool, cid: ClipId, cstart: i64, hue: r
         });
     ne = if selected { ne.border(2.0, t.select) } else { ne.border(1.0, t.bg.alpha(0.6)) };
     // W10: note names only when the engine's ui/printnotelabels is on (the demo shows them).
-    if w >= 30.0 && names {
-        ne = ne.child(text(pitch_name(n.pitch)).font(T_SMALL).color(t.on_accent_for(hue)).absolute(4.0, -1.0).inert());
+    // W18: a sung note shows its syllable instead, as in the Qt editor, whatever that setting says.
+    let shown = if !mark.lyric.is_empty() { Some(mark.lyric.clone()) } else { (w >= 30.0 && names).then(|| pitch_name(n.pitch)) };
+    if let Some(txt) = shown.filter(|_| w >= 14.0 && rh >= crate::roll_classic::TEXT_ROW) {
+        ne = ne.child(el().absolute(4.0, -1.0).size(w - 6.0, rh).clip_rounded(0.0).inert().child(text(txt).font(T_SMALL).color(t.on_accent_for(hue)).absolute(0.0, 0.0).inert()));
+    }
+    // W18: a slide note has a band at its end in the text colour, as in the Qt editor.
+    if mark.slide {
+        ne = ne.child(el().key(format!("note-slide-{nid}")).absolute((w - 3.0).max(0.0), 0.0).size(3.0, (rh - 2.0).max(1.5)).fill(t.text).inert());
     }
     // W14: with a stroke tool (erase, mute, slice, paint, audition) the note has no resize grips and
     // its press belongs to the stroke.
@@ -150,11 +165,13 @@ fn note_el(t: &Theme, n: &Note, selected: bool, cid: ClipId, cstart: i64, hue: r
                         s.sel_notes.swap(0, i);
                         s.begin_note_gesture("Move notes");
                         if let Some(i) = s.note_origin.iter().position(|n| n.id == nid) { s.note_origin.swap(0, i); }
+                        // As in Qt, the note last pressed sets the length of the next one drawn (and "as last").
+                        s.last_note_len = s.note_origin[0].len;
                     }
                 }
                 Phase::Move => {
                     let dt = (d.dx as f64 / s.pr_px_per_tick()) as i64;
-                    s.drag_notes(dt, -(d.dy / NOTE_H).round() as i32, s.grid(tx.mods().alt));
+                    s.drag_notes(dt, -(d.dy / s.row_h()).round() as i32, s.grid(tx.mods().alt));
                     // The key follows the note to its new row.
                     if let Some(n) = s.pr_notes().iter().find(|n| n.id == nid).copied() {
                         s.sound_on(n.pitch, n.vel, false);
@@ -167,7 +184,10 @@ fn note_el(t: &Theme, n: &Note, selected: bool, cid: ClipId, cstart: i64, hue: r
             }
             tx.instant();
         })
-        .on_secondary_press(move |s: &mut App, _p, tx: &mut Tx| {
+        .on_secondary_press(move |s: &mut App, p, tx: &mut Tx| {
+            if s.rollx.tool == crate::roll_tools::NoteTool::Bend && !tx.by_keys() && !tx.mods().shift {
+                return s.bend_remove_at(p.x - s.pr_rect[0], p.y - s.pr_rect[1]);
+            }
             // W8: Shift+right-click, the Menu key or Shift+F10 open the note's context menu (the Notes
             // menu on the selection); a plain right-click deletes the note, as the Qt editor's does.
             if tx.by_keys() || tx.mods().shift {
@@ -183,10 +203,10 @@ fn note_el(t: &Theme, n: &Note, selected: bool, cid: ClipId, cstart: i64, hue: r
 }
 
 /// Everything a note element shows, hashed.
-fn note_version(s: &App, n: &Note, selected: bool, cstart: i64, x: f32, y: f32, w: f32, color: usize) -> u64 {
+fn note_version(s: &App, n: &Note, mark: &NoteMark, selected: bool, cstart: i64, x: f32, y: f32, w: f32, color: usize) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    (n.id, n.start, n.len, n.pitch, n.vel, cstart, selected, x.to_bits(), y.to_bits(), w.to_bits(), s.theme, color).hash(&mut h);
+    ((n.id, n.start, n.len, n.pitch, n.vel), (&mark.lyric, mark.slide, mark.muted), cstart, selected, [x, y, w, s.row_h()].map(f32::to_bits), s.theme, color).hash(&mut h);
     h.finish()
 }
 
@@ -213,6 +233,16 @@ pub fn view(s: &App, t: &Theme) -> El {
     // Keys, a name on every C and the key under each visible row's own label.
     let mut keys = el().key("pr-keys").w(KEYS_W).h_full().fill(t.bg).border_sides([0.0, 1.0, 0.0, 0.0], t.line).clip_rounded(0.0)
         .on_wheel(|s: &mut App, mut e: WheelEvent, _tx: &mut Tx| {
+            // W18: Ctrl+wheel on the keyboard is the row height, a level every 40 points.
+            if e.mods.cmd || e.mods.ctrl {
+                s.rollx.wheel += e.dy;
+                if s.rollx.wheel.abs() >= 40.0 {
+                    let by = s.rollx.wheel.signum() as i8;
+                    s.rollx.wheel = 0.0;
+                    s.zoom_rows(by, e.y);
+                }
+                return true;
+            }
             e.mods = rune::Mods::default();
             pr_wheel(s, e)
         });
@@ -220,23 +250,23 @@ pub fn view(s: &App, t: &Theme) -> El {
     let black = if t.dark { t.bg } else { t.text };
     let mut rows = Shape::new();
     for p in PITCH_LO..=PITCH_HI {
-        let y = (PITCH_HI - p) as f32 * NOTE_H - sy;
-        if y + NOTE_H < 0.0 || y > h {
+        let y = (PITCH_HI - p) as f32 * s.row_h() - sy;
+        if y + s.row_h() < 0.0 || y > h {
             continue;
         }
         let is_black = is_black_key(p);
-        keys = keys.child(el().absolute(0.0, y).size(if is_black { KEYS_W * 0.62 } else { KEYS_W - 1.0 }, NOTE_H - 1.0).corners([0.0, 2.0, 2.0, 0.0]).fill(if is_black { black } else { white }));
+        keys = keys.child(el().absolute(0.0, y).size(if is_black { KEYS_W * 0.62 } else { KEYS_W - 1.0 }, s.row_h() - 1.0).corners([0.0, 2.0, 2.0, 0.0]).fill(if is_black { black } else { white }));
         // A track's own key name (a drum map, W4) on its key; else a name on every C.
-        if let Some(n) = crate::roll_extras::key_name(s, clip.track, p) {
+        if let Some(n) = crate::roll_extras::key_name(s, clip.track, p).filter(|_| s.row_h() >= crate::roll_classic::TEXT_ROW) {
             keys = keys.child(text(n).font(T_SMALL).color(if is_black { t.text } else if t.dark { t.bg } else { t.text }).absolute(2.0, y - 0.5).w(KEYS_W - 4.0).truncate());
         } else if p % 12 == 0 {
             keys = keys.child(text(pitch_name(p)).font(T_SMALL).color(if t.dark { t.bg } else { t.text }).absolute(KEYS_W - 25.0, y - 0.5));
         }
         if p % 12 == 0 {
-            rows = rows.line([0.0, y + NOTE_H - 0.5], [w, y + NOTE_H - 0.5], 1.0, LineCap::Butt, t.grid_bar);
+            rows = rows.line([0.0, y + s.row_h() - 0.5], [w, y + s.row_h() - 0.5], 1.0, LineCap::Butt, t.grid_bar);
         }
         if is_black {
-            rows = rows.fill(vec![[0.0, y], [w, y], [w, y + NOTE_H], [0.0, y + NOTE_H]], t.text.alpha(if t.dark { 0.045 } else { 0.06 }));
+            rows = rows.fill(vec![[0.0, y], [w, y], [w, y + s.row_h()], [0.0, y + s.row_h()]], t.text.alpha(if t.dark { 0.045 } else { 0.06 }));
         }
     }
     // W4: keys outside the scale context shaded, its root marked; the track's other clips as ghosts.
@@ -284,6 +314,8 @@ pub fn view(s: &App, t: &Theme) -> El {
     let sel: std::collections::HashSet<NoteId> = s.sel_notes.iter().copied().collect();
     let stroke = s.rollx.tool.strokes();
     let mut bars = Shape::new();
+    // W18: the engine's lyric, slide and mute of each note, from the store's own read of the clip.
+    let (marks, plain) = (s.engine.note_marks(cid).filter(|m| !m.is_empty()), NoteMark::default());
     let mut labels = 0;
     for n in clip.notes() {
         let x = s.pr_tick_to_x(n.start as f64);
@@ -303,16 +335,16 @@ pub fn view(s: &App, t: &Theme) -> El {
                 vel = vel.child(text(format!("{}", n.vel)).font(T_NUM_SMALL).color(t.text).absolute(x + 8.0, (y0 - 2.0).clamp(0.0, VEL_H - 14.0)).inert());
             }
         }
-        let y = (PITCH_HI - n.pitch) as f32 * NOTE_H - sy;
-        if y + NOTE_H < 0.0 || y > h {
+        let y = (PITCH_HI - n.pitch) as f32 * s.row_h() - sy;
+        if y + s.row_h() < 0.0 || y > h {
             continue;
         }
         // Only the notes on screen are built, and each again only when what it shows changed.
-        let ver = note_version(s, n, selected, cstart, x, y, nw, color);
+        let mark = marks.and_then(|m| m.get(&format!("note-{}", n.id))).unwrap_or(&plain);
+        let ver = note_version(s, n, mark, selected, cstart, x, y, nw, color);
         // W14: a note the engine reports muted is grey, as the Qt editor draws it.
-        let muted = crate::roll_tools::muted(s, cid, n.id) == Some(true);
-        let nhue = if muted { t.text_faint } else { hue };
-        grid = grid.child(memo(format!("note-{}", n.id), ver ^ ((names as u64) << 63) ^ ((stroke as u64) << 62) ^ ((muted as u64) << 61), || note_el(t, n, selected, cid, cstart, nhue, x, y, nw, names, stroke)));
+        let nhue = if mark.muted { t.text_faint } else { hue };
+        grid = grid.child(memo(format!("note-{}", n.id), ver ^ ((names as u64) << 63) ^ ((stroke as u64) << 62), || note_el(t, n, mark, selected, cid, cstart, nhue, x, y, nw, s.row_h(), names, stroke)));
     }
     vel = vel.child(canvas(bars).absolute(0.0, 0.0).size(w, VEL_H).inert());
     // W4: the lane can show another note property instead (pan, probability, release velocity).
@@ -323,8 +355,11 @@ pub fn view(s: &App, t: &Theme) -> El {
     // What the drag would do, beside the lead note: feedforward before the commit.
     if let (Some(tag), Some(lead)) = (&s.pr_tag, s.sel_notes.first().and_then(|id| clip.notes().iter().find(|n| n.id == *id))) {
         let x = s.pr_tick_to_x(lead.start as f64).clamp(0.0, (w - 160.0).max(0.0));
-        let y = ((PITCH_HI - lead.pitch) as f32 * NOTE_H - sy - 18.0).clamp(0.0, (h - 16.0).max(0.0));
+        let y = ((PITCH_HI - lead.pitch) as f32 * s.row_h() - sy - 18.0).clamp(0.0, (h - 16.0).max(0.0));
         grid = grid.child(row().key("pr-tag").absolute(x, y).h(16.0).px(5.0).radius(3.0).fill(t.panel).border(1.0, t.select).child(label(tag.clone(), T_NUM_SMALL, t.text)).inert());
+    }
+    if let Some(c) = crate::roll_classic::curves(s, t, w, h) {
+        grid = grid.child(c);
     }
     if let Some(o) = crate::roll_tools_ui::overlay(s, t, w, h) {
         grid = grid.child(o);
@@ -342,6 +377,12 @@ pub fn view(s: &App, t: &Theme) -> El {
             true
         })
         .on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| grid_drag(s, d, tx, cid));
+    // W18: a curve's nodes lie off their note's row, so the Pitch Bend tool's right-click is the grid's too.
+    let grid = if s.rollx.tool == crate::roll_tools::NoteTool::Bend {
+        grid.on_secondary_press_local(|s: &mut App, p: rune::PointerEvent, _tx: &mut Tx| s.bend_remove_at(p.x, p.y))
+    } else {
+        grid
+    };
     let vel = hint(vel, s, "Velocity. Drag up or down under a note to set how hard it is played; a selected note's bar moves every selected note")
         .on_wheel(|s: &mut App, mut e: WheelEvent, _tx: &mut Tx| {
             // Over the velocity lane the wheel only scrolls time.
@@ -367,7 +408,7 @@ pub fn view(s: &App, t: &Theme) -> El {
 /// A press on empty cells: add a note there (a drag sets its length), or with Shift draw a box.
 fn grid_drag(s: &mut App, d: &mut Drag, tx: &mut Tx, cid: ClipId) {
     // W14: a stroke tool takes the whole gesture; the Select tool draws its box without Shift.
-    if s.tool_stroke(d.phase, d.x, d.y, d.cancelled(), tx.mods().alt) {
+    if s.tool_stroke(d.phase, d.x, d.y, d.cancelled(), tx.mods()) {
         tx.instant();
         return;
     }
@@ -403,8 +444,8 @@ fn grid_drag(s: &mut App, d: &mut Drag, tx: &mut Tx, cid: ClipId) {
                 let (t0, t1) = (s.pr_x_to_tick(m[0].min(m[2])) as i64, s.pr_x_to_tick(m[0].max(m[2])) as i64);
                 let (ya, yb) = (m[1].min(m[3]) + sy, m[1].max(m[3]) + sy);
                 s.sel_notes = s.pr_notes().iter().filter(|n| {
-                    let y = (PITCH_HI - n.pitch) as f32 * NOTE_H;
-                    n.start < t1 && n.start + n.len > t0 && y < yb && y + NOTE_H > ya
+                    let y = (PITCH_HI - n.pitch) as f32 * s.row_h();
+                    n.start < t1 && n.start + n.len > t0 && y < yb && y + s.row_h() > ya
                 }).map(|n| n.id).collect();
             } else if s.gesture.is_some() && d.dx.abs() >= 3.0 {
                 // Click-drag right from where the note was added: its length, to the grid.

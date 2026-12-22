@@ -2,9 +2,11 @@
 //! patterns (number, name, the pattern track that plays each, length), and the editor's own tracks
 //! (`pattern.get_state`: not song tracks) with the clip each pattern plays on them and its note
 //! count; Add a track (`pattern.track_add`: the engine's types, a name, an instrument plug-in) and
-//! Remove (`pattern.track_remove`), one undo step each. The engine's `track.*` commands do not reach
-//! a Pattern Editor track (mute, solo, rename, move: "no track trk-<n>"), so those are shown as the
-//! engine reports them and not offered; the notes inside the clips are the note tools' (W14).
+//! Remove (`pattern.track_remove`), one undo step each. W17: each track's name (typed: `track.rename`),
+//! mute and solo (`track.set_mute`, `track.set_solo`: a solo is among the Pattern Editor's own tracks,
+//! and mutes the others, as the engine reports them), one undo step each, and Open: the track's own
+//! knobs, instrument and effects in the track window (`track_window.rs`); and under each instrument track the steps
+//! of the shown pattern's clip (`pattern_devices.rs`).
 
 use rune::{El, row};
 use serde_json::{Value, json};
@@ -12,13 +14,23 @@ use serde_json::{Value, json};
 use crate::arr13::answer;
 use crate::command::Command;
 use crate::desk::{DeskCmd, DeskView};
-use crate::desk_ui::{act, btn, chip, column, note};
+use crate::desk_ui::{act, btn, chip, column, note, value};
 use crate::state::*;
 use crate::theme::*;
 use crate::ui::{entry, label, on_do};
 
-/// The engine's own sentence for a `track.*` command aimed at a Pattern Editor track (measured).
-pub const UNREACHABLE: &str = "Mute, solo, rename and reorder are not offered here: the engine's track commands do not reach a Pattern Editor track (track.rename answers \"no track trk-<n>\").";
+/// What the engine still refuses on a Pattern Editor track (measured on `zene-w5`).
+pub const UNREACHABLE: &str = "A Pattern Editor track cannot be reordered here: the engine's track.move takes the song's own tracks only.";
+
+/// A Pattern Editor track's name, mute and solo as controls; `kp` starts their keys.
+pub fn name_mute_solo(s: &App, t: &Theme, kp: &str, r: &Value) -> El {
+    let (id, n) = (r["track"].as_str().unwrap_or("").to_string(), r["name"].as_str().unwrap_or("").to_string());
+    let (muted, soloed) = (r["muted"] == true, r["soloed"] == true);
+    row().gap(3.0).center_y()
+        .child(value(s, t, format!("trk-name:{id}"), &format!("Name of Pattern Editor track {}", r["index"].as_i64().unwrap_or(0) + 1), n.clone(), n.clone(), 130.0))
+        .child(chip(t, format!("{kp}-mute-{id}"), "Mute", format!("Mute {n}"), muted, act("track.set_mute", json!({"track": id, "muted": !muted}), if muted { "Unmute Track" } else { "Mute Track" })))
+        .child(chip(t, format!("{kp}-solo-{id}"), "Solo", format!("Solo {n} among the Pattern Editor's tracks"), soloed, act("track.set_solo", json!({"track": id, "solo": !soloed}), if soloed { "Unsolo Track" } else { "Solo Track" })))
+}
 
 fn add(s: &mut App) {
     let u = &s.desk.w13;
@@ -32,7 +44,7 @@ fn add(s: &mut App) {
 
 fn patterns_col(t: &Theme, v: &Value) -> El {
     let cur = v["current"].as_i64().unwrap_or(-1);
-    let mut c = column(t, "p13-patterns", &format!("Patterns ({})", v["pattern_count"]), Some(250.0));
+    let mut c = column(t, "p13-patterns", &format!("Patterns ({})", v["pattern_count"]), Some(256.0));
     for p in v["patterns"].as_array().into_iter().flatten() {
         let (i, n) = (p["pattern"].as_i64().unwrap_or(0), p["name"].as_str().unwrap_or(""));
         let text = format!("{i}: {n}, {} bar{}{}", p["length_bars"], if p["length_bars"] == 1 { "" } else { "s" }, if i == cur { ", shown in the editor" } else { "" });
@@ -44,18 +56,22 @@ fn patterns_col(t: &Theme, v: &Value) -> El {
     c
 }
 
-fn tracks_col(t: &Theme, v: &Value) -> El {
+fn tracks_col(s: &App, t: &Theme, d: &DeskView, v: &Value) -> El {
     let cur = v["current"].as_i64().unwrap_or(-1);
-    let mut c = column(t, "p13-tracks", &format!("Pattern Editor tracks ({})", v["track_count"]), Some(400.0));
+    let shown = crate::pattern_devices::pattern(s, v);
+    let mut c = column(t, "p13-tracks", &format!("Pattern Editor tracks ({})", v["track_count"]), None).child(crate::pattern_devices::pattern_chips(s, t, v));
     for r in v["tracks"].as_array().into_iter().flatten() {
         let (id, n, ty) = (r["track"].as_str().unwrap_or("").to_string(), r["name"].as_str().unwrap_or(""), r["type"].as_str().unwrap_or(""));
         let clip = r["clips"].as_array().into_iter().flatten().find(|x| x["pattern"].as_i64() == Some(cur.max(0)));
         let notes = clip.and_then(|x| x["notes"].as_i64()).map_or(String::new(), |k| format!(", {k} notes"));
-        let what = format!("{ty}{}{notes}", if r["muted"] == true { ", muted" } else { "" });
+        let what = format!("{ty}{}{}{notes}", if r["muted"] == true { ", muted" } else { "" }, if r["soloed"] == true { ", soloed" } else { "" });
         c = c.child(row().gap(4.0).center_y().role("listitem").label(format!("Pattern Editor track {}: {n}, {what}", r["index"].as_i64().unwrap_or(0) + 1))
-            .child(label(format!("{} {n}", r["index"].as_i64().unwrap_or(0) + 1), T_SMALL, t.text).grow(1.0).truncate())
-            .child(label(what, T_SMALL, t.text_dim))
+            .child(label(format!("{}", r["index"].as_i64().unwrap_or(0) + 1), T_SMALL, t.text_dim).w(16.0))
+            .child(name_mute_solo(s, t, "p13", r))
+            .child(label(what, T_SMALL, t.text_dim).grow(1.0).truncate())
+            .children((ty != "automation").then(|| crate::pattern_devices::open(t, &id, n)))
             .child(btn(t, format!("p13-rm-{id}"), "Remove", format!("Remove {n} from the Pattern Editor, with its clips (Undo builds it again)"), act("pattern.track_remove", json!({"track": id}), "Remove Pattern Editor Track"))));
+        c = c.children(crate::pattern_devices::clip_of(r, shown).map(|clip| crate::pattern_devices::steps(t, d, &clip, &id, n)));
     }
     if v["track_count"] == 0 {
         c = c.child(note(t, "The Pattern Editor has no track."));
@@ -71,7 +87,7 @@ fn add_col(s: &App, t: &Theme, d: &DeskView) -> El {
         ty = ty.child(chip(t, format!("p13-type-{x}"), x, format!("A new {x} track"), *x == cur, Command::Desk(DeskCmd::Choose { slot: "p13-type".into(), value: x.clone() })));
     }
     let line = |name: &str, e: El| row().gap(4.0).center_y().child(label(name.to_string(), T_SMALL, t.text_dim).w(70.0)).child(e);
-    let mut c = column(t, "p13-add", "Add a track", Some(260.0)).child(ty)
+    let mut c = rune::col().key("p13-add").role("group").label("Add a track").w_full().gap(4.0).child(crate::ui::section(t, "Add a track")).child(ty)
         .child(line("Name", entry(t, "p13-name", "Name of the new Pattern Editor track (empty: the engine's)", 150.0, &s.desk.w13.pat_name, |s| &mut s.desk.w13.pat_name, |s, _| { add(s); true })));
     if cur == "instrument" || cur.is_empty() {
         c = c.child(line("Instrument", entry(t, "p13-instrument", "Instrument plug-in of this build, like kicker (empty: the default)", 150.0, &s.desk.w13.pat_instrument, |s| &mut s.desk.w13.pat_instrument, |s, _| { add(s); true })));
@@ -81,7 +97,7 @@ fn add_col(s: &App, t: &Theme, d: &DeskView) -> El {
 
 pub fn view(s: &App, t: &Theme, d: &DeskView, r0: El) -> El {
     match answer(d, t, "pattern.get_state", &json!({}), "p13-wait", "the Pattern Editor") {
-        Ok(v) => r0.child(patterns_col(t, v)).child(tracks_col(t, v)).child(add_col(s, t, d)),
-        Err(e) => r0.child(e).child(add_col(s, t, d)),
+        Ok(v) => r0.child(patterns_col(t, v).child(add_col(s, t, d))).child(tracks_col(s, t, d, v)),
+        Err(e) => r0.child(e.child(add_col(s, t, d))),
     }
 }

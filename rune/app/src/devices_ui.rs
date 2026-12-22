@@ -30,6 +30,9 @@ pub fn wants(s: &App, ch: Option<String>) -> Vec<(String, Value)> {
     if let Some(ch) = ch {
         w.push(("rack.get_state".into(), json!({"channel": ch})));
     }
+    if s.desk.choice("devices-view") == Some("control") {
+        w.extend(crate::ctl_rack::wants(s));
+    }
     w
 }
 
@@ -43,7 +46,7 @@ pub fn view(s: &App, t: &Theme) -> El {
     if let Some(w9) = crate::devices_w9::view(s, t, d, &v) {
         return body.child(crate::desk_ui::views(t, "devices-view", &v, crate::devices_w9::VIEWS)).child(w9);
     }
-    let cols = if v == "instrument" { cols.child(crate::instrument_ui::view(s, t, d)) } else if v == "control" { cols.child(control_column(s, t, d)).child(system_column(s, t, d)) } else { cols.child(device_column(s, t, d)).child(modulator_column(s, t, d)) };
+    let cols = if v == "instrument" { cols.child(crate::instrument_ui::view(s, t, d)) } else if v == "control" { cols.child(crate::ctl_rack::view(s, t, d)).child(control_column(s, t, d)).child(system_column(s, t, d)) } else { cols.child(device_column(s, t, d)).child(modulator_column(s, t, d)) };
     body.child(crate::desk_ui::views(t, "devices-view", &v, crate::devices_w9::VIEWS)).child(cols)
 }
 

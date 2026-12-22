@@ -21,6 +21,10 @@ pub struct FPatTrack {
     pub kind: String,
     /// (the song's pattern track, this track's clip for it).
     pub clips: Vec<(String, String)>,
+    /// W17: its mute and solo, and the mute it had when a solo began.
+    pub muted: bool,
+    pub soloed: bool,
+    pub before: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -317,13 +321,13 @@ fn sync_patterns(p: &mut FProject) -> Vec<String> {
     pats
 }
 
-fn pat_row(r: &FPatTrack, i: usize, pats: &[String]) -> Value {
+fn pat_row(r: &FPatTrack, i: usize, pats: &[String], notes: &[super::project::FNote]) -> Value {
     let clips: Vec<Value> = r.clips.iter().map(|c| {
         let mut v = json!({"clip": c.1, "length_ticks": 192, "pattern": pats.iter().position(|x| *x == c.0).unwrap_or(0)});
-        if r.kind == "instrument" { v["notes"] = json!(0); }
+        if r.kind == "instrument" { v["notes"] = json!(notes.iter().filter(|n| n.clip == c.1).count()); }
         v
     }).collect();
-    json!({"track": r.id, "name": r.name, "type": r.kind, "index": i, "muted": false, "clips": clips})
+    json!({"track": r.id, "name": r.name, "type": r.kind, "index": i, "muted": r.muted, "soloed": r.soloed, "clips": clips})
 }
 
 fn pattern(p: &mut FProject, cmd: &str, a: &Value) -> R {
@@ -341,10 +345,14 @@ fn pattern(p: &mut FProject, cmd: &str, a: &Value) -> R {
             }
             let dflt = match kind.as_str() { "sample" => "Sample track", "automation" => "Automation track", _ => "Default preset" };
             let id = p.next_id("trk");
-            p.w13.pattern_tracks.push(FPatTrack { id: id.clone(), name: a["name"].as_str().unwrap_or(dflt).to_string(), kind, clips: Vec::new() });
+            p.w13.pattern_tracks.push(FPatTrack { id: id.clone(), name: a["name"].as_str().unwrap_or(dflt).to_string(), kind, ..Default::default() });
+            // W17: a track made without a plug-in has none (measured).
+            if let Some(i) = a["instrument"].as_str().filter(|_| p.w13.pattern_tracks.last().is_some_and(|t| t.kind == "instrument")) {
+                p.instruments.insert(id.clone(), super::mixer::instrument(i));
+            }
             pats = sync_patterns(p);
             let i = p.w13.pattern_tracks.len() - 1;
-            let mut v = pat_row(&p.w13.pattern_tracks[i], i, &pats);
+            let mut v = pat_row(&p.w13.pattern_tracks[i], i, &pats, &p.notes);
             v["pattern_count"] = json!(pats.len());
             v["track_count"] = json!(i + 1);
             Ok(v)
@@ -357,7 +365,7 @@ fn pattern(p: &mut FProject, cmd: &str, a: &Value) -> R {
         }
         _ => {
             let names: Vec<Value> = p.tracks.iter().filter(|t| t.kind == "pattern").enumerate().map(|(i, t)| json!({"pattern": i, "name": t.name, "pattern_track": t.id, "length_bars": 1})).collect();
-            let rows: Vec<Value> = p.w13.pattern_tracks.iter().enumerate().map(|(i, r)| pat_row(r, i, &pats)).collect();
+            let rows: Vec<Value> = p.w13.pattern_tracks.iter().enumerate().map(|(i, r)| pat_row(r, i, &pats, &p.notes)).collect();
             Ok(json!({"current": if pats.is_empty() { -1 } else { 0 }, "pattern_count": pats.len(), "patterns": names, "track_count": rows.len(), "tracks": rows}))
         }
     }

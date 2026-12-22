@@ -1,20 +1,20 @@
 {
  "schema": 1,
- "captured_at": "2026-12-03T02:13:18+00:00",
+ "captured_at": "2026-12-22T00:27:05+00:00",
  "how": "rune/parity/capture_surface.py: zene --engine in a sandbox (own HOME, --config, Dummy audio)",
- "engine_binary": "zene",
- "engine_version": "0.4.0-alpha.8854+0274469",
+ "engine_binary": "zene-w8",
+ "engine_version": "0.4.0-alpha.8859+eb0a916",
  "interface": "none",
  "proto": 1,
- "count": 964,
- "group_count": 80,
+ "count": 984,
+ "group_count": 81,
  "groups": {
-  "app": 13,
+  "app": 14,
   "arrangement": 15,
   "audio": 6,
   "automation": 23,
   "bounce": 2,
-  "browser": 29,
+  "browser": 32,
   "bus": 3,
   "chain": 10,
   "chord": 10,
@@ -35,19 +35,20 @@
   "freeze": 6,
   "groove": 7,
   "interchange": 7,
+  "interface": 4,
   "key_names": 3,
   "link": 7,
   "livecode": 4,
   "location": 4,
   "marker": 5,
   "mastering": 8,
-  "meter": 8,
-  "midi": 9,
+  "meter": 9,
+  "midi": 14,
   "mixer": 50,
   "modulator": 12,
   "monitor": 1,
   "mts": 7,
-  "note": 60,
+  "note": 62,
   "oop": 5,
   "osc": 3,
   "patcher": 2,
@@ -74,7 +75,7 @@
   "session": 43,
   "settings": 9,
   "shortcuts": 8,
-  "songcontroller": 6,
+  "songcontroller": 8,
   "stem": 8,
   "surface": 5,
   "task": 4,
@@ -84,10 +85,10 @@
   "transport": 28,
   "tuner": 2,
   "vca": 21,
-  "video": 9,
+  "video": 10,
   "view": 2,
   "warp": 7,
-  "window": 49,
+  "window": 50,
   "workflow": 9
  },
  "commands": [
@@ -144,6 +145,12 @@
     "display",
     "interface"
    ]
+  },
+  {
+   "id": "app.tour_get",
+   "group": "app",
+   "mutating": false,
+   "requires": []
   },
   {
    "id": "app.tours",
@@ -519,6 +526,24 @@
   },
   {
    "id": "browser.collections",
+   "group": "browser",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "browser.favorites_add",
+   "group": "browser",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "browser.favorites_list",
+   "group": "browser",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "browser.favorites_remove",
    "group": "browser",
    "mutating": false,
    "requires": []
@@ -1732,6 +1757,30 @@
    "requires": []
   },
   {
+   "id": "interface.attach",
+   "group": "interface",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "interface.detach",
+   "group": "interface",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "interface.get_state",
+   "group": "interface",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "interface.reply",
+   "group": "interface",
+   "mutating": false,
+   "requires": []
+  },
+  {
    "id": "key_names.get",
    "group": "key_names",
    "mutating": false,
@@ -1948,6 +1997,12 @@
    "requires": []
   },
   {
+   "id": "meter.scope",
+   "group": "meter",
+   "mutating": false,
+   "requires": []
+  },
+  {
    "id": "meter.set_peak_watch",
    "group": "meter",
    "mutating": true,
@@ -1973,6 +2028,24 @@
   },
   {
    "id": "midi.device_list",
+   "group": "midi",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "midi.learn_cancel",
+   "group": "midi",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "midi.learn_get_state",
+   "group": "midi",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "midi.learn_start",
    "group": "midi",
    "mutating": false,
    "requires": []
@@ -2017,6 +2090,18 @@
    "id": "midi.retro_capture_to_clip",
    "group": "midi",
    "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "midi.test_inject",
+   "group": "midi",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "midi.test_sent",
+   "group": "midi",
+   "mutating": false,
    "requires": []
   },
   {
@@ -2749,6 +2834,18 @@
    "id": "note.step_input",
    "group": "note",
    "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "note.step_input_get",
+   "group": "note",
+   "mutating": false,
+   "requires": []
+  },
+  {
+   "id": "note.step_input_set",
+   "group": "note",
+   "mutating": false,
    "requires": []
   },
   {
@@ -4582,33 +4679,25 @@
    "id": "shortcuts.export",
    "group": "shortcuts",
    "mutating": false,
-   "requires": [
-    "interface"
-   ]
+   "requires": []
   },
   {
    "id": "shortcuts.import",
    "group": "shortcuts",
    "mutating": true,
-   "requires": [
-    "interface"
-   ]
+   "requires": []
   },
   {
    "id": "shortcuts.list",
    "group": "shortcuts",
    "mutating": false,
-   "requires": [
-    "interface"
-   ]
+   "requires": []
   },
   {
    "id": "shortcuts.preset_apply",
    "group": "shortcuts",
    "mutating": true,
-   "requires": [
-    "interface"
-   ]
+   "requires": []
   },
   {
    "id": "shortcuts.preset_list",
@@ -4620,17 +4709,13 @@
    "id": "shortcuts.reset",
    "group": "shortcuts",
    "mutating": true,
-   "requires": [
-    "interface"
-   ]
+   "requires": []
   },
   {
    "id": "shortcuts.set",
    "group": "shortcuts",
    "mutating": true,
-   "requires": [
-    "interface"
-   ]
+   "requires": []
   },
   {
    "id": "songcontroller.add",
@@ -4657,6 +4742,12 @@
    "requires": []
   },
   {
+   "id": "songcontroller.move",
+   "group": "songcontroller",
+   "mutating": true,
+   "requires": []
+  },
+  {
    "id": "songcontroller.param_set",
    "group": "songcontroller",
    "mutating": true,
@@ -4664,6 +4755,12 @@
   },
   {
    "id": "songcontroller.remove",
+   "group": "songcontroller",
+   "mutating": true,
+   "requires": []
+  },
+  {
+   "id": "songcontroller.rename",
    "group": "songcontroller",
    "mutating": true,
    "requires": []
@@ -5512,6 +5609,12 @@
    "requires": []
   },
   {
+   "id": "video.frame",
+   "group": "video",
+   "mutating": false,
+   "requires": []
+  },
+  {
    "id": "video.get_state",
    "group": "video",
    "mutating": false,
@@ -5724,6 +5827,12 @@
    ]
   },
   {
+   "id": "window.layout_get",
+   "group": "window",
+   "mutating": false,
+   "requires": []
+  },
+  {
    "id": "window.layout_list",
    "group": "window",
    "mutating": false,
@@ -5747,9 +5856,7 @@
    "id": "window.layout_project_save",
    "group": "window",
    "mutating": true,
-   "requires": [
-    "interface"
-   ]
+   "requires": []
   },
   {
    "id": "window.layout_remove",
@@ -5761,9 +5868,7 @@
    "id": "window.layout_save",
    "group": "window",
    "mutating": true,
-   "requires": [
-    "interface"
-   ]
+   "requires": []
   },
   {
    "id": "window.livecode",

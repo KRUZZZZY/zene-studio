@@ -4,7 +4,7 @@ use std::fmt;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum LinkError {
-    /// This platform has no transport yet (Windows: the named pipe is Q050-524).
+    /// This platform has no transport.
     Unsupported(String),
     /// Nothing listens at the socket path (the file is missing).
     NotFound(String),
@@ -26,7 +26,7 @@ pub enum LinkError {
     NotASocket(String),
     /// A live engine already answers at the socket path. It was left alone.
     InUse(String),
-    /// The socket path is too long for a unix socket address.
+    /// The socket path is too long for this platform (`transport::MAX_SOCKET_PATH`).
     PathTooLong(String),
     /// The engine process could not be started.
     Spawn(String),
@@ -50,7 +50,7 @@ impl LinkError {
 impl fmt::Display for LinkError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            LinkError::Unsupported(s) => write!(f, "not supported on this platform yet: {s}"),
+            LinkError::Unsupported(s) => write!(f, "not supported on this platform: {s}"),
             LinkError::NotFound(p) => write!(f, "no engine socket at {p}"),
             LinkError::Refused(p) => write!(f, "nothing is accepting connections at {p}"),
             LinkError::Io(s) => write!(f, "{s}"),
@@ -61,7 +61,7 @@ impl fmt::Display for LinkError {
             LinkError::Backpressure(n) => write!(f, "{n} requests are already waiting for the engine"),
             LinkError::NotASocket(p) => write!(f, "{p} exists and is not a socket"),
             LinkError::InUse(p) => write!(f, "another engine is already running at {p}"),
-            LinkError::PathTooLong(p) => write!(f, "the socket path is too long for a unix socket: {p}"),
+            LinkError::PathTooLong(p) => write!(f, "the engine's socket path is too long: {p}"),
             LinkError::Spawn(s) => write!(f, "the engine could not be started: {s}"),
             LinkError::UnsavedChanges(s) => write!(f, "{s}"),
         }
