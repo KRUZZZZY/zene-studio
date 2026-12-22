@@ -42,8 +42,11 @@ constexpr int InviteKeyBytes = 16;
 /*! What an invite carries: where to connect, as which role, and that role's pre-shared key.
  *
  *  Wire form: "ZENE1-" then RFC 4648 base32 (no padding) of
- *  version(1) | flags(1: bits 0-1 role, bit 7 IPv6) | address(4 or 16) | port(2, big-endian) | key(16) |
+ *  version(1) | flags(1: bits 0-1 role, bit 2 scope present, bit 7 IPv6) | address(4 or 16) |
+ *  port(2, big-endian) | key(16) | scope(any bytes, iff bit 2: the IPv6 scope ID in UTF-8) |
  *  checksum(4: the first bytes of SHA-256 over everything before it).
+ *  Without bit 2 the body ends at the key: the original v1 form, still decoded. A decoder that
+ *  does not know bit 2 rejects a scoped invite on length, before trying a connection.
  *  The checksum catches a mistyped or truncated paste before any connection is tried. The key IS the
  *  secret: an invite must be shared like a password, and nothing in this program logs one.
  */
