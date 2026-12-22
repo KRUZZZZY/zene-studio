@@ -391,6 +391,10 @@ void ControlServer::onClientReadable(int fd)
 
 void ControlServer::onDeferredReply(int fd, quint64 eventConnection, const QByteArray& reply)
 {
+#if !defined(Q_OS_UNIX)
+	// Windows answers late from the client's own thread, which waits for it (win32Dispatch).
+	Q_UNUSED(fd); Q_UNUSED(eventConnection); Q_UNUSED(reply);
+#else
 	// The fd may have been closed and reused while the work ran; the event key never is.
 	const auto it = m_clients.find(fd);
 	if (it == m_clients.end() || it->eventConnection != eventConnection || !it->awaiting) { return; }
@@ -403,6 +407,7 @@ void ControlServer::onDeferredReply(int fd, quint64 eventConnection, const QByte
 	}
 	// Whatever the peer sent while it waited is served now, through the ordinary read path.
 	onClientReadable(fd);
+#endif
 }
 
 bool ControlServer::dispatchPendingLines(int fd, QByteArray& buffer)
