@@ -67,7 +67,8 @@ ControlResult latencyCompensation(const QJsonObject& args)
 {
 	const bool before = AutomationLatency::instance().enabled();
 	const bool on = args.value(QStringLiteral("enabled")).toBool(before);
-	if (on != before)
+	const bool changed = on != before;
+	if (changed)
 	{
 		setLatencyCompensation(on);
 		addUndoStep([before]() { setLatencyCompensation(before); }, [on]() { setLatencyCompensation(on); });
@@ -76,8 +77,16 @@ ControlResult latencyCompensation(const QJsonObject& args)
 	AutomationLatency::instance().refresh();
 	int largest = 0;
 	const int clips = AutomationLatency::compensatedClips(&largest);
-	return ControlResult::success({{QStringLiteral("enabled"), on}, {QStringLiteral("compensated_clips"), clips},
-		{QStringLiteral("largest_latency_frames"), largest}});
+	QJsonObject result{{QStringLiteral("enabled"), on}, {QStringLiteral("compensated_clips"), clips},
+		{QStringLiteral("largest_latency_frames"), largest}};
+	if (changed)
+	{
+		result.insert(QStringLiteral("__transaction"), transactionPayload(
+			QJsonObject{{QStringLiteral("enabled"), before}}, QStringLiteral("control.undo"), {}, true,
+			QStringLiteral("action checkpoint: the recorded undo step puts the previous switch back "
+				"and recomputes the clips' lags")));
+	}
+	return ControlResult::success(result);
 }
 
 ControlResult postInserts(const QJsonObject& args)
@@ -230,9 +239,16 @@ ControlResult chainReceive(const QJsonObject& args)
 	if (effect == nullptr) { return error; }
 	addUndoStep([receive]() { removeReceive(receive); }, [receive]() { ControlResult ignored; makeReceive(receive, &ignored); });
 	Engine::getSong()->setModified();
-	return ControlResult::success({{QStringLiteral("target"), receive.to}, {QStringLiteral("from"), receive.from},
+	QJsonObject result{{QStringLiteral("target"), receive.to}, {QStringLiteral("from"), receive.from},
 		{QStringLiteral("plugin"), effectIdOf(effect)}, {QStringLiteral("tap_point"), sidechainTapPointName(receive.tap)},
-		{QStringLiteral("send_created"), !receive.routeExisted}});
+		{QStringLiteral("send_created"), !receive.routeExisted}};
+	result.insert(QStringLiteral("__transaction"), transactionPayload(
+		QJsonObject{{QStringLiteral("target"), receive.to}, {QStringLiteral("from"), receive.from},
+			{QStringLiteral("route_existed"), receive.routeExisted}},
+		QStringLiteral("control.undo"), {}, true,
+		QStringLiteral("action checkpoint: the recorded undo step removes the device and the send "
+			"it made; its redo makes both again")));
+	return ControlResult::success(result);
 }
 
 //! The longest pre-fade a command sets: twenty bars of 4/4.
@@ -263,14 +279,25 @@ ControlResult preFade(const QJsonObject& args)
 	ClipEdits after = clip->clipEdits();
 	after.preFadeInTicks = std::clamp(args.value(QStringLiteral("fade_in")).toInt(after.preFadeInTicks), 0, MaxPreFadeTicks);
 	after.preFadeOutTicks = std::clamp(args.value(QStringLiteral("fade_out")).toInt(after.preFadeOutTicks), 0, MaxPreFadeTicks);
-	if (after != clip->clipEdits())
+	const ClipEdits before = clip->clipEdits();
+	const bool changed = after != before;
+	if (changed)
 	{
 		clip->addJournalCheckPoint();
 		clip->setClipEdits(after);
 		Engine::getSong()->setModified();
 	}
-	return ControlResult::success({{QStringLiteral("clip"), clipId(ref.id)}, {QStringLiteral("fade_in"), after.preFadeInTicks},
-		{QStringLiteral("fade_out"), after.preFadeOutTicks}, {QStringLiteral("lead_ticks"), prefades::leadTicks(*clip)}});
+	QJsonObject result{{QStringLiteral("clip"), clipId(ref.id)}, {QStringLiteral("fade_in"), after.preFadeInTicks},
+		{QStringLiteral("fade_out"), after.preFadeOutTicks}, {QStringLiteral("lead_ticks"), prefades::leadTicks(*clip)}};
+	if (changed)
+	{
+		result.insert(QStringLiteral("__transaction"), transactionPayload(
+			QJsonObject{{QStringLiteral("clip"), clipId(ref.id)}, {QStringLiteral("fade_in"), before.preFadeInTicks},
+				{QStringLiteral("fade_out"), before.preFadeOutTicks}},
+			QStringLiteral("control.undo"), {}, true,
+			QStringLiteral("clip journal checkpoint: control.undo restores the clip's previous pre-fades")));
+	}
+	return ControlResult::success(result);
 }
 
 } // namespace
