@@ -376,6 +376,8 @@ public:
 	void captureAbort() noexcept;
 	//! Records queued for the MIDI client and not yet delivered (control thread / tests wait for 0 before reading counters).
 	bool captureOutputPending() const noexcept { return m_outHead.load() != m_outTail.load(); }
+	//! A capture is armed (captureArm) and its span has not opened or been forgotten yet: the sender keeps polling.
+	bool captureAwaiting() const noexcept { return m_captureAwaiting.load(); }
 	//! Records the ring had no room for: pulses only (a pulse leaves ReservedSlots free for the open span's STOP; a span
 	//! with no room for both START and STOP is refused whole, see captureStarted).
 	quint32 captureOutputDropped() const noexcept { return m_outDropped.load(); }

@@ -16,7 +16,11 @@ quantised stop or after a length, and the take becomes the cell's clip.
 A cell stops recording on whatever stops the cell: `session.stop_slot` (quantised by the cell's own, else
 the session's quantisation), another cell launched on the same column, `session.stop_all` /
 `session.back_to_arrangement`, or the fixed length (the scheduler gives the cell a stop at
-`start + bars` the moment it starts).
+`start + bars` the moment it starts). A take that is still only ARMED when `session.stop_all` /
+`session.back_to_arrangement` (or any other scheduler reset) drops its pending launch is disarmed with it: the
+recorder goes back to `idle`, so no later launch of that cell starts the old take (new-p10-368). A `clock_sync`
+take's armed MIDI clock capture is forgotten with it (`MidiClock::captureAbort`). A take armed after the reset was
+requested is kept.
 
 ## The engine half (`include/SessionAudioRecorder.h`)
 

@@ -36,9 +36,11 @@
 #include <vector>
 
 #include "AllocationProbe.h"
+#include "MidiClock.h"
 #include "SampleBuffer.h"
 #include "SampleFrame.h"
 #include "SessionAudioRecorder.h"
+#include "SessionScheduler.h"
 
 using namespace lmms;
 
@@ -74,6 +76,69 @@ private:
 };
 
 using State = SessionAudioRecorder::State;
+
+constexpr tick_t TicksPerBar = 192;
+constexpr tick_t TickStep = 4;
+constexpr tick_t MidBar = 100;
+
+SessionClockContext clockAt(tick_t ticks)
+{
+	SessionClockContext ctx;
+	ctx.positionTicks = ticks;
+	ctx.ticksPerBar = TicksPerBar;
+	ctx.framesPerTick = FramesPerTick;
+	ctx.transportRunning = true;
+	return ctx;
+}
+
+//! Drives the scheduler `periods` periods, one TickStep apart from `from`: the audio thread, with no engine.
+void runPeriods(SessionScheduler& scheduler, tick_t from, int periods)
+{
+	for (int p = 0; p < periods; ++p) { scheduler.processAudio(clockAt(from + p * TickStep), Period); }
+}
+
+bool armTake(SessionScheduler& scheduler) { return scheduler.audioRecorder().arm(0, 0, 0, 48000, 0); }
+
+bool launchNow(SessionScheduler& scheduler)
+{
+	return scheduler.requestLaunch(0, 0, LaunchMode::Trigger, LaunchQuantisation::None);
+}
+
+//! Idle and naming no cell: nothing is armed any more.
+void verifyDisarmed(const SessionAudioRecorder& recorder)
+{
+	QVERIFY(recorder.state() == State::Idle);
+	QCOMPARE(recorder.track(), -1);
+	QCOMPARE(recorder.scene(), -1);
+}
+
+bool clockAwaiting() { return MidiClock::instance()->captureAwaiting(); }
+
+//! A clock-synced take armed for a bar-quantised launch the audio thread has seen but not yet started.
+void armPendingSyncedTake(SessionScheduler& scheduler)
+{
+	QVERIFY(scheduler.audioRecorder().arm(0, 0, 0, 48000, 0, true));
+	QVERIFY(clockAwaiting());  // the capture waits for the span to open
+	QVERIFY(scheduler.requestLaunch(0, 0, LaunchMode::Trigger, LaunchQuantisation::Bar));
+	runPeriods(scheduler, MidBar, 1);  // the launch waits for the next bar line
+	QVERIFY(scheduler.audioRecorder().state() == State::Armed);
+}
+
+//! The reset, then the period of the audio thread that carries it out.
+void resetAndCarryItOut(SessionScheduler& scheduler)
+{
+	scheduler.reset();
+	runPeriods(scheduler, MidBar + TickStep, 1);
+}
+
+//! The dropped take is gone, and with it the clock's wait for its span.
+void verifyClockForgotten(const SessionAudioRecorder& recorder)
+{
+	verifyDisarmed(recorder);
+	QVERIFY(!QTest::currentTestFailed());  // a helper's QVERIFY returns from the helper only
+	QVERIFY(!clockAwaiting());
+	QVERIFY(!recorder.syncsClock());
+}
 
 } // namespace
 
@@ -295,6 +360,110 @@ private slots:
 		QCOMPARE(recorder.framesDropped(), std::uint64_t{0});
 		// Recording ran past the line the stop named (a span counted in whole ticks can): the take is cut to it.
 		QCOMPARE(recorder.takeFinished()->size(), std::size_t{192 * 8 * 10});
+	}
+
+	//! A reset drops every launched slot - one waiting for its bar line included - so the take armed for that
+	//! launch must go with it; left armed it would capture whatever cell the user launches next.
+	void aResetDisarmsATakeWhoseLaunchIsPending()
+	{
+		SessionScheduler scheduler;
+		QVERIFY(armTake(scheduler));
+		QVERIFY(scheduler.requestLaunch(0, 0, LaunchMode::Trigger, LaunchQuantisation::Bar));
+		runPeriods(scheduler, MidBar, 1);  // the launch waits for the next bar line
+		QVERIFY(scheduler.audioRecorder().state() == State::Armed);
+		scheduler.reset();
+		runPeriods(scheduler, MidBar + TickStep, 1);
+		verifyDisarmed(scheduler.audioRecorder());
+		QVERIFY(!QTest::currentTestFailed());  // a helper's QVERIFY returns from the helper only
+		QVERIFY(launchNow(scheduler));
+		runPeriods(scheduler, MidBar + 2 * TickStep, 4);  // the cell starts: it must not start a take
+		QVERIFY(scheduler.audioRecorder().state() == State::Idle);
+		QVERIFY(armTake(scheduler));  // the recorder is free again
+	}
+
+	void aResetDisarmsATakeWhoseLaunchIsStillQueued()
+	{
+		SessionScheduler scheduler;
+		QVERIFY(armTake(scheduler));
+		QVERIFY(launchNow(scheduler));  // queued, the audio thread has not seen it
+		scheduler.reset();
+		runPeriods(scheduler, 0, 1);
+		verifyDisarmed(scheduler.audioRecorder());
+		QVERIFY(!QTest::currentTestFailed());  // a helper's QVERIFY returns from the helper only
+	}
+
+	//! The reset must not reach forward: a take armed after it, before the audio thread noticed it, is kept.
+	void aTakeArmedAfterTheResetSurvivesIt()
+	{
+		SessionScheduler scheduler;
+		scheduler.reset();
+		QVERIFY(armTake(scheduler));
+		QVERIFY(launchNow(scheduler));
+		runPeriods(scheduler, 0, 1);
+		QVERIFY(scheduler.audioRecorder().state() == State::Recording);
+	}
+
+	void aRecordingTakeIsStillEndedByAReset()
+	{
+		SessionScheduler scheduler;
+		QVERIFY(armTake(scheduler));
+		QVERIFY(launchNow(scheduler));
+		runPeriods(scheduler, 0, 1);
+		QVERIFY(scheduler.audioRecorder().state() == State::Recording);
+		scheduler.reset();
+		runPeriods(scheduler, TickStep, 1);
+		const State state = scheduler.audioRecorder().state();
+		QVERIFY(state == State::Finishing || state == State::Done);
+	}
+
+	//! The singleton clock outlives every case: whatever a case left awaiting must not reach the next one
+	//! (a failed QVERIFY returns before the case could cancel its take).
+	void cleanup() { MidiClock::instance()->captureAbort(); }
+
+	//! A clock-synced take also made the MIDI clock await its span (captureArm): dropping the take on a reset
+	//! must forget that wait, or the clock's sender polls every millisecond for a span that can never open.
+	void aResetForgetsTheClockCaptureOfASyncedArmedTake()
+	{
+		SessionScheduler scheduler;
+		armPendingSyncedTake(scheduler);
+		QVERIFY(!QTest::currentTestFailed());  // a helper's QVERIFY returns from the helper only
+		resetAndCarryItOut(scheduler);
+		verifyClockForgotten(scheduler.audioRecorder());
+		QVERIFY(!QTest::currentTestFailed());  // a helper's QVERIFY returns from the helper only
+	}
+
+	//! The stale flag must not leak into the next take: an unsynced one armed afterwards cancels without
+	//! having any capture to abort, and the clock is not left awaiting under it.
+	void anUnsyncedTakeArmedAfterThatResetCancelsCleanly()
+	{
+		SessionScheduler scheduler;
+		armPendingSyncedTake(scheduler);
+		QVERIFY(!QTest::currentTestFailed());  // a helper's QVERIFY returns from the helper only
+		resetAndCarryItOut(scheduler);
+		SessionAudioRecorder& recorder = scheduler.audioRecorder();
+		QVERIFY(recorder.arm(0, 0, 0, 48000, 0, false));
+		QVERIFY(!clockAwaiting());
+		QVERIFY(!recorder.syncsClock());
+		recorder.cancel();
+		verifyDisarmed(recorder);
+		QVERIFY(!QTest::currentTestFailed());  // a helper's QVERIFY returns from the helper only
+		QVERIFY(!clockAwaiting());
+	}
+
+	//! The reset must not reach forward here either: a synced take armed after it, before the audio thread
+	//! noticed it, keeps its capture awaiting until the take is cancelled.
+	void aSyncedTakeArmedAfterTheResetKeepsItsCapture()
+	{
+		SessionScheduler scheduler;
+		scheduler.reset();
+		SessionAudioRecorder& recorder = scheduler.audioRecorder();
+		QVERIFY(recorder.arm(0, 0, 0, 48000, 0, true));
+		runPeriods(scheduler, 0, 1);  // carries the reset out: no launch, nothing to drop
+		QVERIFY(recorder.state() == State::Armed);
+		QVERIFY(recorder.syncsClock());
+		QVERIFY(clockAwaiting());
+		recorder.cancel();
+		QVERIFY(!clockAwaiting());
 	}
 };
 
