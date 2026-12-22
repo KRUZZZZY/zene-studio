@@ -31,9 +31,10 @@ void AutomationRamp::reset(f_cnt_t frames) noexcept
 	m_knotCount = 0;
 	m_frames = frames;
 	m_refusals = 0;
+	m_preFirstMask = 0;
 }
 
-bool AutomationRamp::addKnot(f_cnt_t frame, float value) noexcept
+bool AutomationRamp::addKnot(f_cnt_t frame, float value, bool preFirst) noexcept
 {
 	if (m_knotCount >= MaxKnots)
 	{
@@ -62,6 +63,9 @@ bool AutomationRamp::addKnot(f_cnt_t frame, float value) noexcept
 	}
 	m_knots[m_knotCount].frame = frame;
 	m_knots[m_knotCount].value = value;
+	const std::uint32_t bit = std::uint32_t{1} << m_knotCount;
+	if (preFirst) { m_preFirstMask |= bit; }
+	else { m_preFirstMask &= ~bit; }
 	++m_knotCount;
 	return true;
 }
@@ -77,6 +81,14 @@ void AutomationRamp::setValueBefore(f_cnt_t frameExclusive, float value) noexcep
 	}
 }
 
+void AutomationRamp::setPreFirstValue(float value) noexcept
+{
+	for (int i = 0; i < m_knotCount; ++i)
+	{
+		if (knotPreFirst(i)) { m_knots[i].value = value; }
+	}
+}
+
 void AutomationRamp::holdFrom(f_cnt_t frame) noexcept
 {
 	if (m_knotCount == 0) { return; }
@@ -85,6 +97,7 @@ void AutomationRamp::holdFrom(f_cnt_t frame) noexcept
 	int kept = 0;
 	while (kept < m_knotCount && m_knots[kept].frame < frame) { ++kept; }
 	m_knotCount = kept;
+	m_preFirstMask &= kept >= MaxKnots ? ~std::uint32_t{0} : ((std::uint32_t{1} << kept) - 1u);
 	// The frame before the jump carries the value the old curve had there, so the
 	// frames up to it stay exact and everything after it holds that value.
 	if (kept == 0 || m_knots[kept - 1].frame != last) { addKnot(last, held); }
@@ -100,7 +113,7 @@ void AutomationRamp::spliceFrom(f_cnt_t frame, const AutomationRamp& tail) noexc
 	holdFrom(frame);
 	for (int i = 0; i < tail.m_knotCount; ++i)
 	{
-		addKnot(frame + tail.m_knots[i].frame, tail.m_knots[i].value);
+		addKnot(frame + tail.m_knots[i].frame, tail.m_knots[i].value, tail.knotPreFirst(i));
 	}
 	m_frames = frame + tail.m_frames;
 	m_refusals += tail.m_refusals;

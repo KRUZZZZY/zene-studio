@@ -1189,7 +1189,7 @@ float AutomationClip::rampValueAt( const TimePos & rel, float fraction, float pr
 
 
 void AutomationClip::addRampKnot( AutomationRamp & ramp, const TimePos & relClipStart,
-	int frame, int frameOffsetInTick, double framesPerTick, float preFirstValue ) const
+	int frame, int frameOffsetInTick, double framesPerTick, float preFirstValue, tick_t patternLengthTicks ) const
 {
 	// The knot's own POSITION inside its tick, from the frame it is written on,
 	// so a knot is exactly on the curve rather than at a rounded boundary.
@@ -1198,11 +1198,27 @@ void AutomationClip::addRampKnot( AutomationRamp & ramp, const TimePos & relClip
 	const float fraction = static_cast<float>( position - tickOffset );
 
 	TimePos rel = relClipStart + tickOffset;
-	if( !isInPattern() )
+	if( patternLengthTicks > 0 )
+	{
+		// Cluster 4483: a pattern clip's curve loops modulo the pattern length (the
+		// per-tick nested read does the same - TrackContainer.cpp's patTime), so a knot
+		// past the wrap reads the curve from its start. The transport jump splice
+		// (new-p11-66) still covers seeks and play-position wraps.
+		tick_t wrapped = rel.getTicks() % patternLengthTicks;
+		if( wrapped < 0 ) { wrapped += patternLengthTicks; }
+		rel = TimePos( wrapped );
+	}
+	else if( !isInPattern() )
 	{
 		rel = std::min( static_cast<int>( rel ), length() - startTimeOffset() );
 	}
-	ramp.addKnot( static_cast<f_cnt_t>( frame ), rampValueAt( rel, fraction, preFirstValue ) );
+	// Cluster 4483 (port, round 3): pre-first is a property of THIS knot's
+	// (wrapped) curve time, not only of a prefix before the block's first node.
+	// A pattern wrap can return to the pre-first region in the middle of the
+	// block, so mark every such knot for the per-target initial-value override.
+	const bool preFirst = !isRelative() && m_timeMap.constBegin().key() > rel.getTicks();
+	ramp.addKnot( static_cast<f_cnt_t>( frame ),
+		rampValueAt( rel, fraction, preFirstValue ), preFirst );
 }
 
 
@@ -1225,6 +1241,28 @@ void AutomationClip::writeBlockRamp( AutomationRamp & ramp, const TimePos & bloc
 	if( relStart < 0 )
 	{
 		return; // the block starts before this clip does
+	}
+
+	// Cluster 4483: a pattern clip's length in ticks, once for the whole block (clipNum
+	// is the store slot its startPosition addresses), so addRampKnot can reduce knots
+	// modulo the pattern length across a wrap. Zero when the clip is not in a pattern
+	// or the store cannot name its length - the old unreduced read then stands.
+	tick_t patternLengthTicks = 0;
+	if( isInPattern() )
+	{
+		if( const PatternStore* patternStore = Engine::patternStore() )
+		{
+			const tick_t ticksPerBar = TimePos::ticksPerBar();
+			if( ticksPerBar > 0 )
+			{
+				const int clipNum = static_cast<int>( startPosition().getTicks() / ticksPerBar );
+				if( clipNum >= 0 )
+				{
+					const bar_t patternBars = patternStore->lengthOfPattern( clipNum );
+					if( patternBars > 0 ) { patternLengthTicks = static_cast<tick_t>( patternBars ) * ticksPerBar; }
+				}
+			}
+		}
 	}
 
 	const float preFirstValue = preFirstValueLocked( target );
@@ -1254,7 +1292,7 @@ void AutomationClip::writeBlockRamp( AutomationRamp & ramp, const TimePos & bloc
 
 	// The block's own geometry travels with each knot call.
 	// Knot 0 is the block's first sample, at its own position inside its tick.
-	addRampKnot( ramp, relStart, 0, frameOffsetInTick, framesPerTick, preFirstValue );
+	addRampKnot( ramp, relStart, 0, frameOffsetInTick, framesPerTick, preFirstValue, patternLengthTicks );
 
 	// Then one PAIR of knots per tick boundary inside the block: the frame
 	// before the boundary holds the value the curve had coming into it, the
@@ -1289,18 +1327,18 @@ void AutomationClip::writeBlockRamp( AutomationRamp & ramp, const TimePos & bloc
 		// so it is the one frame that must not be written twice.
 		if( before > 0 )
 		{
-			addRampKnot( ramp, relStart, before, frameOffsetInTick, framesPerTick, preFirstValue );
+			addRampKnot( ramp, relStart, before, frameOffsetInTick, framesPerTick, preFirstValue, patternLengthTicks );
 		}
 		if( after > 0 && after < static_cast<int>( frames ) )
 		{
-			addRampKnot( ramp, relStart, after, frameOffsetInTick, framesPerTick, preFirstValue );
+			addRampKnot( ramp, relStart, after, frameOffsetInTick, framesPerTick, preFirstValue, patternLengthTicks );
 		}
 	}
 
 	// ...and the block's end, so the samples after the last boundary
 	// interpolate to where the curve actually is when the block runs out,
 	// instead of holding the last boundary's value.
-	addRampKnot( ramp, relStart, static_cast<int>( frames ), frameOffsetInTick, framesPerTick, preFirstValue );
+	addRampKnot( ramp, relStart, static_cast<int>( frames ), frameOffsetInTick, framesPerTick, preFirstValue, patternLengthTicks );
 }
 
 

@@ -614,7 +614,26 @@ void TrackContainer::collectAutomatedValues(AutomationRenderScratch& level, Auto
 			patTime = std::min(patTime, clip->length());
 			patTime = patTime % (patStore->lengthOfPattern(*patIndex) * TimePos::ticksPerBar());
 
-			patStore->fillAutomatedValues(*inner, nullptr, patTime, *patIndex, snapshot);
+			if (splice != nullptr && splice->active)
+			{
+				// Cluster 4483 (port, round 3): forward the transport jump's splice request to
+				// the nested PatternStore read with the same store addressing a nested clip
+				// uses (patTime, then clipNum bars in), so a song loop wrap or seek inside the
+				// block splices the destination pattern curve instead of holding the pre-jump
+				// ramp for the rest of the block. Realtime: gather into the existing inner
+				// scratch, no allocation and no extra lock.
+				const TimePos readTime = patTime + (TimePos::ticksPerBar() * *patIndex);
+				inner->clear();
+				for (Track* track : patStore->tracks())
+				{
+					gatherAutomationClips(*inner, track, readTime, *patIndex);
+				}
+				collectAutomatedValues(*inner, nullptr, readTime, snapshot, splice);
+			}
+			else
+			{
+				patStore->fillAutomatedValues(*inner, nullptr, patTime, *patIndex, snapshot);
+			}
 			for (const AutomationRenderScratch::Entry& entry : inner->entries())
 			{
 				// override old values, pattern track with the highest index takes precedence

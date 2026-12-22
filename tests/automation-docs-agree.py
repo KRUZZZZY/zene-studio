@@ -7,16 +7,16 @@ reach the audio path per sample for a clip carrying a curve (`AutomationClip::sa
 resolves the default by progression type), a Discrete clip keeps its per-tick step, a
 `CubicHermite` curve is approximated as one straight segment per tick, each per-block ramp
 holds 32 knots (`AutomationRamp::MaxKnots`) with the surplus refused and counted, and a clip
-in a pattern is refused (`Refused`) by `automation.ramp_set`. The engine test
+in a pattern is sample-accurate too (`automation.ramp_set` takes both modes there). The engine test
 `SampleAccurateAutomationTest` covers that behaviour; this gate is the DOCS' own regression
 check, because a render test cannot see a document revert.
 
 WHAT IT CHECKS (file reads only; no build, no instance, no network):
   1. `docs/KNOWN-LIMITATIONS.md`'s overview bullet points at the detailed feature-row-9
-     section and states the default, the Discrete exception, the 32-knot bound and the
-     pattern-clip refusal.
-  2. `docs/SAMPLE-ACCURATE-AUTOMATION.md` still carries the capacity and the typed pattern
-     refusal, and the exactness split between Linear/Discrete and CubicHermite.
+     section and states the default, the Discrete exception, the 32-knot bound and that a
+     pattern clip is sample-accurate too.
+  2. `docs/SAMPLE-ACCURATE-AUTOMATION.md` still carries the capacity and the pattern-clip
+     sample contract, and the exactness split between Linear/Discrete and CubicHermite.
   3. `docs/AUTOMATION-MODES.md` is marked superseded with a date rather than reading as the
      current account; `docs/STATUS.md` carries the same dated correction.
   4. `docs/FEATURE-LIST-0.3.0.md` row 9 says **in the tree**, not **to build**, and
@@ -34,7 +34,7 @@ trees they measured, and several necessarily QUOTE the sentence they replaced.
 
 `--self-test` is the gate's own red/green control: it copies every checked page into a
 throwaway root and proves the gate fails when the old blanket line returns, when the
-32-knot or pattern-refusal sentence is dropped from KNOWN-LIMITATIONS.md, when the
+32-knot or pattern-clip sample sentence is dropped from KNOWN-LIMITATIONS.md, when the
 FEATURE-LIST row slips back to **to build**, and when the manual paragraph goes.
 
 Usage:  python3 tests/automation-docs-agree.py [--root DIR] [--self-test]
@@ -66,13 +66,13 @@ REQUIRED = {
         "Automation clips carrying a curve are sample-accurate by default",
         "a Discrete clip keeps its step",
         "Each\n  ramp holds **32 knots**",
-        "`automation.ramp_set` refuses it (`Refused`)",
+        "a clip in a **pattern** is sample-accurate too",
         "Sample-accurate automation (`automation.ramp_set`, `automation.ramp_get`) — feature row 9",
         "`docs/SAMPLE-ACCURATE-AUTOMATION.md` is the design record",
     ),
     SAA: (
         "`MaxKnots` (32)",
-        "`automation.ramp_set` **refuses** it typed (`Refused`)",
+        "**A clip in a PATTERN is sample-accurate too**",
         "`Linear` and `Discrete` are exact",
         "`CubicHermite` (tangent-edited) curves are approximated",
     ),
@@ -80,7 +80,7 @@ REQUIRED = {
         "Superseded 2026-10-30 (Q050-362)",
         "Discrete clips remain stepped",
         "Each per-block ramp holds 32 knots",
-        "`automation.ramp_set` refuses a clip in a pattern",
+        "`automation.ramp_set` takes both modes for a clip in a pattern",
     ),
     STATUS: (
         "corrected 2026-10-30 (Q050-362)",
@@ -89,12 +89,12 @@ REQUIRED = {
     FEATURE_LIST: (
         "| 9 | Sample-accurate automation | `automation.ramp_set`, `automation.ramp_get` | **in the tree**",
         "**32 knots** (`MaxKnots`)",
-        "a clip in a **pattern** is refused (`Refused`)",
+        "a clip in a **pattern** is sample-accurate too",
     ),
     MANUAL: (
         "render at sample precision by default",
         "Each audio block's ramp holds 32 knots",
-        "a clip in a pattern is refused by\n<code>automation.ramp_set</code>",
+        "a clip in a pattern is sample-accurate too",
     ),
 }
 
@@ -210,10 +210,10 @@ def self_test():
              KL,
              "Each\n  ramp holds **32 knots**;",
              "Each\n  ramp holds a fixed capacity;"),
-            ("the pattern refusal is dropped",
+            ("the pattern-clip sample sentence is dropped",
              KL,
-             "`automation.ramp_set` refuses it (`Refused`).",
-             "`automation.ramp_set` accepts it."),
+             "a clip in a **pattern** is sample-accurate too:",
+             "`automation.ramp_set` refuses it (`Refused`)."),
             ("feature row 9 slips back to to-build",
              FEATURE_LIST,
              "| 9 | Sample-accurate automation | `automation.ramp_set`, `automation.ramp_get` | **in the tree**",

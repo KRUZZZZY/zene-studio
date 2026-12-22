@@ -392,10 +392,12 @@ public:
 	 *  When @a firstNodeFrame is not null it receives the first frame of the
 	 *  block whose curve time is at or after the clip's first node (0 when the
 	 *  node is at or before the block, frames+1 when it lies past the block's
-	 *  last frame). Every knot before it belongs to the pre-first region, so a
-	 *  caller publishing to a target with a different initial value can copy the
-	 *  ramp and override only that prefix (`AutomationRamp::setValueBefore`)
-	 *  instead of rebuilding the whole ramp under a second clip lock. */
+	 *  last frame). Separately, every knot whose (pattern-wrapped) curve time is
+	 *  before the first node is marked pre-first in the ramp, so a caller
+	 *  publishing to a target with a different initial value can copy the ramp
+	 *  and override all pre-first knots (`AutomationRamp::setPreFirstValue`) -
+	 *  including a wrapped span in the middle of the block - instead of
+	 *  rebuilding the whole ramp under a second clip lock. */
 	void writeBlockRamp( AutomationRamp & ramp, const TimePos & blockStart, f_cnt_t frames,
 		double framesPerTick, int frameOffsetInTick,
 		const AutomatableModel * target = nullptr, f_cnt_t * firstNodeFrame = nullptr ) const;
@@ -507,8 +509,11 @@ private:
 	float rampValueAt( const TimePos & rel, float fraction, float preFirstValue ) const;
 	//! One knot: the curve at @a frame of the block (whose first sample sits
 	//! @a frameOffsetInTick frames into its tick). Caller holds m_clipMutex.
+	//! @a patternLengthTicks, when positive (a clip in a pattern), reduces the knot's
+	//! clip-relative tick modulo the pattern length, so a block crossing the pattern's
+	//! wrap steps to the curve start instead of holding the last node (cluster 4483).
 	void addRampKnot( AutomationRamp & ramp, const TimePos & relClipStart, int frame,
-		int frameOffsetInTick, double framesPerTick, float preFirstValue ) const;
+		int frameOffsetInTick, double framesPerTick, float preFirstValue, tick_t patternLengthTicks ) const;
 
 	/**
 	 * @brief

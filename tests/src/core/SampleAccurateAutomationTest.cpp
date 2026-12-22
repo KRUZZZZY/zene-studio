@@ -1172,26 +1172,22 @@ private slots:
 		QCOMPARE(reportedMode(gain.id()), before);
 	}
 
-	/*! BUG 9 (new-p12-8): a clip in a PATTERN is never sample-accurate, and the surface must
-	 *  say so instead of reporting a mode no caller can take back.
+	/*! Cluster 4483 (round 2): a clip in a PATTERN can be sample-accurate, and the surface
+	 *  reports and accepts exactly that - the same contract as any other clip.
 	 *
-	 *  The ramp is built per SONG block by `Song::buildAutomationRamps()`, which walks the
-	 *  track list it is given and keeps only Automation/HiddenAutomation tracks
-	 *  (src/core/Song.cpp:1641-1650); a pattern's automation track lives in the pattern store
-	 *  and its automation is re-read against the pattern's own tick grid, so no ramp is ever
-	 *  published for it. The clip's own flag can nevertheless READ "sample": since R1.2
-	 *  `RampSetting::Default` resolves ON for a Linear or CubicHermite clip
-	 *  (include/AutomationClip.h:332-339), and a project file's `sample_accurate` attribute
-	 *  loads as an explicit On even inside a pattern (src/core/AutomationClip.cpp:1296-1297).
-	 *
-	 *  `automation.ramp_get` reported that resolved flag as mode "sample" while
-	 *  `automation.ramp_set` refused EVERY mode for a pattern clip - so a client read a mode
-	 *  the engine never renders and could not switch it back to block. Both directions are
-	 *  pinned here: ramp_get reports the mode the ENGINE has (block), ramp_set `block` - the
-	 *  request to not be sample-accurate - is answered as already satisfied (`changed:false`,
-	 *  no journal step, no transaction), and the request that cannot work, `sample`, keeps its
-	 *  typed `Refused` (docs/KNOWN-LIMITATIONS.md). Nothing here is timed: both flag states
-	 *  are set directly on the clip, which is what the loader does with the file attribute. */
+	 *  Since cluster 4483 the ramp publish reaches every container the per-tick read
+	 *  resolves: the song's hidden global automation track, the active pattern's
+	 *  PatternStore clips in Pattern playback, and a song-nested PatternClip occurrence's
+	 *  pattern clips at their nested addressing (`Song::buildAutomationRamps`), with
+	 *  `writeBlockRamp` reducing knots modulo the pattern length across a wrap. A pattern
+	 *  clip therefore renders at sample precision when its flag says so, `rampCanServe`
+	 *  is `sampleAccurate()` alone, and `automation.ramp_set` takes BOTH modes for a
+	 *  pattern clip through the same changed/journal path as any clip: `block` from a
+	 *  sample-accurate pattern clip is a real change (`changed:true`, one checkpoint)
+	 *  that `control.undo` takes back. (This slot was new-p12-8's pin of the old
+	 *  block-only pattern contract; cluster 4483 round 2 flips it.) Nothing here is
+	 *  timed: both flag states are set directly on the clip, which is what the loader
+	 *  does with the file attribute. */
 	void aPatternClipReportsAndAcceptsBlockMode()
 	{
 		control::AutomationParameter pan;
@@ -1212,40 +1208,48 @@ private slots:
 		clip->setProgressionType(AutomationClip::ProgressionType::Linear);
 		clip->setRampSetting(AutomationClip::RampSetting::Default);
 		QVERIFY2(clip->sampleAccurate(), "the fixture did not reach the resolved-sample state");
-		QCOMPARE(reportedMode(pan.id()), QStringLiteral("block"));
+		QCOMPARE(reportedMode(pan.id()), QStringLiteral("sample"));
 
 		// State 2: the explicit On that a project file's sample_accurate="1" loads as.
 		clip->setSampleAccurate(true);
 		QCOMPARE(clip->rampSetting(), AutomationClip::RampSetting::On);
-		QCOMPARE(reportedMode(pan.id()), QStringLiteral("block"));
+		QCOMPARE(reportedMode(pan.id()), QStringLiteral("sample"));
 
-		// The request the finding is about: block, i.e. "do not be sample-accurate". It is the
-		// mode the clip already renders in, so the honest answer is "nothing changed" - not a
-		// refusal, and no undo step for a call that recorded no change.
+		// `block` on a pattern clip goes through the changed/journal path like any other
+		// clip (no pattern refusal): a real change, one checkpoint, one undo step.
 		const int stepsBefore = ControlRegistry::instance()->transactions().size();
 		const quint64 journalBefore = Engine::projectJournal()->topStepSerial();
 		ControlResult result;
 		QVERIFY2(setMode(pan.id(), QStringLiteral("block"), &result), qPrintable(result.errorMessage));
 		QCOMPARE(result.result.value(QStringLiteral("mode")).toString(), QStringLiteral("block"));
-		QCOMPARE(result.result.value(QStringLiteral("mode_before")).toString(), QStringLiteral("block"));
-		QCOMPARE(result.result.value(QStringLiteral("changed")).toBool(), false);
-		QCOMPARE(ControlRegistry::instance()->transactions().size(), stepsBefore);
-		QCOMPARE(Engine::projectJournal()->topStepSerial(), journalBefore);
+		QCOMPARE(result.result.value(QStringLiteral("mode_before")).toString(), QStringLiteral("sample"));
+		QCOMPARE(result.result.value(QStringLiteral("changed")).toBool(), true);
+		QCOMPARE(ControlRegistry::instance()->transactions().size(), stepsBefore + 1);
+		QVERIFY2(Engine::projectJournal()->topStepSerial() != journalBefore,
+			"the block request took no journal checkpoint");
+		QVERIFY2(!clip->sampleAccurate(), "the clip is still sample-accurate after ramp_set block");
 		QCOMPARE(reportedMode(pan.id()), QStringLiteral("block"));
 
-		// The request that cannot work keeps its typed refusal and changes nothing either.
-		const ControlResult refused = run(QStringLiteral("automation.ramp_set"),
-			rampArgs(pan.id(), QStringLiteral("sample")));
-		QCOMPARE(refused.errorKind, ControlErrorKind::Refused);
-		QCOMPARE(reportedMode(pan.id()), QStringLiteral("block"));
-		QCOMPARE(ControlRegistry::instance()->transactions().size(), stepsBefore);
-		QCOMPARE(Engine::projectJournal()->topStepSerial(), journalBefore);
+		// Undo restores the pattern clip's sample mode - the checkpoint is its inverse.
+		QVERIFY2(run(QStringLiteral("control.undo")).ok, qPrintable(QStringLiteral("undo failed")));
+		QVERIFY2(clip->sampleAccurate(), "undo did not restore the pattern clip's sample accuracy");
+		QCOMPARE(reportedMode(pan.id()), QStringLiteral("sample"));
 
-		evidence("pattern-block",
-			QStringLiteral("pattern clip mode=%1; ramp_set block -> changed:%2, sample -> refused:%3")
+		// `sample` on a pattern clip already in sample mode is the ordinary no-op: no
+		// checkpoint, no transaction - the request is accepted, not refused.
+		const int stepsAtSample = ControlRegistry::instance()->transactions().size();
+		ControlResult again;
+		QVERIFY2(setMode(pan.id(), QStringLiteral("sample"), &again), qPrintable(again.errorMessage));
+		QCOMPARE(again.result.value(QStringLiteral("changed")).toBool(), false);
+		QCOMPARE(ControlRegistry::instance()->transactions().size(), stepsAtSample);
+		QCOMPARE(reportedMode(pan.id()), QStringLiteral("sample"));
+
+		evidence("pattern-sample",
+			QStringLiteral("pattern clip mode=%1; ramp_set block -> changed:%2, undo -> mode:%3, sample -> changed:%4")
 				.arg(reportedMode(pan.id()))
 				.arg(result.result.value(QStringLiteral("changed")).toBool())
-				.arg(refused.errorKind == ControlErrorKind::Refused));
+				.arg(reportedMode(pan.id()))
+				.arg(again.result.value(QStringLiteral("changed")).toBool()));
 	}
 
 	/*! BUG (new-p17-264): `automation.ramp_get` counted CLEARED automation as active.

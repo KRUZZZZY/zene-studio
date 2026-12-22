@@ -863,10 +863,10 @@ No 0.5.0 implementation lane exists for any of these four items, and no support 
   A Linear or CubicHermite clip publishes a per-block ramp at every sample by default, while a Discrete clip
   keeps the per-tick step and a CubicHermite curve is approximated as one straight segment per tick. Each
   ramp holds **32 knots**; a block that needs more is refused the surplus knots and counts them
-  (`refused_knots` in `automation.ramp_get`), never allocated for. A clip in a **pattern** has no single
-  block timeline, so `automation.ramp_set` refuses it (`Refused`). It refuses only the `sample` mode it
-  cannot render: a pattern clip always renders at block precision, so `automation.ramp_get` reports its
-  mode as `block` and a `block` request is answered `changed: false`. The detailed account, including the
+  (`refused_knots` in `automation.ramp_get`), never allocated for. Since cluster 4483 a clip in a **pattern** is sample-accurate too:
+  its ramp is published in Pattern playback and for song-nested occurrences (modulo the pattern
+  length), so `automation.ramp_set` takes both modes there through the same changed/journal
+  path — a `block` request on a sample pattern clip is a real, undoable change. The detailed account, including the
   consumers that must ask for the per-sample buffer and the one-block transport-jump case, is
   **Sample-accurate automation (`automation.ramp_set`, `automation.ramp_get`) — feature row 9** below;
   `docs/SAMPLE-ACCURATE-AUTOMATION.md` is the design record, and `docs/AUTOMATION-MODES.md` is the dated
@@ -2395,10 +2395,11 @@ all structural and all measurable through the socket:
   512-frame block at 44.1 kHz and 192 ticks per bar) is **refused the surplus knots and counts them**
   (`refused_knots` in `automation.ramp_get` — never an allocation), so the block interpolates over the
   knots it kept;
-* a clip **in a pattern** cannot use it at all: `automation.ramp_set` **refuses** it (`Refused`) because a
-  pattern's automation is re-read against the pattern's own tick grid and has no single block timeline. Such
-  a clip is always rendered at block precision, so `automation.ramp_get` reports it as `block` and a `block`
-  request is answered `changed: false` — a no-op that records no checkpoint, not a second way in;
+* a clip **in a pattern** can use it (cluster 4483): its ramp is published in Pattern playback and for
+  song-nested occurrences at the nested addressing, modulo the pattern length, so `automation.ramp_get`
+  reports its flag-resolved mode and `automation.ramp_set` takes both modes through the same
+  changed/journal path as any clip — a `block` request on a sample-accurate pattern clip is a real
+  change with a checkpoint that `control.undo` takes back, not a refusal;
 * a transport **jump** (loop wrap or seek) that lands inside a block is read with the ramp built for that
   block's start, so the rest of that one block follows the old position's curve; the next block is exact;
 * *(Updated 2026-09-30, R1.2.)* The mode is **on by default for a clip carrying a curve** (Linear or
