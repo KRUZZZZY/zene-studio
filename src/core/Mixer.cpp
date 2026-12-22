@@ -3422,7 +3422,16 @@ void Mixer::loadSettings( const QDomElement & _this )
 			{
 				continue;
 			}
-			group->addMember( static_cast<mix_ch_t>( channel ) );
+			// A recorded membership was already valid when the file (or the
+			// journal state being restored) was written - including the
+			// overlapping shape `vca.assign also:true` creates, where the
+			// same channel is a member of two groups. Passing alongsideOthers
+			// here is what keeps the loader from silently dropping that
+			// channel from every group after the first one that names it
+			// (cluster 4910-port; the control-command restore in
+			// ControlCommandsVca.cpp already restores this way). The bounds
+			// above still refuse a member that names no existing channel.
+			group->addMember( static_cast<mix_ch_t>( channel ), true );
 		}
 	}
 
