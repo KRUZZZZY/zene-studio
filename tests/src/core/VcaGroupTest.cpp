@@ -1097,6 +1097,60 @@ private slots:
 			" audio_identical=1 sha256=%1").arg(sha256Hex(beforeSave)));
 	}
 
+	//! Cluster 4910-port: a channel held by two groups at once (addMember with
+	//! alongsideOthers, the `vca.assign also:true` shape) must come back in
+	//! BOTH groups when the mixer state is restored. That restore is the
+	//! Mixer::loadSettings path the journal undo and a project load share, and
+	//! it used to call addMember without alongsideOthers, so the second group
+	//! in the file silently lost every shared member. The delete-then-restore
+	//! shape here is the undo of the second group's removal through that path:
+	//! the control-command undo (ControlCommandsVca.cpp restoreGroup) passes
+	//! alongsideOthers already, the loader did not.
+	void overlappingMembershipSurvivesMixerRestore()
+	{
+		Mixer* mixer = Engine::mixer();
+		buildGraph(mixer);
+		VcaGroup* first = makeGroup(mixer, {2}, QStringLiteral("First"));
+		QVERIFY(first != nullptr);
+		QVERIFY(first->addMember(7));
+		first->vcaModel()->setValue(0.5f);
+		VcaGroup* second = mixer->createVcaGroup(QStringLiteral("Second"));
+		QVERIFY(second != nullptr);
+		QVERIFY(second->addMember(2, true));
+		QVERIFY(second->addMember(7, true));
+		second->vcaModel()->setValue(0.25f);
+		const int firstId = first->id();
+		const int secondId = second->id();
+		QVERIFY2(bitEqual(mixer->mixerChannel(2)->vcaGain(), 0.125f),
+			"the shared channel did not publish the product of both gains before the restore");
+
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("mixer"));
+		doc.appendChild(root);
+		mixer->saveSettings(doc, root);
+
+		// Remove the second group, then restore the saved mixer state (the
+		// journal-undo / project-load restore).
+		QVERIFY(mixer->deleteVcaGroup(secondId));
+		QVERIFY(mixer->vcaGroup(secondId) == nullptr);
+		mixer->loadSettings(root);
+
+		VcaGroup* loadedFirst = mixer->vcaGroup(firstId);
+		VcaGroup* loadedSecond = mixer->vcaGroup(secondId);
+		QVERIFY(loadedFirst != nullptr);
+		QVERIFY(loadedSecond != nullptr);
+		QVERIFY2(loadedFirst->contains(2) && loadedFirst->contains(7),
+			"the first group lost a member across the restore");
+		QVERIFY2(loadedSecond->contains(2) && loadedSecond->contains(7),
+			"the restored group lost its overlapping members (channels 2 and 7 are also in the first group)");
+		QCOMPARE(loadedSecond->members().size(), static_cast<std::size_t>(2));
+		QVERIFY2(bitEqual(mixer->mixerChannel(2)->vcaGain(), 0.125f),
+			qPrintable(QStringLiteral("channel 2 published gain %1, expected the product 0.125")
+				.arg(mixer->mixerChannel(2)->vcaGain())));
+		QVERIFY(bitEqual(mixer->mixerChannel(7)->vcaGain(), 0.125f));
+		evidence(QStringLiteral("overlapping_restore groups=2 shared=2,7 gain=0.125"));
+	}
+
 	//! A non-finite persisted VCA fader must not reach its gain or a member channel.
 	void nonFiniteVcaGainDoesNotReachMemberChannel()
 	{
