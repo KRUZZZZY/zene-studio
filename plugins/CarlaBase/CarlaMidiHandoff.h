@@ -40,6 +40,12 @@ namespace lmms
 /*! The process callback is a compile-time seam: the instrument passes Carla's native process function, while the
  *  test fixture passes a stand-in with the same NativeMidiEvent boundary. The queue and native event storage are
  *  fixed-capacity members; enqueue and processPeriod allocate and lock nothing.
+ *
+ *  An offset is a frame of the period that is being rendered when enqueue() is called, so an event that misses its
+ *  period's drain (it is pushed while the period is open, after the drain) has no frame of its own in the period
+ *  it reaches. processPeriod() delivers such an event at the first frame of that period instead of at an offset of
+ *  a buffer that is already rendered, which would add a period of latency and place it at the wrong time
+ *  (cluster new-p14-429).
  */
 template<std::size_t Capacity>
 class CarlaMidiHandoff
@@ -80,10 +86,22 @@ public:
 		m_eventCount = 0;
 		m_orderFloor = 0;
 		m_floorTime = 0;
+		// The drain takes events in push order, so the positions below m_periodStart are exactly the events that
+		// were queued before the previous period's callback returned: they missed their own period's drain -
+		// pushed while that period was open, or left behind by its emitted cap - and they are retimed to this
+		// period's first frame. Every event an earlier drain missed, by either route, stages at frame 0, so the
+		// staged times never decrease: the late events lead the list in push order and the events queued for
+		// this period keep the offset the caller gave, sorted after them. The events queued for this period keep
+		// the offset the caller gave.
+		const std::uint64_t periodStart = m_periodStart;
+		const std::uint64_t nextPosition = m_queue.consumed();
+		const std::uint64_t lateCount = periodStart > nextPosition ? periodStart - nextPosition : 0;
+		std::uint64_t popped = 0;
 		drainMidi(m_queue, m_overflow, Capacity,
-			[this](const HandoffMidiEvent& queued) -> bool
+			[this, &popped, lateCount](const HandoffMidiEvent& queued) -> bool
 			{
-				stageInTimeOrder(queued);
+				const bool late = popped++ < lateCount;
+				stageInTimeOrder(queued, late);
 				return true;
 			},
 			[this](int channel) -> bool
@@ -95,6 +113,10 @@ public:
 
 		process(m_events.data(), static_cast<std::uint32_t>(m_eventCount));
 		m_eventCount = 0;
+		// Every push from here on belongs to the period whose drain comes next, so it keeps its offset for that
+		// drain. Sampling after the callback returns is what makes a push from inside the open period - and an
+		// event the emitted cap carries over - count as missed in the next drain.
+		m_periodStart = m_queue.enqueued();
 	}
 
 private:
@@ -109,27 +131,30 @@ private:
 		return queued;
 	}
 
-	static auto stageMidiEvent(const HandoffMidiEvent& queued, NativeMidiEvent& native) -> bool
+	static auto stageMidiEvent(const HandoffMidiEvent& queued, NativeMidiEvent& native, bool late = false) -> bool
 	{
 		const MidiEvent event(static_cast<MidiEventTypes>(queued.type), queued.channel, queued.param1, queued.param2);
 		std::memset(&native, 0, sizeof(NativeMidiEvent));
 		native.port = 0;
-		native.time = queued.offset;
+		// A late event's offset names a frame of a buffer that is already rendered; it plays at the first frame
+		// of the period it does reach instead.
+		native.time = late ? 0 : queued.offset;
 		const std::size_t written = writeToByteSeq(event, native.data, sizeof(NativeMidiEvent::data));
 		if (written) { native.size = static_cast<std::uint8_t>(written); }
 		return written != 0;
 	}
 
 	//! Inserts one queued event so the staged times never decrease; equal times keep their drain order.
-	/*! cluster new-p14-428: Carla's plug-in hosts walk the array in order and play an event whose time is before
-	 *  the previous one late, at the previous one's time. Events from concurrent callers arrive in enqueue order,
-	 *  so they are ordered here (insertion sort: bounded by Capacity, in place, nothing allocated). An event never
-	 *  moves ahead of the latest cut: it was queued after that cut's refusal, so the cut must not end its note;
-	 *  an earlier offset is raised to the cut's time instead. */
-	void stageInTimeOrder(const HandoffMidiEvent& queued) noexcept
+	/*! Carla's plug-in hosts walk the array in order and play an event whose time is before the previous one
+	 *  late, at the previous one's time. Events from concurrent callers arrive in enqueue order, so they are
+	 *  ordered here (insertion sort: bounded by Capacity, in place, nothing allocated). An event never moves
+	 *  ahead of the latest cut: it was queued after that cut's refusal, so the cut must not end its note; an
+	 *  earlier offset is raised to the cut's time instead. A late event (one that missed its period's drain)
+	 *  stages at frame 0. */
+	void stageInTimeOrder(const HandoffMidiEvent& queued, bool late = false) noexcept
 	{
 		NativeMidiEvent native;
-		if (!stageMidiEvent(queued, native)) { return; }
+		if (!stageMidiEvent(queued, native, late)) { return; }
 		native.time = std::max(native.time, m_floorTime);
 		std::size_t position = m_eventCount;
 		while (position > m_orderFloor && m_events[position - 1].time > native.time)
@@ -166,6 +191,8 @@ private:
 	std::size_t m_orderFloor = 0;
 	//! Time of the latest cut of this period; later events are not staged before it.
 	std::uint32_t m_floorTime = 0;
+	//! First queue position of the period whose drain has not run yet (render thread only).
+	std::uint64_t m_periodStart = 0;
 };
 
 } // namespace lmms
