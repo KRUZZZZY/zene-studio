@@ -2466,6 +2466,9 @@ ENDIF()
 		# reset. Its own file because SessionSchedulerTest.cpp is grandfathered
 		# at 549 lines in the whole-tree file-length ratchet.
 		src/core/SessionPlaybackTest.cpp
+		# Which cells the audio thread refused to install when the fixed content
+		# table was full (cluster 3537): the refusal list, its eviction, reset.
+		src/core/SessionRefusedCellsTest.cpp
 		# THE RENDER proof for #597: a launched slot holding a pattern makes a
 		# silent arrangement sound. Own file because it needs a real instrument
 		# (the render fixture above is deliberately plugin-free) and because it

@@ -302,6 +302,122 @@ private slots:
 		QCOMPARE( refused.patternId, -1 );
 	}
 
+	//! A content install refused by the full fixed table is counted as dropped,
+	//! exactly like a Follow plan or a press with no free entry: enqueueing
+	//! succeeds (the 256-command queue is not the bound), the refusal happens
+	//! when the audio thread installs, and only then is the count visible.
+	//! Re-publishing a known cell and publishing an empty one need no new
+	//! entry and are not drops; freeing an entry lets the refused cell in.
+	void aRefusedContentInstallIsCountedAsDropped()
+	{
+		SessionScheduler scheduler;
+		constexpr int expectedCapacity = int( SessionSlotContentTable::Capacity );
+		for( int i = 0; i < expectedCapacity; ++i )
+		{
+			QVERIFY( scheduler.publishSlotContent( i, 0, 4, 0 ) );
+			if( ( i + 1 ) % 64 == 0 )
+			{
+				scheduler.processAudio( clock( 0 ), kFramesPerPeriod );
+			}
+		}
+		QCOMPARE( scheduler.droppedCommands(), std::uint64_t( 0 ) );
+
+		// One distinct cell too many: the enqueue succeeds, the install is
+		// refused, and the refusal is counted where it happens.
+		QVERIFY( scheduler.publishSlotContent( expectedCapacity, 0, 4, 0 ) );
+		QCOMPARE( scheduler.droppedCommands(), std::uint64_t( 0 ) );
+		scheduler.processAudio( clock( 0 ), kFramesPerPeriod );
+		QCOMPARE( scheduler.droppedCommands(), std::uint64_t( 1 ) );
+
+		// Re-publishing a known cell replaces it in place: no entry needed,
+		// no drop, and the new content is what plays.
+		QVERIFY( scheduler.publishSlotContent( expectedCapacity - 1, 0, 9, 0 ) );
+		scheduler.processAudio( clock( 0 ), kFramesPerPeriod );
+		QCOMPARE( scheduler.droppedCommands(), std::uint64_t( 1 ) );
+		QVERIFY( scheduler.requestLaunch( expectedCapacity - 1, 0,
+			LaunchMode::Trigger, LaunchQuantisation::None ) );
+		scheduler.processAudio( clock( 0 ), kFramesPerPeriod );
+		QCOMPARE( scheduler.playbackForColumn( expectedCapacity - 1 ).patternId, 9 );
+
+		// An empty unknown cell takes no entry, so a full table does not
+		// refuse it either.
+		QVERIFY( scheduler.publishSlotContent( expectedCapacity + 72, 0, -1, 0 ) );
+		scheduler.processAudio( clock( 0 ), kFramesPerPeriod );
+		QCOMPARE( scheduler.droppedCommands(), std::uint64_t( 1 ) );
+
+		// Giving an entry back frees the table: the cell refused above now
+		// installs, still with no further drop.
+		QVERIFY( scheduler.publishSlotContent( expectedCapacity - 1, 0, -1, 0 ) );
+		scheduler.processAudio( clock( 0 ), kFramesPerPeriod );
+		QVERIFY( scheduler.publishSlotContent( expectedCapacity, 0, 4, 0 ) );
+		scheduler.processAudio( clock( 0 ), kFramesPerPeriod );
+		QCOMPARE( scheduler.droppedCommands(), std::uint64_t( 1 ) );
+		QVERIFY( scheduler.requestLaunch( expectedCapacity, 0,
+			LaunchMode::Trigger, LaunchQuantisation::None ) );
+		scheduler.processAudio( clock( 0 ), kFramesPerPeriod );
+		QCOMPARE( scheduler.playbackForColumn( expectedCapacity ).patternId, 4 );
+	}
+
+	//! The refused cells are IDENTIFIABLE, not just countable: the audio thread
+	//! records each cell it could not install (track, scene, pattern), a model
+	//! thread caller reads the newest ones back, and a cell that later installs
+	//! (after an entry is freed) is no longer reported as refused. Replacement
+	//! and empty publishes while full are not refusals and never appear.
+	void refusedContentCellsAreIdentifiable()
+	{
+		SessionScheduler scheduler;
+		constexpr int expectedCapacity = int( SessionSlotContentTable::Capacity );
+		for( int i = 0; i < expectedCapacity; ++i )
+		{
+			QVERIFY( scheduler.publishSlotContent( i, 0, 4, 0 ) );
+			if( ( i + 1 ) % 64 == 0 )
+			{
+				scheduler.processAudio( clock( 0 ), kFramesPerPeriod );
+			}
+		}
+		QVERIFY( scheduler.refusedContentCells().isEmpty() );
+
+		// Two distinct cells past capacity: both refused, both named.
+		QVERIFY( scheduler.publishSlotContent( expectedCapacity, 0, 4, 0 ) );
+		QVERIFY( scheduler.publishSlotContent( expectedCapacity + 1, 2, 6, 0 ) );
+		scheduler.processAudio( clock( 0 ), kFramesPerPeriod );
+
+		const QList<SessionScheduler::RefusedContentCell> refused =
+			scheduler.refusedContentCells();
+		QCOMPARE( refused.size(), 2 );
+		QCOMPARE( refused[0].track, expectedCapacity );
+		QCOMPARE( refused[0].scene, 0 );
+		QCOMPARE( refused[0].patternId, 4 );
+		QCOMPARE( refused[1].track, expectedCapacity + 1 );
+		QCOMPARE( refused[1].scene, 2 );
+		QCOMPARE( refused[1].patternId, 6 );
+
+		// Re-publishing a known cell while full is a replacement, not a refusal.
+		QVERIFY( scheduler.publishSlotContent( expectedCapacity - 1, 0, 9, 0 ) );
+		scheduler.processAudio( clock( 0 ), kFramesPerPeriod );
+		QCOMPARE( scheduler.refusedContentCells().size(), 2 );
+
+		// Free an entry: the first refused cell now installs and drops off the
+		// refused list; the second is still refused and still named.
+		QVERIFY( scheduler.publishSlotContent( expectedCapacity - 1, 0, -1, 0 ) );
+		scheduler.processAudio( clock( 0 ), kFramesPerPeriod );
+		QVERIFY( scheduler.publishSlotContent( expectedCapacity, 0, 4, 0 ) );
+		scheduler.processAudio( clock( 0 ), kFramesPerPeriod );
+
+		const QList<SessionScheduler::RefusedContentCell> remaining =
+			scheduler.refusedContentCells();
+		QCOMPARE( remaining.size(), 1 );
+		QCOMPARE( remaining[0].track, expectedCapacity + 1 );
+		QCOMPARE( remaining[0].scene, 2 );
+		QCOMPARE( remaining[0].patternId, 6 );
+
+		// And the once-refused cell really renders now.
+		QVERIFY( scheduler.requestLaunch( expectedCapacity, 0,
+			LaunchMode::Trigger, LaunchQuantisation::None ) );
+		scheduler.processAudio( clock( 0 ), kFramesPerPeriod );
+		QCOMPARE( scheduler.playbackForColumn( expectedCapacity ).patternId, 4 );
+	}
+
 	/*! A cell with NOTHING to render does not take an entry of the fixed table.
 	 *  The model publishes every cell of the grid, an empty one included, and the
 	 *  table holds 128 entries: a grid one cell wider than that filled the whole
