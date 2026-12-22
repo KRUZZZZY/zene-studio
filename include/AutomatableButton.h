@@ -72,6 +72,8 @@ protected:
 
 private:
 	AutomatableButtonGroup * m_group;
+	//! A simple (non-copy-modifier) left press is waiting for its release to click.
+	bool m_mouseClickPending;
 
 
 	friend class AutomatableButtonGroup;

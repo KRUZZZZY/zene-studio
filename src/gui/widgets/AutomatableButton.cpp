@@ -39,7 +39,8 @@ AutomatableButton::AutomatableButton( QWidget * _parent,
 						const QString & _name ) :
 	QPushButton( _parent ),
 	BoolModelView( new BoolModel( false, nullptr, _name, true ), this ),
-	m_group( nullptr )
+	m_group( nullptr ),
+	m_mouseClickPending( false )
 {
 	setWindowTitle( _name );
 	doConnections();
@@ -116,15 +117,21 @@ void AutomatableButton::mousePressEvent( QMouseEvent * _me )
 	if( _me->button() == Qt::LeftButton &&
 			! ( _me->modifiers() & KBD_COPY_MODIFIER ) )
 	{
-        // User simply clicked, toggle if needed
-		if( isCheckable() )
-		{
-			toggle();
-		}
-		else
+        // User simply clicked. A checkable button toggles on release, through
+		// QPushButton::mouseReleaseEvent() -> nextCheckState() -> toggle(), exactly as
+		// click() (Space, an accessibility press) does; toggling here on the press would
+		// also fire when the press is dragged outside the button, which is no click.
+		// A non-checkable button is momentary: its model is true while held.
+		if( !isCheckable() )
 		{
 			model()->setValue(true);
 		}
+		m_mouseClickPending = true;
+		// Arm the base class's down state directly instead of calling its
+		// mousePressEvent(): that would take keyboard focus on the click, and a
+		// clicked button must keep none (see the TabFocus policy in the ctor).
+		// The release path reads this same down state.
+		setDown( true );
 		_me->accept();
 	}
 	else
@@ -154,13 +161,42 @@ void AutomatableButton::mousePressEvent( QMouseEvent * _me )
 
 void AutomatableButton::mouseReleaseEvent( QMouseEvent * _me )
 {
-	if( _me && _me->button() == Qt::LeftButton )
+	// contextMenuEvent() calls this with nullptr to cancel a press held while the menu
+	// opens: end the momentary state and the pending click, and toggle nothing.
+	if( _me == nullptr )
 	{
-		if(!isCheckable())
+		m_mouseClickPending = false;
+		if( !isCheckable() )
 		{
-			model()->setValue(false);
+			model()->setValue( false );
 		}
-		emit clicked();
+		setDown( false );
+		return;
+	}
+	if( _me->button() != Qt::LeftButton )
+	{
+		return;
+	}
+	const bool clickPending = m_mouseClickPending;
+	m_mouseClickPending = false;
+	if( !isCheckable() )
+	{
+		model()->setValue( false );
+	}
+	if( clickPending )
+	{
+		// The standard button path (cluster new-p16-292): the base class calls
+		// nextCheckState() - our toggle of the model, the same call click() makes -
+		// and emits clicked(checked) with the new state, but only for a release on
+		// the button after a simple press on it.
+		QPushButton::mouseReleaseEvent( _me );
+	}
+	else
+	{
+		// No simple press preceded this release (a copy-modifier drag press, or a
+		// release delivered without one): cancel the down state that press set on
+		// the base class, and do not click.
+		setDown( false );
 	}
 }
 

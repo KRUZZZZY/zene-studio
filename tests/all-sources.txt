@@ -3637,6 +3637,7 @@ tests/src/gui/AuHostingTest.cpp
 tests/src/gui/AudioFileProcessorViewTest.cpp
 tests/src/gui/AudioOutputNoticeTest.cpp
 tests/src/gui/AudioOutputStatusBoxTest.cpp
+tests/src/gui/AutomatableButtonMouseTest.cpp
 tests/src/gui/AutomationClipDisconnectTest.cpp
 tests/src/gui/AutomationDropUndoTest.cpp
 tests/src/gui/AutomationEditorEditingTest.cpp
