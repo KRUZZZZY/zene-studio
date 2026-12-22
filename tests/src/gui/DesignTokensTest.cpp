@@ -228,6 +228,8 @@ private slots:
 		QVERIFY(!tokens::accessibleMode());
 		QVERIFY(!tokens::reducedMotion());
 		QCOMPARE(tokens::targetFactor(), 1.0);
+		QCOMPARE(tokens::scaledSpace(tokens::space::md), tokens::space::md);
+		QCOMPARE(tokens::scaledSpace(tokens::space::lg), tokens::space::lg);
 		QCOMPARE(tokens::targetSize(), tokens::size::target);
 		QCOMPARE(tokens::font(tokens::TextRole::Body).pixelSize(), 12);  // text follows the zoom, not a second scale
 	}

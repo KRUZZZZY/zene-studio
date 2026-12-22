@@ -97,7 +97,7 @@ QWidget* comboCell(ComboBoxModel* model, const QString& name, QWidget* parent)
 	auto* cell = new QWidget(parent);
 	auto* column = new QVBoxLayout(cell);
 	column->setContentsMargins(0, 0, 0, 0);
-	column->setSpacing(tokens::space::xxs);
+	column->setSpacing(tokens::scaledSpace(tokens::space::xxs));
 	auto* caption = new QLabel(name, cell);
 	caption->setObjectName(QStringLiteral("deviceCaption"));
 	auto* box = new ComboBox(cell);
@@ -218,14 +218,14 @@ DeviceCard::DeviceCard(const Spec& spec, const QList<AutomatableModel*>& paramet
 	setObjectName(QStringLiteral("deviceCard"));
 	setAccessibleName(tr("Device %1").arg(spec.title));
 	auto* column = new QVBoxLayout(this);
-	column->setContentsMargins(0, 0, 0, tokens::space::md);
-	column->setSpacing(tokens::space::sm);
+	column->setContentsMargins(0, 0, 0, tokens::scaledSpace(tokens::space::md));
+	column->setSpacing(tokens::scaledSpace(tokens::space::sm));
 	column->addWidget(buildHeader());
 	// Theme 12: the device's state in words under its header (bypassed, A/B, latency, hosting, preset).
 	m_state = new QLabel(this);
 	m_state->setObjectName(QStringLiteral("deviceState"));
 	m_state->setWordWrap(true);
-	m_state->setContentsMargins(tokens::space::sm, 0, tokens::space::sm, 0);
+	m_state->setContentsMargins(tokens::scaledSpace(tokens::space::sm), 0, tokens::scaledSpace(tokens::space::sm), 0);
 	m_state->hide();  // shown once there is something to say (refreshStateLine)
 	column->addWidget(m_state);
 	m_body = buildParameters(parameters);
@@ -244,8 +244,10 @@ QWidget* DeviceCard::buildHeader()
 	auto* header = new QWidget(this);
 	header->setObjectName(QStringLiteral("deviceCardHeader"));
 	auto* row = new QHBoxLayout(header);
-	row->setContentsMargins(tokens::space::sm, tokens::space::xs, tokens::space::xs, tokens::space::xs);
-	row->setSpacing(tokens::space::xs);
+	row->setContentsMargins(tokens::scaledSpace(tokens::space::sm), tokens::scaledSpace(tokens::space::xs),
+		tokens::scaledSpace(tokens::space::xs), tokens::scaledSpace(tokens::space::xs));
+	// Q050-141: 44 px targets keep the touch minimum apart, not only the scaled 4 px gap.
+	row->setSpacing(tokens::targetSpacing(tokens::scaledSpace(tokens::space::xs)));
 	if (m_spec.effect != nullptr)
 	{
 		QToolButton* power = headerButton(QStringLiteral("power"), tr("Switch %1 on or off").arg(m_spec.title), header);
@@ -340,17 +342,17 @@ QWidget* DeviceCard::buildParameters(const QList<AutomatableModel*>& parameters)
 {
 	auto* body = new QWidget(this);
 	auto* column = new QVBoxLayout(body);
-	column->setContentsMargins(tokens::space::md, 0, tokens::space::md, 0);
-	column->setSpacing(tokens::space::md);
+	column->setContentsMargins(tokens::scaledSpace(tokens::space::md), 0, tokens::scaledSpace(tokens::space::md), 0);
+	column->setSpacing(tokens::scaledSpace(tokens::space::md));
 	auto* grid = new QGridLayout;
 	// gui-1201: each knob is as wide as its whole caption (gui-1129), so two neighbouring columns' names meet
 	// in exactly this gap. At 4 px - one word space of the 10 px caption font - "Osc 1 coarse detuning" and
 	// "Osc 1 fine detuning right" read as one run of words; the same 12 px the Inspector's caption grid keeps
 	// leaves each name its own.
-	grid->setHorizontalSpacing(tokens::space::lg);
-	grid->setVerticalSpacing(tokens::space::md);
+	grid->setHorizontalSpacing(tokens::scaledSpace(tokens::space::lg));
+	grid->setVerticalSpacing(tokens::scaledSpace(tokens::space::md));
 	auto* switches = new QHBoxLayout;
-	switches->setSpacing(tokens::space::md);
+	switches->setSpacing(tokens::scaledSpace(tokens::space::md));
 	int knobs = 0;
 	// W6: an alias is found by the parameter's stable key (ParameterAliases.h), all of the card's at once.
 	const QStringList names = m_spec.effect != nullptr ? parameteraliases::shownNamesOf(m_spec.effect, parameters) : QStringList();

@@ -275,6 +275,11 @@ int targetSpacing(int standard)
 	return accessibleMode() ? std::max(standard, appearance::accessibleTargetSpacing) : standard;
 }
 
+int scaledSpace(int space)
+{
+	return static_cast<int>(std::lround(space * targetFactor()));
+}
+
 QString accessibleModeRules()
 {
 	// The base rules colour a focused control's border with @focusRing; three pixels make that ring strong, and

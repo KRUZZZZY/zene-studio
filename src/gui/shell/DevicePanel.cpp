@@ -133,8 +133,9 @@ DevicePanel::DevicePanel(QWidget* parent)
 	m_scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);  // a tall card stays reachable
 	m_row = new QWidget(m_scroll);
 	m_cards = new QHBoxLayout(m_row);
-	m_cards->setContentsMargins(tokens::space::md, tokens::space::md, tokens::space::md, tokens::space::md);
-	m_cards->setSpacing(tokens::space::md);
+	m_cards->setContentsMargins(tokens::scaledSpace(tokens::space::md), tokens::scaledSpace(tokens::space::md),
+		tokens::scaledSpace(tokens::space::md), tokens::scaledSpace(tokens::space::md));
+	m_cards->setSpacing(tokens::scaledSpace(tokens::space::md));
 	m_empty = new QLabel(tr("Select a track or a mixer channel to see its devices."), m_row);
 	m_empty->setObjectName(QStringLiteral("deviceCaption"));
 	m_add = buildAddButton();
