@@ -260,6 +260,9 @@ void CollabClient::onWelcome(const QJsonObject& message)
 {
 	m_peerId = message.value(QStringLiteral("peer")).toInt();
 	roleFromName(message.value(QStringLiteral("role")).toString(), &m_role);
+	// Joined was announced when the link encrypted, before the host assigned these values; listeners that
+	// re-read peerId()/role() on stateChanged() (CollabSession and the panel behind it) must be told again.
+	emit stateChanged();
 }
 
 void CollabClient::onSnapshot(const QJsonObject& message)

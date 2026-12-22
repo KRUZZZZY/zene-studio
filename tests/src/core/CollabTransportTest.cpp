@@ -405,6 +405,9 @@ private slots:
 	//! A frame that arrives after the close is not queued and not applied.
 	void lifecycleClosedSessionRejectsLateMessage();
 
+	//! Welcome assigns the peer id and role after Joined was announced, so listeners are told again.
+	void lifecycleWelcomeNotifiesAssignedPeerAndRole();
+
 	//! A nested host loop cannot retain unbounded request bytes even when every line is below the transport cap.
 	void peerRequestBacklogHasByteBudget();
 
@@ -540,6 +543,33 @@ void CollabTransportTest::lifecycleClosedSessionRejectsLateMessage() {
 	QCOMPARE(m_got.snapshots.size(), 1);
 	QVERIFY(!client.hasSnapshot());
 	QCOMPARE(client.state(), CollabClient::State::Failed);
+}
+
+void CollabTransportTest::lifecycleWelcomeNotifiesAssignedPeerAndRole() {
+	CollabClient client;
+	CollabClientTestAccess::pretendJoined(client);
+	QSignalSpy stateChanged(&client, &CollabClient::stateChanged);
+
+	CollabClientTestAccess::deliverFrame(client, {{QStringLiteral("type"), QStringLiteral("welcome")},
+		{QStringLiteral("peer"), 7}, {QStringLiteral("role"), QStringLiteral("viewer")}});
+	QCOMPARE(client.peerId(), 7);
+	QCOMPARE(client.role(), CollabRole::Viewer);
+	QCOMPARE(stateChanged.size(), 1);
+
+	// A peer-id-only reassignment (the host's usual same-role welcome) still changes what listeners display.
+	stateChanged.clear();
+	CollabClientTestAccess::deliverFrame(client, {{QStringLiteral("type"), QStringLiteral("welcome")},
+		{QStringLiteral("peer"), 8}, {QStringLiteral("role"), QStringLiteral("viewer")}});
+	QCOMPARE(client.peerId(), 8);
+	QCOMPARE(stateChanged.size(), 1);
+
+	// An unrecognised role leaves the role untouched, but the peer assignment still happened.
+	stateChanged.clear();
+	CollabClientTestAccess::deliverFrame(client, {{QStringLiteral("type"), QStringLiteral("welcome")},
+		{QStringLiteral("peer"), 9}, {QStringLiteral("role"), QStringLiteral("bogus")}});
+	QCOMPARE(client.peerId(), 9);
+	QCOMPARE(client.role(), CollabRole::Viewer);
+	QCOMPARE(stateChanged.size(), 1);
 }
 
 #include "CollabTransportTestParts1.h"
