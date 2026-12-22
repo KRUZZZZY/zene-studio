@@ -2148,6 +2148,17 @@ private slots:
 		refusesMessageWithoutArguments(RemotePlugin::message(IdIsUIVisible));
 	}
 
+#ifndef SYNC_WITH_SHM_FIFO
+	//! cluster new-p12-211: the handshake pump's partial/large/abandoned frame regressions live in the
+	//! companion header included below so this file's train-79 cases are untouched.
+	void deferredPumpFinishesAStartedFrame();
+	void deferredPumpGivesUpOnAStartedFrameThatStalls();
+	void deferredPumpFinishesAFrameLargerThanThePeekWindow();
+	void deferredPumpWakesABlockedWriterAndFailsTheHandshake();
+	void deferredPumpTakesACompleteMessageWithoutWaiting();
+	void disconnectedSocketWriteDoesNotRaiseSigPipe();
+#endif
+
 private:
 	//! Writes the client stand-in a reinitialization test starts, and passes back the log path it
 	//! writes its received messages to. @return false when this host cannot run the stand-in.
@@ -2220,6 +2231,8 @@ private:
 	}
 #endif // SYNC_WITH_SHM_FIFO
 };
+
+#include "RemotePluginHandshakePumpTestParts.h"
 
 QTEST_GUILESS_MAIN(RemotePluginAudioPortsTest)
 
