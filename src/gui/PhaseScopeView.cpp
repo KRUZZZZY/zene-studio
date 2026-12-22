@@ -62,6 +62,11 @@ int indexOfId(int id)
 	return -1;
 }
 
+/*! The window that last pointed the tap (GUI thread only). A Phase Scope closed with Qt::WA_DeleteOnClose waits for
+ *  its deferred delete, so a window built in that time is a second one on the single tap: only the window that still
+ *  owns it may let go of it (cluster new-p9-336). */
+PhaseScopeWindow* g_tapOwner = nullptr;
+
 } // namespace
 
 PhaseScopeView::PhaseScopeView(QWidget* parent) :
@@ -152,6 +157,10 @@ PhaseScopeWindow::PhaseScopeWindow(QWidget* parent) :
 
 PhaseScopeWindow::~PhaseScopeWindow()
 {
+	// A closed scope's delete waits for the event loop, and the one opened in that time owns the tap by now: turning
+	// it off from here would silence the open window (cluster new-p9-336).
+	if (g_tapOwner != this) { return; }
+	g_tapOwner = nullptr;
 	PhaseScopeTap::instance().setChannel(PhaseScopeTap::Off);  // nothing left to look at
 }
 
@@ -173,6 +182,7 @@ void PhaseScopeWindow::setChannel(int index)
 	if (id == m_channelId && PhaseScopeTap::instance().channel() == index) { return; }
 	m_channelId = id;
 	PhaseScopeTap::instance().setChannel(index);
+	g_tapOwner = this;
 	m_lastWritten = 0;
 	m_view->setFrames(nullptr, nullptr, 0);
 	refresh();
@@ -187,7 +197,8 @@ QString PhaseScopeWindow::refresh()
 {
 	if (m_channels->count() != Engine::mixer()->numChannels()) { fillChannels(); }
 	const int index = channel();  // followed by its id: a deleted channel falls back to the master
-	if (PhaseScopeTap::instance().channel() != index) { setChannel(index); }
+	// A closed window, its delete still queued, does not take the tap from the window opened after it.
+	if (isVisible() && PhaseScopeTap::instance().channel() != index) { setChannel(index); }
 	m_channels->setCurrentIndex(m_channels->findData(m_channelId));
 	PhaseScopeTap& tap = PhaseScopeTap::instance();
 	const std::uint64_t written = tap.written();
