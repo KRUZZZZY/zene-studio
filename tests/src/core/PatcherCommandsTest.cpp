@@ -675,15 +675,17 @@ private slots:
 	//! The measured normal case for a chain of real devices, stated rather than
 	//! hidden: a chain with nothing to route has no graph and reports it
 	//! (`editable.editable` false with the reason), and an edit against it is
-	//! REFUSED, typed, instead of silently stored. The kind is InvalidArgs, not
-	//! Refused: the edit path validates the edge list against the CURRENT node
-	//! set before it touches the chain (ControlCommandsPatcherShared.h's
-	//! documented order), and this chain's node set is the input node alone, so
-	//! any edge naming an effect is an unknown reference. The Refused kind is
-	//! for a wiring that IS valid for the node set but cannot be taken by the
-	//! graph (EffectChain::setPatchWiring's m_graphActive/m_patchDropped path),
-	//! which a zero-effect chain cannot reach: its only valid wiring is the
-	//! empty one, and that always means "the derived route".
+	//! REFUSED, typed, instead of silently stored. A NON-EMPTY edit is
+	//! InvalidArgs: the edit path validates the edge list against the CURRENT
+	//! node set before it touches the chain
+	//! (ControlCommandsPatcherShared.h's documented order), and this chain's
+	//! node set is the input node alone, so any edge naming an effect is an
+	//! unknown reference. An EMPTY edit - the documented "back to the derived
+	//! route" clear - reaches EffectChain::setPatchWiring, whose header
+	//! contract refuses it when the chain does not render through a graph at
+	//! all; that refusal is Refused, typed, and writes nothing, in both
+	//! spellings a caller uses: an explicit empty `edges` array and no
+	//! `edges` at all (what the patcher canvas's reset sends).
 	void aChainWithNoGraphRefusesAnEdit()
 	{
 		const QJsonObject state = invoke(QStringLiteral("patcher.get_state"),
@@ -717,7 +719,29 @@ private slots:
 		QVERIFY2(named.errorMessage.contains(QStringLiteral("0 effect")),
 			qPrintable(named.errorMessage));
 
-		// Both refusals left the chain exactly as the read above found it.
+		// (c) The clear: an empty edge list on a chain with no graph. It used
+		// to report success - both the control-side validation and
+		// EffectChain::setPatchWiring treated "no patch at all" as applicable
+		// to any chain - although there is no graph to reset and the read
+		// above already said so (`editable` false). The header contract
+		// refuses it, and the refusal is Refused with the graph reason; the
+		// explicit-empty and omitted spellings are both refused.
+		const ControlResult cleared = invoke(QStringLiteral("patcher.set_wiring"),
+			{{QStringLiteral("target"), emptyChannel()},
+			 {QStringLiteral("edges"), QJsonArray()}});
+		QVERIFY2(!cleared.ok, "clearing a chain with no routing graph reported success");
+		QCOMPARE(cleared.errorKind, ControlErrorKind::Refused);
+		QVERIFY2(cleared.errorMessage.contains(QStringLiteral("no wiring to replace")),
+			qPrintable(cleared.errorMessage));
+
+		const ControlResult omitted = invoke(QStringLiteral("patcher.set_wiring"),
+			{{QStringLiteral("target"), emptyChannel()}});
+		QVERIFY2(!omitted.ok, "an edge-less clear on a chain with no routing graph reported success");
+		QCOMPARE(omitted.errorKind, ControlErrorKind::Refused);
+		QVERIFY2(omitted.errorMessage.contains(QStringLiteral("no wiring to replace")),
+			qPrintable(omitted.errorMessage));
+
+		// All refusals left the chain exactly as the read above found it.
 		QCOMPARE(invoke(QStringLiteral("patcher.get_state"),
 			{{QStringLiteral("target"), emptyChannel()}}).result, state);
 	}
