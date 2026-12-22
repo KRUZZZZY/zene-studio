@@ -39,6 +39,7 @@
 #include <QDir>
 #include <QDomDocument>
 #include <QDomElement>
+#include <QFile>
 #include <QFileInfo>
 
 #include "ConfigManager.h"
@@ -568,6 +569,16 @@ QJsonObject controlChainPresetJson(const ControlChainPreset& preset, bool detail
 	{
 		const QFileInfo info(preset.path);
 		out.insert(QStringLiteral("bytes"), static_cast<qint64>(info.size()));
+		// The header promises the file's size AND hash: a caller comparing a
+		// listing across an undo needs both, and the hash is the one that says
+		// the bytes are the same rather than merely the same length. A file
+		// that cannot be opened (a preset in memory only) omits the hash
+		// rather than reporting an empty one.
+		QFile document(preset.path);
+		if (document.open(QIODevice::ReadOnly))
+		{
+			out.insert(QStringLiteral("sha256"), controlSha256OfBytes(document.readAll()));
+		}
 	}
 	return out;
 }
