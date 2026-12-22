@@ -113,6 +113,13 @@ void CollabSession::installTap()
 
 bool CollabSession::intercept(const QString& id, bool mutating, const QJsonObject& args, ControlResult* result)
 {
+	// A command must not hide the edit that came before it: observe() records the journal's fingerprint on the way
+	// out, so an edit no command explains (a GUI gesture) would be gone before the watch's next poll. Compare at the
+	// ENTRY, before the handler runs, and hand the last polled fingerprint to the watch - it owns the
+	// grace window, the host's debounced snapshot and a peer's pending re-sync. observe() still records the
+	// post-command fingerprint, so a command's own step is never re-reported.
+	const QByteArray polled = m_fingerprint;
+	if (m_mode != Mode::Idle && journalFingerprint() != polled) { trackUntrackedEdit(polled); }
 	if (m_mode != Mode::Joined) { return false; }
 	const RouteDecision decision = peerRoute(id, mutating, args, m_client->role());
 	if (decision.route == PeerRoute::Local) { return false; }
@@ -316,5 +323,12 @@ void CollabSession::scheduleResync(const QString& reason, int delayMs)
 	m_resyncReason = reason;
 	m_resync->start(delayMs);
 }
+
+#ifdef LMMS_TESTING
+QString CollabSession::pendingResyncReasonForTest() const
+{
+	return m_resync->isActive() ? m_resyncReason : QString();
+}
+#endif
 
 } // namespace lmms::collab

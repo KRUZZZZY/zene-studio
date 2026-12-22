@@ -101,6 +101,13 @@ public:
 	Q_INVOKABLE void setNowMsForTesting(qint64 nowMs) { m_nowMsForTesting = nowMs; }
 #endif
 
+#ifdef LMMS_TESTING
+	//! Test seam (cluster new-p8-290-port): the reason of the debounced re-sync the untracked-edit watch has scheduled,
+	//! or "" when none is pending. Compiled in only for the test build (lmmsobjs defines LMMS_TESTING then), so a
+	//! regression can see what the watch scheduled without waiting out the 750 ms debounce.
+	QString pendingResyncReasonForTest() const;
+#endif
+
 signals:
 	void changed();
 
