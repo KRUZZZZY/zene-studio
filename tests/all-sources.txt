@@ -3077,6 +3077,7 @@ tests/src/core/ControlServerDrainTest.cpp
 tests/src/core/ControlSessionRecordLandLoopTest.cpp
 tests/src/core/ControlSessionRecordLandPatternTest.cpp
 tests/src/core/ControlSessionRecordLandPlaybackTest.cpp
+tests/src/core/ControlSessionRecordLandRowWithoutClipsTest.h
 tests/src/core/ControlSessionRecordLandTest.cpp
 tests/src/core/ControlSessionRecordLandUndoTest.cpp
 tests/src/core/ControlShutdownHookTest.cpp
