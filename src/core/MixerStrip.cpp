@@ -300,25 +300,66 @@ float reductionDb(const MixerChannel& channel)
 	return reduction;
 }
 
-} // namespace
-
-void updateMeters(MixerChannel& channel, const SampleFrame* buffer, float volume, f_cnt_t frames)
+//! One pass over @a buffer: raw peaks/sums for the pre-fader readings and correlation, plus - when
+//! @a gainValues is non-null (cluster new-p15-129-port) - the per-sample post-fader sums/peaks the
+//! RMS, clip light and send meters read. Allocation-free; runs on the mixer worker.
+struct MeterSums
 {
-	float peakL = 0.f;
-	float peakR = 0.f;
-	double sumL = 0.0;
-	double sumR = 0.0;
-	double sumLR = 0.0;
+	float peakL = 0.f, peakR = 0.f;
+	double sumL = 0.0, sumR = 0.0, sumLR = 0.0;
+	double postSumL = 0.0, postSumR = 0.0;
+	float postPeakL = 0.f, postPeakR = 0.f;
+};
+
+MeterSums measureBlock(const SampleFrame* buffer, f_cnt_t frames, const float* gainValues)
+{
+	MeterSums s;
 	for (f_cnt_t f = 0; f < frames; ++f)
 	{
-		peakL = std::max(peakL, std::abs(buffer[f][0]));
-		peakR = std::max(peakR, std::abs(buffer[f][1]));
-		sumL += static_cast<double>(buffer[f][0]) * buffer[f][0];
-		sumR += static_cast<double>(buffer[f][1]) * buffer[f][1];
-		sumLR += static_cast<double>(buffer[f][0]) * buffer[f][1];
+		s.peakL = std::max(s.peakL, std::abs(buffer[f][0]));
+		s.peakR = std::max(s.peakR, std::abs(buffer[f][1]));
+		s.sumL += static_cast<double>(buffer[f][0]) * buffer[f][0];
+		s.sumR += static_cast<double>(buffer[f][1]) * buffer[f][1];
+		s.sumLR += static_cast<double>(buffer[f][0]) * buffer[f][1];
+		if (gainValues != nullptr)
+		{
+			const double g = static_cast<double>(gainValues[f]);
+			const double pl = static_cast<double>(buffer[f][0]) * g;
+			const double pr = static_cast<double>(buffer[f][1]) * g;
+			s.postSumL += pl * pl;
+			s.postSumR += pr * pr;
+			s.postPeakL = std::max(s.postPeakL, static_cast<float>(std::abs(pl)));
+			s.postPeakR = std::max(s.postPeakR, static_cast<float>(std::abs(pr)));
+		}
 	}
+	return s;
+}
+
+//! Publish the post-fader RMS and clip light from @a s (cluster new-p15-129-port): the per-sample
+//! sums when the fader is automated, else the raw sums scaled by the scalar @a volume.
+void publishRmsAndClip(MixerChannel& channel, const MeterSums& s, float volume, f_cnt_t frames,
+	const float* gainValues)
+{
+	const float n = static_cast<float>(std::max<f_cnt_t>(1, frames));
+	const double rmsSumL = gainValues != nullptr ? s.postSumL : s.sumL;
+	const double rmsSumR = gainValues != nullptr ? s.postSumR : s.sumR;
+	const float gainL = gainValues != nullptr ? 1.f : volume;
+	channel.m_rmsLeft.set(static_cast<float>(std::sqrt(rmsSumL / n)) * gainL);
+	channel.m_rmsRight.set(static_cast<float>(std::sqrt(rmsSumR / n)) * gainL);
+	bool clipped = s.postPeakL >= 1.f || s.postPeakR >= 1.f;
+	if (gainValues == nullptr) { clipped = s.peakL * volume >= 1.f || s.peakR * volume >= 1.f; }
+	if (clipped) { channel.m_clipped.store(true, std::memory_order_relaxed); }
+}
+
+} // namespace
+
+void updateMeters(MixerChannel& channel, const SampleFrame* buffer, float volume, f_cnt_t frames, const float* gainValues)
+{
+	const MeterSums s = measureBlock(buffer, frames, gainValues);
+	const float peakL = s.peakL;
+	const float peakR = s.peakR;
 	// MX-137: the phase correlation, +1 in phase (mono), 0 unrelated, -1 out of phase; 1 for silence.
-	channel.m_correlation.set(sumL > 1e-12 && sumR > 1e-12 ? static_cast<float>(sumLR / std::sqrt(sumL * sumR)) : 1.f);
+	channel.m_correlation.set(s.sumL > 1e-12 && s.sumR > 1e-12 ? static_cast<float>(s.sumLR / std::sqrt(s.sumL * s.sumR)) : 1.f);
 	// MX-137: and the same block for the phase view - one relaxed load unless it looks at this channel
 	// (PhaseScopeTap.h: a fixed ring of atomics, no allocation, no lock).
 	PhaseScopeTap::instance().push(channel.index(), buffer, frames);
@@ -329,19 +370,23 @@ void updateMeters(MixerChannel& channel, const SampleFrame* buffer, float volume
 		: SampleFrame(peakL, peakR);
 	channel.m_livePeakLeft.set(pre[0]);  // MX-053: what pre-fader send meters read
 	channel.m_livePeakRight.set(pre[1]);
-	channel.m_liveBakedPeakLeft.set(peakL);
-	channel.m_liveBakedPeakRight.set(peakR);
-	channel.m_livePostInsertsBaked.store(baked, std::memory_order_relaxed);
+	// cluster new-p15-129-port: with a per-sample fader the "baked" peaks are the true
+	// post-fader peaks, so a post-fader send meter reads them directly (see below).
+	channel.m_liveBakedPeakLeft.set(gainValues != nullptr ? s.postPeakL : peakL);
+	channel.m_liveBakedPeakRight.set(gainValues != nullptr ? s.postPeakR : peakR);
+	// cluster new-p15-129-port (round 3): the flag means "m_liveBakedPeak* holds the
+	// post-fader peak" - true when baked, and also when this period's fader was
+	// automated per sample (gainValues), so sendLevel reads the peaks directly
+	// instead of re-applying the scalar fader value. A static fader (gainValues ==
+	// nullptr, non-baked) keeps the scalar branch, bit-identical to before.
+	channel.m_livePostInsertsBaked.store(baked || gainValues != nullptr, std::memory_order_relaxed);
 	channel.m_prePeakLeft.raise(pre[0]);
 	channel.m_prePeakRight.raise(pre[1]);
 	channel.m_preMeterLeft.raise(pre[0]);
 	channel.m_preMeterRight.raise(pre[1]);
-	const float n = static_cast<float>(std::max<f_cnt_t>(1, frames));
-	channel.m_rmsLeft.set(std::sqrt(static_cast<float>(sumL) / n) * volume);
-	channel.m_rmsRight.set(std::sqrt(static_cast<float>(sumR) / n) * volume);
-	if (peakL * volume >= 1.f || peakR * volume >= 1.f) { channel.m_clipped.store(true, std::memory_order_relaxed); }
+	publishRmsAndClip(channel, s, volume, frames, gainValues);
 	channel.m_gainReduction.set(reductionDb(channel));
-	stripmeters::measure(channel, buffer, volume, frames);  // Q050-108: the VU or the loudness meter, when the strip shows one
+	stripmeters::measure(channel, buffer, volume, frames, gainValues);  // Q050-108: the VU or the loudness meter, when the strip shows one
 }
 
 void silenceMeters(MixerChannel& channel)

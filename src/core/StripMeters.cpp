@@ -46,13 +46,17 @@ void StripLoudness::resetIfAsked() noexcept
 	m_meter.reset();  // in place: the meter's fixed arrays zeroed, nothing allocated
 }
 
-void StripLoudness::feed(const SampleFrame* buffer, float gain, f_cnt_t frames) noexcept
+void StripLoudness::feed(const SampleFrame* buffer, float gain, f_cnt_t frames, const float* gainValues) noexcept
 {
 	resetIfAsked();
 	for (f_cnt_t done = 0; done < frames; done += ScratchFrames)
 	{
 		const f_cnt_t count = std::min<f_cnt_t>(ScratchFrames, frames - done);
-		for (f_cnt_t f = 0; f < count; ++f) { m_scratch[static_cast<std::size_t>(f)] = buffer[done + f] * gain; }
+		for (f_cnt_t f = 0; f < count; ++f)
+		{
+			const float g = gainValues != nullptr ? gainValues[done + f] : gain;
+			m_scratch[static_cast<std::size_t>(f)] = buffer[done + f] * g;
+		}
 		m_meter.processBlock(m_scratch.data(), count);
 	}
 	publish();
@@ -145,17 +149,19 @@ void setMode(MixerChannel& channel, int next)
 	channel.m_meterMode.store(next, std::memory_order_relaxed);
 }
 
-void measure(MixerChannel& channel, const SampleFrame* buffer, float gain, f_cnt_t frames)
+void measure(MixerChannel& channel, const SampleFrame* buffer, float gain, f_cnt_t frames, const float* gainValues)
 {
 	const auto current = static_cast<Mode>(mode(channel));
 	if (current == Mode::Vu)
 	{
-		runVu(channel, frames, [buffer, gain](f_cnt_t f, int side) { return buffer[f][side] * gain; });
+		runVu(channel, frames, [buffer, gain, gainValues](f_cnt_t f, int side) {
+			return buffer[f][side] * (gainValues != nullptr ? gainValues[f] : gain);
+		});
 		return;
 	}
 	channel.m_vuRunning = false;
 	if (current != Mode::Lufs) { return; }
-	if (StripLoudness* meter = channel.m_loudness.load(std::memory_order_acquire)) { meter->feed(buffer, gain, frames); }
+	if (StripLoudness* meter = channel.m_loudness.load(std::memory_order_acquire)) { meter->feed(buffer, gain, frames, gainValues); }
 }
 
 void measureSilence(MixerChannel& channel, f_cnt_t frames)

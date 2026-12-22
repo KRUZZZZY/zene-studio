@@ -167,7 +167,7 @@ public:
 	MeterValue m_livePeakRight;
 	MeterValue m_liveBakedPeakLeft;  //!< The baked post-fader output peak, for post-fader send meters.
 	MeterValue m_liveBakedPeakRight;
-	std::atomic<bool> m_livePostInsertsBaked{false};  //!< Whether this period's live baked peaks are valid.
+	std::atomic<bool> m_livePostInsertsBaked{false};  //!< Whether this period's m_liveBakedPeak* hold the post-fader peak: baked inserts, or a per-sample-automated fader (cluster new-p15-129-port).
 	// Q050-108 (StripMeters.h): the strip's own meter mode (0 follows the mixer view), its VU needle (written by the
 	// mixer worker, read by the interface) and its loudness meter, built on the control thread when first asked for.
 	std::atomic<int> m_meterMode{0};
