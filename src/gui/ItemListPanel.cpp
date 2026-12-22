@@ -250,6 +250,14 @@ namespace
 
 QString panelName(const QString& kind) { return QStringLiteral("zeneItemList-") + kind; }
 
+//! Which row restore() makes current: the pre-reload row while it remains selected (or the source tracks no
+//! selection), else the first selected row, else none.
+int restoredCurrentRow(int found, bool tracksSelection, const QList<int>& rows)
+{
+	if (found >= 0 && (!tracksSelection || rows.contains(found))) { return found; }
+	return rows.isEmpty() ? -1 : rows.first();
+}
+
 } // namespace
 
 ItemListPanel::ItemListPanel(ItemListSource* source, QWidget* surface, const QString& kind)
@@ -379,7 +387,10 @@ void ItemListPanel::restore(const QString& currentId, int currentColumn, const Q
 	for (const int row : rows) { selection.select(m_model->index(row, 0), m_model->index(row, std::max(0, m_model->columnCount() - 1))); }
 	m_table->selectionModel()->select(selection, QItemSelectionModel::ClearAndSelect);
 	const int found = rowOf(currentId);
-	const int currentRow = found >= 0 ? found : rows.isEmpty() ? -1 : rows.first();
+	// A tracked canvas selection outranks the pre-reload current cell: keep that cell only while it is still
+	// among the selected rows (or the source tracks no selection), else a selected row becomes current - so
+	// + / - and Insert act on what the canvas now has selected, not on the note that was current before.
+	const int currentRow = restoredCurrentRow(found, m_source->tracksSelection(), rows);
 	if (currentRow >= 0)
 	{
 		m_table->selectionModel()->setCurrentIndex(m_model->index(currentRow, std::min(currentColumn, m_model->columnCount() - 1)),
