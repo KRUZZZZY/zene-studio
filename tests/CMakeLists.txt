@@ -2339,6 +2339,10 @@ IF(LMMS_HAVE_ABLETON_LINK)
 		src/core/AbletonLinkSessionTest.cpp
 		# The vendored asio allocators refuse a count whose byte size wraps (new-p15-163).
 		src/core/AbletonLinkAllocatorTest.cpp
+		# The vendored asio cancellation_slot refuses a handler install while it is
+		# disconnected (new-p16-316): emplace()/assign() on a default-constructed
+		# slot must throw std::logic_error instead of dereferencing null.
+		src/core/AbletonLinkCancellationSlotTest.cpp
 		# The vendored POSIX fd_set adapter restores its maximum descriptor on reset()
 		# (new-p20-100): a descriptor that left the set must not keep select()'s nfds
 		# high. Pure fd_set bookkeeping, no socket, may run beside the other tests.
@@ -10798,6 +10802,9 @@ IF(LMMS_HAVE_ABLETON_LINK)
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen" RUN_SERIAL TRUE)
 	target_link_libraries(AbletonLinkInteropTest PRIVATE ableton_link)
 	target_link_libraries(AbletonLinkAllocatorTest PRIVATE ableton_link)
+	# cancellation_signal.hpp is asio's own header, so this test needs
+	# ableton_link's include directories and ASIO_STANDALONE definitions too.
+	target_link_libraries(AbletonLinkCancellationSlotTest PRIVATE ableton_link)
 	# fd_set_adapter.hpp is asio's own header, so this test needs ableton_link's
 	# include directories and ASIO_STANDALONE definitions too.
 	target_link_libraries(AbletonLinkFdSetAdapterTest PRIVATE ableton_link)

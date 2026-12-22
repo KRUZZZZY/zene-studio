@@ -63,7 +63,7 @@ Verify with:
     while IFS=$'\t' read -r path repo up sha; do \
       [ "$(git hash-object "$path")" = "$sha" ] || echo "DIFFERS: $path"; done
 
-Local modifications: four, deliberate.
+Local modifications: five, deliberate.
 In the ESP32 port (which no Zene target compiles):
 - link/include/ableton/platforms/esp32/Context.hpp: a failed xTaskCreatePinnedToCore is
   reported (the service runner throws std::runtime_error) instead of ignored; the task
@@ -80,6 +80,18 @@ In the asio port:
   stop() now stops the service and returns in that case, and the destructor joins a
   worker that is still joinable - a different thread ends up joining it.
   Regression test: tests/src/core/AbletonLinkContextStopTest.cpp.
+In the asio port:
+- asio/include/asio/cancellation_signal.hpp and
+  asio/include/asio/impl/cancellation_signal.ipp: emplace() (and assign(),
+  which forwards to it) on a default-constructed, disconnected slot wrote
+  through a null handler pointer (prepare_memory() guarded it only with an
+  assert, which vanishes in release builds), so the call crashed instead of
+  failing safely. emplace() now throws std::logic_error before any
+  allocation or construction - it returns a reference, so a silent no-op has
+  no object to return - and prepare_memory() keeps the same guard as
+  defence-in-depth. Internal callers already check is_connected() before
+  emplace(), so connected-slot behaviour is unchanged.
+  Regression test: tests/src/core/AbletonLinkCancellationSlotTest.cpp.
 In the Windows port (which no Zene target compiles off Windows):
 - link/include/ableton/platforms/windows/ScanIpIfAddrs.hpp: GetAdaptersAddresses() answers
   either with a list or with an error, and only ERROR_SUCCESS and ERROR_BUFFER_OVERFLOW
@@ -101,7 +113,7 @@ In the Windows port (which no Zene target compiles off Windows):
   Regression test: tests/src/core/AbletonLinkWindowsInterfaceScanTest.cpp, cases
   anAdapterThatIsDownIsSkipped, onlyTheOperationalAdaptersAddressesAreReported,
   aNonOperationalAdapterDoesNotHideTheAdaptersAfterIt, everyNonOperationalStateIsSkipped.
-Those four files therefore differ from their MANIFEST.tsv blobs, which still record
+Those files therefore differ from their MANIFEST.tsv blobs, which still record
 upstream. Every other file is a byte-identical copy.
 The configuration upstream's CMake applies
 (cmake_include/ConfigureAbletonLink.cmake, ConfigureAsioStandalone.cmake) is

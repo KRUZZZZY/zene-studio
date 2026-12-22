@@ -18,6 +18,7 @@
 #include "asio/detail/config.hpp"
 #include <cassert>
 #include <new>
+#include <stdexcept>
 #include <utility>
 #include "asio/cancellation_type.hpp"
 #include "asio/detail/atomic_count.hpp"
@@ -180,10 +181,19 @@ public:
    *
    * @note Handlers installed into the slot via @c emplace are not required to
    * be copy constructible or move constructible.
+   *
+   * @throws std::logic_error If the slot is not connected to a signal
+   * (i.e. it was default-constructed). There is no storage to install into
+   * and no handler to return, and the previous behaviour dereferenced a
+   * null handler pointer. The throw happens before any allocation or
+   * construction, so no handler is constructed and nothing leaks.
    */
   template <typename CancellationHandler, typename... Args>
   CancellationHandler& emplace(Args&&... args)
   {
+    if (!is_connected())
+      throw std::logic_error(
+          "asio::cancellation_slot::emplace on a disconnected slot");
     typedef detail::cancellation_handler<CancellationHandler>
       cancellation_handler_type;
     auto_delete_helper del = { prepare_memory(
@@ -209,6 +219,9 @@ public:
    * @param handler The handler to be installed.
    *
    * @returns A reference to the newly installed handler.
+   *
+   * @throws std::logic_error If the slot is not connected to a signal;
+   * see @c emplace.
    */
   template <typename CancellationHandler>
   decay_t<CancellationHandler>& assign(CancellationHandler&& handler)
