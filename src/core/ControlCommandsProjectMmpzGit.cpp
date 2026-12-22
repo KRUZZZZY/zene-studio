@@ -186,7 +186,36 @@ struct DiffSummary
 	int moved = -1;
 };
 
-//! The diff's header: "# operations: %d added, %d removed, %d changed, %d moved".
+//! The ">" move lines under a "# position/order changes:" section, counted,
+//! with *hasOperationLine set when an added/removed/changed line is present
+//! too. The driver writes moves as "  > ..." (its moves list).
+int movedLineCount(const QString& text, bool* hasOperationLine)
+{
+	int moved = 0;
+	*hasOperationLine = false;
+	for (const QString& line : text.split(QLatin1Char('\n')))
+	{
+		const QString trimmed = line.trimmed();
+		if (trimmed.startsWith(QLatin1Char('+')) || trimmed.startsWith(QLatin1Char('-'))
+			|| trimmed.startsWith(QLatin1Char('~')))
+		{
+			*hasOperationLine = true;
+		}
+		else if (trimmed.startsWith(QLatin1Char('>'))) { ++moved; }
+	}
+	return moved;
+}
+
+/*! The counts a diff reply states. The header names them directly:
+ *  "# operations: %d added, %d removed, %d changed, %d moved". The driver
+ *  writes no header for its two other successes - "# no semantic changes"
+ *  (an empty diff: all zero) and a moves-only diff, which carries only the
+ *  "# position/order changes:" section (tools/mmpz-git/mmpz_git.py:495-503)
+ *  - so those name their counts too. Any other headerless text (a truncated
+ *  report, a driver whose format moved) leaves every count at -1, unknown,
+ *  like reportedConflictCount: present, never invented, never clamped to a
+ *  plausible-looking 0.
+ */
 DiffSummary diffSummaryFromText(const QString& text)
 {
 	DiffSummary out;
@@ -200,6 +229,22 @@ DiffSummary diffSummaryFromText(const QString& text)
 		out.removed = m.captured(2).toInt();
 		out.changed = m.captured(3).toInt();
 		out.moved = m.captured(4).toInt();
+		return out;
+	}
+	if (text.contains(QStringLiteral("# no semantic changes")))
+	{
+		out.added = out.removed = out.changed = out.moved = 0;
+		return out;
+	}
+	if (text.contains(QStringLiteral("# position/order changes:")))
+	{
+		bool hasOperationLine = false;
+		const int moved = movedLineCount(text, &hasOperationLine);
+		if (!hasOperationLine)
+		{
+			out.added = out.removed = out.changed = 0;
+			out.moved = moved;
+		}
 	}
 	return out;
 }
@@ -365,13 +410,15 @@ void registerProjectDiff(ControlRegistry& registry)
 
 		const DiffSummary summary = diffSummaryFromText(r.stdoutText);
 		QJsonObject result;
-		if (summary.added >= 0)
-		{
-			result.insert(QStringLiteral("added"), summary.added);
-			result.insert(QStringLiteral("removed"), summary.removed);
-			result.insert(QStringLiteral("changed"), summary.changed);
-			result.insert(QStringLiteral("moved"), summary.moved);
-		}
+		// The four counts are declared result properties, so a success
+		// always carries them - the header's numbers, the headerless
+		// markers' zeroes, or -1 when the text named no count at all.
+		// Omitting them handed a caller a reply with no summary, and a
+		// missing key reads back as 0 (cluster new-p8-49-port).
+		result.insert(QStringLiteral("added"), summary.added);
+		result.insert(QStringLiteral("removed"), summary.removed);
+		result.insert(QStringLiteral("changed"), summary.changed);
+		result.insert(QStringLiteral("moved"), summary.moved);
 		result.insert(QStringLiteral("operations"), operationLines(r.stdoutText));
 		result.insert(QStringLiteral("exit_code"), r.exitCode);
 		return ControlResult::success(result);
