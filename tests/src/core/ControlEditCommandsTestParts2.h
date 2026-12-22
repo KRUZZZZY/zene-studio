@@ -333,3 +333,49 @@ void ControlEditCommandsTest::clipDeleteDeclaresItsNoteCountNullable() {
 	}
 	QVERIFY2(restored, "one control.undo did not bring the audio clip back");
 }
+/*! cluster new-p14-67: the removed track comes back AT ITS INDEX, not appended.
+ *  The capture/restore primitive ends in Track::create(), which ADDS the track at
+ *  the end of the container, so the inverse has to move it back to the index it
+ *  was captured at. Without that step, removing the middle track of A, B, C and
+ *  undoing answered "the track is back" while the arrangement read A, C, B: the
+ *  order changed under a remove/undo cycle.
+ *
+ *  Deterministic: three commands, one undo, no clock and no wait - the order is
+ *  read off the song's own container.
+ */
+void ControlEditCommandsTest::theRemovedTrackComesBackAtItsIndex() {
+	ControlRegistry* registry = ControlRegistry::instance();
+	QStringList added;
+	for (const QString& name : {QStringLiteral("A"), QStringLiteral("B"), QStringLiteral("C")})
+	{
+		const ControlResult result = registry->invoke(QStringLiteral("track.add"),
+			QJsonObject{{QStringLiteral("type"), QStringLiteral("instrument")},
+				{QStringLiteral("name"), name}});
+		QVERIFY2(result.ok, qPrintable(result.errorMessage));
+		added << result.result.value(QStringLiteral("track")).toString();
+	}
+	QCOMPARE(added.size(), 3);
+
+	const QStringList before = trackOrder();
+	const int first = before.indexOf(added.at(0));
+	QVERIFY2(first >= 0, "track.add did not put A in the song");
+	QCOMPARE(before.mid(first, 3), added);  // A, B, C consecutive and in this order
+	const QString victim = added.at(1);     // B, the MIDDLE one
+	const int index = before.indexOf(victim);
+	QVERIFY2(index > 0, "the fixture did not put B after a track");
+	QVERIFY2(index + 1 < before.size(), "the fixture did not put B before a track");
+
+	const ControlResult removed = registry->invoke(QStringLiteral("track.remove"),
+		QJsonObject{{QStringLiteral("track"), victim}});
+	QVERIFY2(removed.ok, qPrintable(removed.errorMessage));
+	QCOMPARE(removed.result.value(QStringLiteral("index")).toInt(), index);
+	QStringList afterRemoval = before;
+	afterRemoval.removeAt(index);
+	QCOMPARE(trackOrder(), afterRemoval);
+
+	const ControlResult undone = registry->invoke(QStringLiteral("control.undo"));
+	QVERIFY2(undone.ok, qPrintable(undone.errorMessage));
+	QVERIFY2(trackOrder() == before,
+		qPrintable(QStringLiteral("the removed track was APPENDED, not restored at index %1: %2")
+			.arg(index).arg(trackOrder().join(QLatin1Char(',')))));
+}
