@@ -297,6 +297,9 @@ private slots:
 		QVERIFY2(!anySelected, "the different clip stayed highlighted after apply");
 	}
 
+	//! Luna new-p22-91: defined in ArrangerKeysNavigatorTestParts1.h (500-code-line ratchet).
+	void savingAStaleSelectionThroughTheWindowMenuSaysSo();
+
 	void theNavigatorShowsTheSongAndScrollsToAClick()
 	{
 		prepareSong();
