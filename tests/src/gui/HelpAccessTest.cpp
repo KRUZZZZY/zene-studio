@@ -47,9 +47,11 @@
 #include <QCheckBox>
 #include <QDialogButtonBox>
 #include <QJsonDocument>
+#include <QListWidget>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QStatusBar>
+#include <QToolTip>
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -81,6 +83,8 @@
 #include "MainWindow.h"
 #include "MenuTestSupport.h"
 #include "Shell.h"
+#include "UndoHistoryPanel.h"
+#include "WorkspaceMenus.h"
 
 using namespace lmms;
 using namespace lmms::gui;
@@ -846,6 +850,100 @@ private slots:
 		QCOMPARE(appearance::storedScale(), 1.0);
 	}
 
+	//! cluster new-p8-20: a window.appearance that changes the look left an undo step but recorded
+	//! no transaction payload, so control.transactions showed an empty before and an empty inverse
+	//! for a change the contract row (TrueInverse) promises is reversible. The recorded transaction
+	//! must carry the previous appearance as its before-state and control.undo as its inverse, and
+	//! replaying that inverse restores 1.0/dark. Also driven through the Interface Zoom menu entry,
+	//! which runs this command.
+	void anAppearanceChangeRecordsItsPreviousLook()
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+		// Normalize first: the default look, with its own undo step to unwind.
+		const ControlResult normalised = registry->invoke(QStringLiteral("window.appearance"),
+			{{QStringLiteral("scale"), 1.0}, {QStringLiteral("palette"), QStringLiteral("dark")}});
+		QVERIFY2(normalised.ok, qPrintable(normalised.errorMessage));
+		QVERIFY(registry->invoke(QStringLiteral("control.undo")).ok);
+		QCOMPARE(appearance::options().palette, QStringLiteral("dark"));
+		QCOMPARE(appearance::options().scale, 1.0);
+		// Drive the Theme menu itself: Interface Zoom -> 150% runs window.appearance {scale: 1.5}.
+		QMenu menu;
+		populateCustomiseExtras(&menu);
+		QAction* zoom150 = lmms::test::menuAction(&menu,
+			{QStringLiteral("Theme"), QStringLiteral("Interface Zoom"), QStringLiteral("150%")});
+		QVERIFY2(zoom150 != nullptr, "the Interface Zoom 150% menu entry was not found");
+		zoom150->trigger();
+		QCOMPARE(appearance::options().scale, 1.5);
+		// The Undo History panel reads the same record the payload fills: newest first, its row
+		// tooltip names the previous-appearance mechanism. Captured for the harness shot.
+		QVERIFY(registry->invoke(QStringLiteral("window.undo_history")).ok);
+		UndoHistoryPanel* panel = nullptr;
+		for (QWidget* widget : QApplication::topLevelWidgets())
+		{
+			if (auto* dialog = qobject_cast<QDialog*>(widget);
+				dialog != nullptr && dialog->windowTitle() == QStringLiteral("Undo History"))
+			{
+				panel = dynamic_cast<UndoHistoryPanel*>(dialog);
+			}
+		}
+		QVERIFY2(panel != nullptr, "the Undo History panel did not open");
+		QListWidget* list = panel->findChild<QListWidget*>();
+		QVERIFY2(list != nullptr && list->count() > 0, "the Undo History list is empty after the zoom change");
+		QVERIFY2(list->item(0)->toolTip().contains(QStringLiteral("previous appearance")),
+			qPrintable(list->item(0)->toolTip()));
+		if (!qEnvironmentVariableIsEmpty("QWEN_CAPTURE_DIR"))
+		{
+			const QPoint pos = list->visualItemRect(list->item(0)).center();
+			QToolTip::showText(list->viewport()->mapToGlobal(pos), list->item(0)->toolTip(), list->viewport());
+			QWidget* tooltip = nullptr;
+			for (QWidget* widget : QApplication::topLevelWidgets())
+			{
+				if (widget->isVisible() && widget->windowType() == Qt::ToolTip) { tooltip = widget; }
+			}
+			QVERIFY2(tooltip != nullptr, "the Appearance row tooltip did not open");
+			QVERIFY(tooltip->grab().save(m_captureDir + QStringLiteral("/appearance-tooltip.png"), "PNG"));
+		}
+		QVERIFY2(capture(*panel, QStringLiteral("appearance-zoom-150.png"), true),
+			"the post-change Undo History screenshot was not written");
+		panel->close();
+		// The menu change recorded the previous look: dark at 1.0, reversible by control.undo.
+		const QJsonObject menuTransaction = newestAppearanceTransaction();
+		QVERIFY2(!menuTransaction.isEmpty(), "the menu zoom change recorded no transaction");
+		const QJsonObject menuBefore = menuTransaction.value(QStringLiteral("before")).toObject();
+		QCOMPARE(menuBefore.value(QStringLiteral("scale")).toDouble(), 1.0);
+		QCOMPARE(menuBefore.value(QStringLiteral("palette")).toString(), QStringLiteral("dark"));
+		QCOMPARE(menuTransaction.value(QStringLiteral("inverse")).toObject().value(QStringLiteral("op")).toString(),
+			QStringLiteral("control.undo"));
+		QVERIFY(menuTransaction.value(QStringLiteral("reversible")).toBool());
+		// One combined change from the default look, for the full before-check.
+		QVERIFY(registry->invoke(QStringLiteral("control.undo")).ok);  // back to 1.0/dark
+		const ControlResult set = registry->invoke(QStringLiteral("window.appearance"),
+			{{QStringLiteral("scale"), 1.5}, {QStringLiteral("palette"), QStringLiteral("high_contrast")}});
+		QVERIFY2(set.ok, qPrintable(set.errorMessage));
+		QCOMPARE(appearance::options().palette, QStringLiteral("high_contrast"));
+		const QJsonObject transaction = newestAppearanceTransaction();
+		QVERIFY2(!transaction.isEmpty(), "no window.appearance transaction recorded");
+		const QJsonObject before = transaction.value(QStringLiteral("before")).toObject();
+		QCOMPARE(before.value(QStringLiteral("scale")).toDouble(), 1.0);
+		QCOMPARE(before.value(QStringLiteral("palette")).toString(), QStringLiteral("dark"));
+		QCOMPARE(before.value(QStringLiteral("accessible")).toBool(), false);
+		QCOMPARE(before.value(QStringLiteral("workspace")).toString(), QStringLiteral("standard"));
+		const QJsonObject inverse = transaction.value(QStringLiteral("inverse")).toObject();
+		QCOMPARE(inverse.value(QStringLiteral("op")).toString(), QStringLiteral("control.undo"));
+		QVERIFY(transaction.value(QStringLiteral("reversible")).toBool());
+		QVERIFY(!transaction.value(QStringLiteral("mechanism")).toString().isEmpty());
+		// Replaying exactly the advertised inverse restores the previous look.
+		QVERIFY(registry->invoke(inverse.value(QStringLiteral("op")).toString(),
+			inverse.value(QStringLiteral("args")).toObject()).ok);
+		QCOMPARE(appearance::options().palette, QStringLiteral("dark"));
+		QCOMPARE(appearance::options().scale, 1.0);
+		// A no-op read records no transaction.
+		const int beforeCount = appearanceTransactionCount();
+		const ControlResult read = registry->invoke(QStringLiteral("window.appearance"), {});
+		QVERIFY2(read.ok, qPrintable(read.errorMessage));
+		QCOMPARE(appearanceTransactionCount(), beforeCount);
+	}
+
 	void aPinnedPanelStaysOpenInEveryView()
 	{
 		Shell* shell = getGUI()->mainWindow()->shell();
@@ -1131,6 +1229,35 @@ private:
 		const int top = manual->verticalScrollBar()->value();
 		QTest::mouseClick(manual->viewport(), Qt::LeftButton, Qt::NoModifier, nav);
 		return manual->verticalScrollBar()->value() > top;
+	}
+
+	//! The newest window.appearance transaction in control.transactions, or empty if none.
+	QJsonObject newestAppearanceTransaction()
+	{
+		const QJsonArray transactions = ControlRegistry::instance()->invoke(QStringLiteral("control.transactions"))
+			.result.value(QStringLiteral("transactions")).toArray();
+		for (int i = transactions.size() - 1; i >= 0; --i)
+		{
+			const QJsonObject transaction = transactions.at(i).toObject();
+			if (transaction.value(QStringLiteral("command")).toString() == QStringLiteral("window.appearance"))
+			{
+				return transaction;
+			}
+		}
+		return {};
+	}
+
+	//! How many window.appearance transactions control.transactions holds.
+	int appearanceTransactionCount()
+	{
+		const QJsonArray transactions = ControlRegistry::instance()->invoke(QStringLiteral("control.transactions"))
+			.result.value(QStringLiteral("transactions")).toArray();
+		int count = 0;
+		for (const QJsonValue& value : transactions)
+		{
+			if (value.toObject().value(QStringLiteral("command")).toString() == QStringLiteral("window.appearance")) { ++count; }
+		}
+		return count;
 	}
 
 	//! Render @a target with the product's own window.screenshot command (its "active" form for a dialog), or with
