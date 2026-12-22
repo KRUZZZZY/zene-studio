@@ -245,6 +245,8 @@ private slots:
 	void natPmpZeroLeaseIsNotAMapping();
 	//! A success answer without an external port opens nothing either, on both protocols.
 	void grantedPortZeroIsNotAMapping();
+	//! A malformed version-zero packet must not be read as a NAT-PMP-only gateway and end the PCP attempt.
+	void malformedVersionZeroPacketDoesNotTriggerPmpFallback();
 
 	//! Replies from the right IP but a different UDP port are not the gateway's answers: the mapper must not take them.
 	void wrongPortGatewayRepliesAreIgnored()
@@ -586,6 +588,7 @@ private slots:
 };
 
 #include "PortMappingGrantTest.h"
+#include "PortMappingPmpOnlyTest.h"
 
 QTEST_GUILESS_MAIN(PortMappingCodecTest)
 #include "PortMappingCodecTest.moc"
