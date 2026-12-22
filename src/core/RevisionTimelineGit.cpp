@@ -144,16 +144,40 @@ bool runGit(const QString& dir, const QStringList& args, QByteArray* out,
 	return true;
 }
 
-//! The reason a `git` report carries when no history could be read.
-QString noHistoryReason(const QString& projectPath)
+//! True when \a dir is inside a repository's work tree - the question the report's
+//! `in_repository` answers, and a DIFFERENT question from whether any commit names
+//! the project. A `git log` that RAN proves it (git refuses to run outside a
+//! repository), but one that ran can still list NOTHING: an untracked project, or
+//! one no commit names yet, answers empty with exit 0, so the entries cannot answer
+//! it. When the log did not run there is no such proof, so git is asked directly
+//! rather than reading "no entries" as "no repository".
+bool inRepository(const QString& dir, bool logRan)
+{
+	if (logRan) { return true; }
+	QByteArray out;
+	const QStringList args{QStringLiteral("-C"), dir, QStringLiteral("rev-parse"),
+		QStringLiteral("--is-inside-work-tree")};
+	return runGit(dir, args, &out) && out.trimmed() == QByteArrayLiteral("true");
+}
+
+//! The reason a `git` report carries when no history could be read. \a repository
+//! is the answer above, so the sentence never contradicts `in_repository`: a
+//! repository that could not be read is not called "not a repository".
+QString noHistoryReason(const QString& projectPath, bool repository)
 {
 	if (gitExecutable().isEmpty())
 	{
 		return QStringLiteral("no 'git' executable on this machine: the timeline lists the "
 			"artefacts on disk only");
 	}
-	return QStringLiteral("git could not report a history for %1 (not a repository, no commits "
-		"for the file, or the command failed within %2 ms)")
+	if (repository)
+	{
+		return QStringLiteral("git found the repository but could not list a history for %1 "
+			"(no commits yet, or the command failed within %2 ms)")
+			.arg(projectPath).arg(Bounds::GitTimeoutMs);
+	}
+	return QStringLiteral("git could not report a history for %1 (not a repository, or the "
+		"command failed within %2 ms)")
 		.arg(projectPath).arg(Bounds::GitTimeoutMs);
 }
 
@@ -260,16 +284,20 @@ QVector<RevisionEntry> entries(const QString& projectPath, QJsonObject* report)
 		project.absoluteFilePath()};
 
 	QByteArray out;
-	if (!runGit(dir, args, &out))
+	const bool logged = runGit(dir, args, &out);
+	// Whether this is a repository is REPORTED on its own: a log that ran but
+	// listed nothing is a project with no history, not a project outside a
+	// repository (the reason below would otherwise contradict this field).
+	const bool repository = inRepository(dir, logged);
+	report->insert(QStringLiteral("in_repository"), repository);
+	if (!logged)
 	{
-		report->insert(QStringLiteral("in_repository"), false);
-		report->insert(QStringLiteral("reason"), noHistoryReason(projectPath));
+		report->insert(QStringLiteral("reason"), noHistoryReason(projectPath, repository));
 		return QVector<RevisionEntry>();
 	}
 
 	QVector<RevisionEntry> listed = parseGitLog(out);
 	fillCommitSizes(projectPath, &listed, report);
-	report->insert(QStringLiteral("in_repository"), !listed.isEmpty());
 	report->insert(QStringLiteral("listed"), listed.size());
 	report->insert(QStringLiteral("reason"), !listed.isEmpty()
 			? QStringLiteral("the file's own history, as one bounded `git log` over its path "

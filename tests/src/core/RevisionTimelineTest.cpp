@@ -166,6 +166,52 @@ void runGitIn(const QString& dir, const QStringList& args)
 	process.waitForFinished(20000);
 }
 
+//! `git` under \a dir, its standard output. The test's own oracle for what git
+//! answers, so no case has to assume it (an empty temp directory that happens to
+//! live inside somebody's repository included).
+QByteArray gitOutputIn(const QString& dir, const QStringList& args)
+{
+	QProcess process;
+	process.setWorkingDirectory(dir);
+	process.start(QStringLiteral("git"), args);
+	if (!process.waitForFinished(20000)) { return QByteArray(); }
+	return process.readAllStandardOutput();
+}
+
+//! A REAL repository at \a dir holding one commit of \a fileName, under a fixed
+//! identity so the history exists without a global git config.
+void commitFileInFreshRepository(const QString& dir, const QString& fileName)
+{
+	const QStringList identity{QStringLiteral("-c"), QStringLiteral("user.email=t@example.com"),
+		QStringLiteral("-c"), QStringLiteral("user.name=timeline")};
+	runGitIn(dir, {QStringLiteral("init"), QStringLiteral("--quiet")});
+	runGitIn(dir, QStringList(identity) << QStringLiteral("add") << fileName);
+	runGitIn(dir, QStringList(identity) << QStringLiteral("commit") << QStringLiteral("-m")
+		<< QStringLiteral("first cut"));
+}
+
+//! The `git` object the timeline builds for \a project, through its own entry point.
+QJsonObject gitReportOf(const QString& project, const QString& recovery)
+{
+	QJsonObject report;
+	listProjectRevisions(project, recovery, true, &report);
+	return report;
+}
+
+//! The `git` object `revisions.list` replies with, dispatched as a socket client does.
+QJsonObject gitReportThroughTheRegistry(const QString& project)
+{
+	const ControlResult listed = ControlRegistry::instance()->invoke(
+		QStringLiteral("revisions.list"), QJsonObject{{QStringLiteral("project"), project}});
+	return listed.result.value(QStringLiteral("git")).toObject();
+}
+
+//! The report's own sentence, for a failure message.
+QString gitReasonOf(const QJsonObject& report)
+{
+	return report.value(QStringLiteral("reason")).toString();
+}
+
 } // namespace
 
 class RevisionTimelineTest : public QObject
@@ -307,6 +353,24 @@ private slots:
 	//! the commits are listed with their own times, and the BYTES of one commit
 	//! are what the timeline restores.
 	void gitHistoryIsListedAndRestorable();
+
+	//! Luna cluster new-p12-202 (BUG 7): `in_repository` answers a DIFFERENT
+	//! question from "did any commit name the file". An untracked project makes
+	//! `git log -- <path>` exit 0 with no output, and the report used to read
+	//! that as "not in a repository" while its own reason said the file was in
+	//! one.
+	void gitReportKeepsRepositoryApartFromHistory();
+
+	//! The same answer through `revisions.list` - the path a socket client takes.
+	void theRegistryReportsTheRepositoryOfAnUntrackedProject();
+
+	//! The failure half: a repository with no commits yet makes `git log` exit
+	//! non-zero, so the repository has to be asked separately there too.
+	void gitReportOfAnUnbornRepositoryStillNamesTheRepository();
+
+	//! The negative control: a directory that is not a work tree is still
+	//! reported as no repository, held against git's own answer.
+	void aDirectoryOutsideAnyRepositoryIsNotReportedAsOne();
 
 	//! Luna cluster 5737: a restore that CANNOT find its revision records no undo
 	//! step. The handler registered the checkpoint before handing the request to
