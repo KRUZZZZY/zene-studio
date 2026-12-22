@@ -25,3 +25,5 @@ The original crash still needs a stack or a controlled interleaving. Both the un
 - Already-fixed / false-positive evidence: not applicable; the original bar reported a real segfault.
 
 The post-commit `python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/feature_check.py <worktree>` exited 0 (`feature-1.log`); all eight gate rows passed.
+
+`python3 /home/kruzzzzy/.local/share/zene-bunny-fix/qwen/submit_check.py <worktree> testfix-DawProjectMixerRoleImportTest` exited 0 (`submit-1.log`); all mechanical checks passed. Its judgement questions are answered above; the passing check does not resolve the missing crash proof.
