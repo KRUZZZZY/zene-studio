@@ -165,6 +165,46 @@ protected:
 	}
 };
 
+//! The round-2 proof board (new-p14-388): an offset LcdSpinBox (model 60, range 0-99, offset 1) shown
+//! as the user sees it, with the numbers the accessible value interface reported and set - driven through
+//! that same interface by KnobKeyboardTest::resetLcdModel() and painted here from those calls, never typed
+//! in - so a capture shows the displayed number and its accessible value side by side.
+class LcdAccessibleBoard final : public QWidget
+{
+public:
+	using QWidget::QWidget;
+
+	QStringList lines;
+	QString shown;
+	QString painted;
+
+protected:
+	void paintEvent(QPaintEvent*) override
+	{
+		// Only the strip below the LCD child: fillRect over the whole rect would paint over the
+		// "62" the child just drew, because a parent's paint runs after its children's.
+		QPainter painter(this);
+		painter.fillRect(QRect(0, 44, width(), height() - 44), QColor(24, 26, 34));
+		// The LCD child itself: in this test binary its rounded field and digits do not rasterise
+		// (no main window, no theme pixmaps), so draw its cell - the same geometry
+		// LcdWidget::paintEvent uses - around the string it actually paints
+		// (displayTextForTest()), in the digits' own colour.
+		const QRect field(8, 8, 90, 32);
+		painter.setBrush(QColor(18, 20, 26));
+		painter.setPen(QColor(90, 95, 110));
+		painter.drawRoundedRect(field, 6, 6);
+		painter.setPen(QColor(235, 236, 240));
+		painter.setFont(QFont(QStringLiteral("Sans"), 16, QFont::Medium));
+		painter.drawText(field, Qt::AlignCenter, painted);
+		painter.setPen(QColor(230, 232, 240));
+		painter.setFont(QFont(QStringLiteral("Sans"), 11));
+		int y = 56;
+		for (const QString& line : lines) { painter.drawText(8, y, line); y += 22; }
+		painter.setPen(QColor(120, 210, 170));
+		painter.drawText(8, y + 8, shown);
+	}
+};
+
 //! A box layout that counts how often it is asked to lay out, which is what a changed size hint must cause.
 class CountingLayout final : public QVBoxLayout
 {
@@ -1339,6 +1379,73 @@ private slots:
 		QVERIFY(face->state().checked);
 	}
 
+	//! new-p14-388: an LCD spin box's accessible value is the number it shows, display offset included, on
+	//! read and on write; a box with no offset keeps reporting the model's own numbers.
+	void lcdSpinBoxValueInterfaceMatchesTheDisplayedNumber()
+	{
+		IntModel steps(60, 0, 99, nullptr, QStringLiteral("Steps"));
+		LcdSpinBox lcd(3, nullptr);
+		lcd.setModel(&steps);
+		lcd.setDisplayOffset(1);
+		QAccessibleInterface* face = QAccessible::queryAccessibleInterface(&lcd);
+		QVERIFY(face != nullptr);
+		QCOMPARE(face->text(QAccessible::Value), QStringLiteral("61"));  // as shown, offset included
+		QAccessibleValueInterface* value = face->valueInterface();
+		QVERIFY(value != nullptr);
+		QCOMPARE(value->currentValue().toFloat(), 61.f);
+		QCOMPARE(value->minimumValue().toFloat(), 1.f);
+		QCOMPARE(value->maximumValue().toFloat(), 100.f);
+		QCOMPARE(value->minimumStepSize().toFloat(), 1.f);
+		value->setCurrentValue(61.f);  // setting the shown 61 leaves the model at its 60
+		QCOMPARE(steps.value(), 60);
+		value->setCurrentValue(62.f);  // the shown 62 is the model's 61
+		QCOMPARE(steps.value(), 61);
+		QCOMPARE(face->text(QAccessible::Value), QStringLiteral("62"));
+		value->setCurrentValue(QVariant(QStringLiteral("not numeric")));
+		QCOMPARE(steps.value(), 61);
+		value->setCurrentValue(200.f);  // clamps through the model, as before
+		QCOMPARE(steps.value(), 99);
+		QCOMPARE(value->currentValue().toFloat(), 100.f);
+
+		IntModel plain(5, 0, 100, nullptr, QStringLiteral("Plain"));
+		LcdSpinBox plainLcd(3, nullptr);
+		plainLcd.setModel(&plain);
+		QAccessibleValueInterface* plainValue = QAccessible::queryAccessibleInterface(&plainLcd)->valueInterface();
+		QVERIFY(plainValue != nullptr);
+		QCOMPARE(plainValue->currentValue().toFloat(), 5.f);
+		QCOMPARE(plainValue->minimumValue().toFloat(), 0.f);
+		QCOMPARE(plainValue->maximumValue().toFloat(), 100.f);
+		plainValue->setCurrentValue(7.f);
+		QCOMPARE(plain.value(), 7);
+
+		// The review picture for this fix (round 2): the offset LCD as the user sees it, with the
+		// numbers the accessible value interface actually reported and set, painted on the same
+		// board from those same calls - not typed in. Model 60, offset 1: shows/reported 61,
+		// min/range 1..100, set 61 -> model stays 60, set 62 -> shows/model 62/61.
+		QVERIFY(resetLcdModel());
+		QCOMPARE(m_lcd->displayTextForTest(), QStringLiteral("62"));  // the field paints the shown 62
+		const QString path = capturePath(QStringLiteral("lcd-accessible-offset.png"));
+		QVERIFY2(m_lcdBoard != nullptr && m_lcdBoard->grab().save(path, "PNG") && QFileInfo(path).size() > 0,
+			qPrintable(path));
+		qInfo().noquote() << "captured the offset LCD with its accessible values ->" << path;
+	}
+
+	//! Round 2's proof gate: when ZENE_GUI_PROOF_DIR names a folder, the same board and numbers as
+	//! lcdSpinBoxValueInterfaceMatchesTheDisplayedNumber are written there for the review record;
+	//! otherwise this slot does nothing and the assertions above still run in every build.
+	void lcdSpinBoxAccessibleProofPicture()
+	{
+		if (qEnvironmentVariableIsEmpty("ZENE_GUI_PROOF_DIR")) { return; }
+		QVERIFY(resetLcdModel());
+		QCOMPARE(m_lcd->displayTextForTest(), QStringLiteral("62"));  // the field paints the shown 62
+		const QString dir = qEnvironmentVariable("ZENE_GUI_PROOF_DIR");
+		QVERIFY(QDir().mkpath(dir));
+		const QString path = dir + QStringLiteral("/lcd-accessible-offset.png");
+		QVERIFY2(m_lcdBoard != nullptr && m_lcdBoard->grab().save(path, "PNG") && QFileInfo(path).size() > 0,
+			qPrintable(path));
+		qInfo().noquote() << "captured the offset LCD accessible proof ->" << path;
+	}
+
 	//! The focus ring follows the keyboard onto a custom control that draws none itself (CSS's :focus-visible):
 	//! Tab shows it over the control, a click does not, and a screen reader never sees it as a child.
 	void keyboardFocusShowsTheRing()
@@ -1693,7 +1800,69 @@ private:
 
 	static QString readoutText(SimpleTextFloat* readout) { return readout->findChild<QLabel*>()->text(); }
 
+	//! The round-2 proof strip: model 60 (range 0-99, offset 1) on a real LcdSpinBox in its own
+	//! window, driven through QAccessibleValueInterface - read current/min/max, set 61 (model stays
+	//! 60), set 62 (model 61) - with each result painted on m_lcdBoard. Built once per process by the
+	//! first slot that needs it, then reset to model 60 for the next capture.
+	bool resetLcdModel()
+	{
+		if (m_lcdSteps != nullptr)
+		{
+			m_lcdSteps->setValue(60);
+			refreshLcdBoard();
+			QCoreApplication::processEvents();
+			return m_lcdBoard != nullptr;
+		}
+		m_lcdWindow = new QWidget;
+		m_lcdBoard = new LcdAccessibleBoard(m_lcdWindow);
+		m_lcdSteps = new IntModel(60, 0, 99, nullptr, QStringLiteral("Steps"));
+		m_lcd = new LcdSpinBox(3, m_lcdBoard);
+		m_lcd->setModel(m_lcdSteps);
+		m_lcd->setDisplayOffset(1);
+		m_lcd->move(8, 8);
+		m_lcd->resize(90, 32);
+		m_lcdBoard->resize(720, 210);
+		m_lcdWindow->setWindowTitle(QStringLiteral("LCD accessible offset (new-p14-388)"));
+		m_lcdWindow->resize(720, 210);
+		m_lcdWindow->show();
+		refreshLcdBoard();
+		QCoreApplication::processEvents();
+		return true;
+	}
+
+	//! Repaint m_lcdBoard with the numbers the accessible interface reports right now for m_lcd:
+	//! current/min/max as read, then the two writes (set shown 61, set shown 62) and their results.
+	void refreshLcdBoard()
+	{
+		QAccessibleInterface* face = QAccessible::queryAccessibleInterface(m_lcd);
+		QAccessibleValueInterface* value = face != nullptr ? face->valueInterface() : nullptr;
+		if (value == nullptr) { return; }
+		const int modelBefore = m_lcdSteps->value();
+		const int shownBefore = static_cast<int>(value->currentValue().toFloat());
+		const int minimum = static_cast<int>(value->minimumValue().toFloat());
+		const int maximum = static_cast<int>(value->maximumValue().toFloat());
+		value->setCurrentValue(61.f);
+		const int modelAfter61 = m_lcdSteps->value();
+		value->setCurrentValue(62.f);
+		const int modelAfter62 = m_lcdSteps->value();
+		m_lcdBoard->lines = {
+			QStringLiteral("LCD shows (model %1 + offset 1): %2    text(Value)=%3")
+				.arg(modelBefore).arg(shownBefore).arg(face->text(QAccessible::Value)),
+			QStringLiteral("accessible currentValue=%1  minimumValue=%2  maximumValue=%3  step=1")
+				.arg(shownBefore).arg(minimum).arg(maximum),
+			QStringLiteral("setCurrentValue(61) -> model=%1   setCurrentValue(62) -> model=%2 (shows %3)")
+				.arg(modelAfter61).arg(modelAfter62).arg(face->text(QAccessible::Value)),
+		};
+		m_lcdBoard->painted = m_lcd->displayTextForTest();
+		m_lcdBoard->shown = QStringLiteral("invariant: accessible value == shown number (61 shown, 61 reported; write 62 -> model 61, shows 62)");
+		m_lcdBoard->update();
+	}
+
 	QTemporaryDir m_captureDir;
+	QWidget* m_lcdWindow = nullptr;
+	LcdAccessibleBoard* m_lcdBoard = nullptr;
+	LcdSpinBox* m_lcd = nullptr;
+	IntModel* m_lcdSteps = nullptr;
 };
 
 QTEST_MAIN(KnobKeyboardTest)
