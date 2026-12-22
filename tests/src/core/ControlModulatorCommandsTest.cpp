@@ -709,6 +709,59 @@ private slots:
 		QCOMPARE(layer().modulator(0)->routes[1].depth, -1.0f);
 	}
 
+	//! Cluster new-p16-21: binding a route must name its depth. Omitting it
+	//! silently bound depth 0 (a route that drives nothing); an explicit 0 is
+	//! still legal - the absence is the refusal.
+	void targetSetRequiresDepth()
+	{
+		QVERIFY(run(QStringLiteral("modulator.create"),
+			{{QStringLiteral("name"), QStringLiteral("No depth")}}).ok);
+		QJsonObject args = targetArgs(QStringLiteral("modulator-0"), "Gain", 0.0);
+		args.remove(QStringLiteral("depth"));
+		const ControlResult refused = run(QStringLiteral("modulator.target_set"), args);
+		QCOMPARE(refused.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY2(refused.errorMessage.contains(QStringLiteral("'depth'")),
+			qPrintable(refused.errorMessage));
+		QCOMPARE(layer().modulator(0)->routeCount(), 0);
+		QCOMPARE(runtime().entryCount, 0);
+
+		QVERIFY(run(QStringLiteral("modulator.target_set"),
+			targetArgs(QStringLiteral("modulator-0"), "Gain", 0.0)).ok);
+		QCOMPARE(layer().modulator(0)->routes[0].depth, 0.0f);
+	}
+
+	//! The instrument sibling binds the same way: an omitted depth is refused,
+	//! an explicit 0 binds.
+	void instrumentTargetSetRequiresDepth()
+	{
+		QVERIFY(run(QStringLiteral("modulator.create"),
+			{{QStringLiteral("name"), QStringLiteral("No instrument depth")}}).ok);
+		const ControlResult track = run(QStringLiteral("track.add"),
+			{{QStringLiteral("type"), QStringLiteral("instrument")}});
+		QVERIFY2(track.ok, qPrintable(track.errorMessage));
+		const QString target = track.result.value(QStringLiteral("track")).toString();
+		const ControlResult refused = run(QStringLiteral("modulator.instrument_target_set"),
+			{{QStringLiteral("modulator"), QStringLiteral("modulator-0")},
+				{QStringLiteral("target"), target},
+				{QStringLiteral("parameter"), QStringLiteral("Unavailable")}});
+		QCOMPARE(refused.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY2(refused.errorMessage.contains(QStringLiteral("'depth'")),
+			qPrintable(refused.errorMessage));
+		QCOMPARE(layer().modulator(0)->routeCount(), 0);
+
+		// The default instrument on a fresh track resolves no parameter name, so
+		// the explicit-zero bind is refused for the parameter - without 'depth'
+		// in the message, which proves the zero was accepted as present.
+		const ControlResult zero = run(QStringLiteral("modulator.instrument_target_set"),
+			{{QStringLiteral("modulator"), QStringLiteral("modulator-0")},
+				{QStringLiteral("target"), target},
+				{QStringLiteral("parameter"), QStringLiteral("Unavailable")},
+				{QStringLiteral("depth"), 0.0}});
+		QCOMPARE(zero.errorKind, ControlErrorKind::InvalidArgs);
+		QVERIFY2(!zero.errorMessage.contains(QStringLiteral("'depth'")),
+			qPrintable(zero.errorMessage));
+	}
+
 	//! Cluster new-p16-41: a non-finite rate or phase is refused by the command,
 	//! so no NaN reaches the stored source the audio thread's LFO evaluates.
 	void nonFiniteSourceIsRefused()
