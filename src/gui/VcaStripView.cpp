@@ -28,6 +28,7 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QMenu>
+#include <QPointer>
 #include <QVBoxLayout>
 
 #include "AutomatableButton.h"
@@ -158,9 +159,16 @@ void VcaStripView::fillMenu(QMenu* menu)
 
 void VcaStripView::contextMenuEvent(QContextMenuEvent* event)
 {
-	QMenu menu(this);
-	fillMenu(&menu);
-	menu.exec(event->globalPos());
+	// exec() runs a nested event loop: a strip destroyed meanwhile (its group removed,
+	// or MixerView's refresh deleting it) must not take the open menu down with it.
+	// The menu is parentless and held by a QPointer; the strip's destroyed signal closes
+	// it so exec() unwinds, and the menu is deleted after exec only if still alive.
+	// Actions connect with `this` as receiver, so they auto-disconnect with the strip.
+	QPointer<QMenu> owned = new QMenu();
+	fillMenu(owned.data());
+	connect(this, &QObject::destroyed, owned.data(), &QMenu::close);
+	owned->exec(event->globalPos());
+	delete owned.data();  // null if the menu was already deleted while exec ran
 }
 
 
