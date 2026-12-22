@@ -3110,6 +3110,7 @@ tests/src/core/ControlWasmRenderTest.cpp
 tests/src/core/ControllerConversionTest.cpp
 tests/src/core/ControllerFrameNotificationTest.cpp
 tests/src/core/ControllerScriptTest.cpp
+tests/src/core/ControllerSurfaceTemplateUndoTest.cpp
 tests/src/core/ControllerSurfaceTest.cpp
 tests/src/core/CrashReporterArmTest.cpp
 tests/src/core/CrashReporterContextTest.cpp
