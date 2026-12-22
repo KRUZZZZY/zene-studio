@@ -211,6 +211,21 @@ private slots:
 		QCOMPARE(untouched, ShellView::Mix);
 	}
 
+	//! new-p14-312: the focused panel is session state ("most recently took focus"), not part of the
+	//! saved layout - save() holds no `focused` key and a restored layout starts with none, so no
+	//! restart can resurrect a previously focused panel.
+	void focusedIsSessionStateNotSavedLayout()
+	{
+		ShellLayout layout;
+		layout.setFocused(QStringLiteral("mixer"));
+		QCOMPARE(layout.focused(), QStringLiteral("mixer"));
+		const QVariantMap saved = layout.save();
+		QVERIFY(!saved.contains(QStringLiteral("focused")));
+		ShellLayout restored;
+		restored.restore(saved);
+		QVERIFY(restored.focused().isEmpty());
+	}
+
 	//! 0.5.0 G: one spelling of the region words, which window.get_state and the saved layout share.
 	void regionWordsAreTheSavedLayoutsKeys()
 	{
