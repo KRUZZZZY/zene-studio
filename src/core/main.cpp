@@ -1682,11 +1682,19 @@ int main( int argc, char * * argv )
 			Engine::getSong()->projectFileName().toStdString() );
 		safestart::setProjectPath(
 			Engine::getSong()->projectFileName().toStdString() );
+		// cluster 5114-port: the three refusals below used to exit() here,
+		// after the control server was already listening. exit() runs no
+		// destructors, so ControlServer::close() never unlinked the socket
+		// (its shutdown hook covers only the forced-exit guard, reached via
+		// app->exec() below). Close the server explicitly before each
+		// exit(); the markers are cleared by each branch as before. The
+		// process still exits EXIT_FAILURE exactly as before.
 		if( Engine::getSong()->isEmpty() )
 		{
 			printf("The project %s is empty, aborting!\n", fileToLoad.toUtf8().constData() );
 			crashreporter::endSession();
 			safestart::endSession();
+			if( controlServer ) { controlServer->close(); }
 			exit( EXIT_FAILURE );
 		}
 		printf( "Done\n" );
@@ -1697,6 +1705,7 @@ int main( int argc, char * * argv )
 			fprintf( stderr, "Render refused: %s\n", captureError.toUtf8().constData() );
 			crashreporter::endSession();
 			safestart::endSession();
+			if( controlServer ) { controlServer->close(); }
 			exit( EXIT_FAILURE );
 		}
 
@@ -1708,6 +1717,7 @@ int main( int argc, char * * argv )
 			fprintf( stderr, "Render refused: %s\n", surroundRefusal.toUtf8().constData() );
 			crashreporter::endSession();
 			safestart::endSession();
+			if( controlServer ) { controlServer->close(); }
 			exit( EXIT_FAILURE );
 		}
 

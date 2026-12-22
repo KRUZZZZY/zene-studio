@@ -405,6 +405,133 @@ private slots:
 		const QStringList written = QDir(output.path()).entryList({QStringLiteral("*.wav")}, QDir::Files);
 		QVERIFY2(written.size() >= 2, qPrintable(written.join(QLatin1Char(' '))));
 	}
+
+	//! cluster 5114-port: the render branch loads the project AFTER the
+	//! control server is already listening (src/core/main.cpp:1530-1545),
+	//! then refuses three ways with exit(EXIT_FAILURE): an empty project
+	//! (Song::isEmpty() - TrackContainer::isEmpty(), src/core/main.cpp:1560),
+	//! an unknown --capture-channel, and a refused surround export. exit()
+	//! runs no destructors, so the stack unique_ptr<ControlServer> never
+	//! reached ControlServer::close() (src/core/ControlServerSocket.cpp:472)
+	//! and the socket file it bound was left behind - the next start meets
+	//! its own stale file. Each refusal must still print its sentence and
+	//! exit EXIT_FAILURE, clear both session markers, and now also remove
+	//! the socket it created. The socket path lives under the temporary
+	//! home, so no platform socket limit is involved.
+	void emptyProjectRenderExitRemovesTheControlSocket()
+	{
+		QTemporaryDir home;
+		QVERIFY(home.isValid());
+		const QString config = configForWorkingDirectory(home.path());
+		QVERIFY(!config.isEmpty());
+		const QString workingDirectory = QDir(home.path()).filePath(QStringLiteral("working"));
+		// A project whose tracks hold no clips: TrackContainer::isEmpty()
+		// is true, which is exactly the refusal below (the shared fixture
+		// has clips and renders normally - see the control case).
+		const QString project = QDir(home.path()).filePath(QStringLiteral("clippless.mmp"));
+		QVERIFY(writeFile(project, QByteArrayLiteral(
+			"<?xml version=\"1.0\"?>\n"
+			"<!DOCTYPE multimedia-project>\n"
+			"<multimedia-project version=\"1.0\" creator=\"Linux MultiMedia Studio (LMMS)\" creatorversion=\"1.0\" type=\"song\">\n"
+			"<head timesig_numerator=\"4\" mastervol=\"100\" timesig_denominator=\"4\" bpm=\"140\" masterpitch=\"0\" />\n"
+			"<song><trackcontainer width=\"600\" x=\"5\" y=\"5\" maximized=\"0\" height=\"300\" visible=\"1\" type=\"song\" minimized=\"0\" /></song>\n"
+			"</multimedia-project>\n")));
+		const QString socketPath = QDir(home.path()).filePath(QStringLiteral("control.sock"));
+
+		const CliRun refused = runCli(home.path(), {QStringLiteral("--allowroot"), QStringLiteral("--config"), config,
+			QStringLiteral("--control-socket"), socketPath,
+			QStringLiteral("render"), project, QStringLiteral("-o"),
+			QDir(home.path()).filePath(QStringLiteral("out.wav"))});
+		QCOMPARE(refused.status, QProcess::NormalExit);
+		QCOMPARE(refused.exitCode, EXIT_FAILURE);
+		QVERIFY2(refused.standardOutput.contains("is empty, aborting!"),
+			refused.standardOutput.constData());
+		QVERIFY2(!QFile::exists(socketPath),
+			"the empty-project exit() left the control socket file behind");
+		QVERIFY(!QFile::exists(QDir(workingDirectory).filePath(QStringLiteral("zene-session-open.marker"))));
+		QVERIFY(!QFile::exists(QDir(workingDirectory).filePath(QStringLiteral("zene-safe-start.marker"))));
+	}
+
+	//! The two sibling refusals take the same exit(EXIT_FAILURE) after the
+	//! server is listening; they must remove the socket the same way, and
+	//! print the same refusal sentence as before.
+	void refusedRenderExitsRemoveTheControlSocket()
+	{
+		QTemporaryDir home;
+		QVERIFY(home.isValid());
+		const QString config = configForWorkingDirectory(home.path());
+		QVERIFY(!config.isEmpty());
+		const QString workingDirectory = QDir(home.path()).filePath(QStringLiteral("working"));
+		const QString project = projectFixturePath();
+
+		const QString captureSocket = QDir(home.path()).filePath(QStringLiteral("capture.sock"));
+		const CliRun capture = runCli(home.path(), {QStringLiteral("--allowroot"), QStringLiteral("--config"), config,
+			QStringLiteral("--control-socket"), captureSocket,
+			QStringLiteral("render"), project, QStringLiteral("-o"),
+			QDir(home.path()).filePath(QStringLiteral("capture.wav")),
+			QStringLiteral("--capture-channel"), QStringLiteral("424242")});
+		QCOMPARE(capture.status, QProcess::NormalExit);
+		QCOMPARE(capture.exitCode, EXIT_FAILURE);
+		QVERIFY2(capture.standardError.contains("no mixer channel ch-424242 to capture"),
+			capture.standardError.constData());
+		QVERIFY2(!QFile::exists(captureSocket),
+			"the capture-channel refusal left the control socket file behind");
+		QVERIFY(!QFile::exists(QDir(workingDirectory).filePath(QStringLiteral("zene-session-open.marker"))));
+		QVERIFY(!QFile::exists(QDir(workingDirectory).filePath(QStringLiteral("zene-safe-start.marker"))));
+
+		const QString surroundSocket = QDir(home.path()).filePath(QStringLiteral("surround.sock"));
+		const CliRun surround = runCli(home.path(), {QStringLiteral("--allowroot"), QStringLiteral("--config"), config,
+			QStringLiteral("--control-socket"), surroundSocket,
+			QStringLiteral("render"), project, QStringLiteral("-o"),
+			QDir(home.path()).filePath(QStringLiteral("surround.wav")),
+			QStringLiteral("--channels"), QStringLiteral("surround")});
+		QCOMPARE(surround.status, QProcess::NormalExit);
+		QCOMPARE(surround.exitCode, EXIT_FAILURE);
+		QVERIFY2(surround.standardError.contains("a surround export needs a surround master bus"),
+			surround.standardError.constData());
+		QVERIFY2(!QFile::exists(surroundSocket),
+			"the surround refusal left the control socket file behind");
+	}
+
+	//! The fix must not change the paths that never bound a socket or that
+	//! already shut down normally: the same empty project without
+	//! --control-socket still exits EXIT_FAILURE with its sentence, and an
+	//! ordinary render with a socket still succeeds and removes it through
+	//! main()'s own close() (src/core/main.cpp:2061-2064).
+	void emptyProjectWithoutSocketAndNormalRenderStillWork()
+	{
+		QTemporaryDir home;
+		QVERIFY(home.isValid());
+		const QString config = configForWorkingDirectory(home.path());
+		QVERIFY(!config.isEmpty());
+		const QString project = QDir(home.path()).filePath(QStringLiteral("clippless.mmp"));
+		QVERIFY(writeFile(project, QByteArrayLiteral(
+			"<?xml version=\"1.0\"?>\n"
+			"<!DOCTYPE multimedia-project>\n"
+			"<multimedia-project version=\"1.0\" creator=\"Linux MultiMedia Studio (LMMS)\" creatorversion=\"1.0\" type=\"song\">\n"
+			"<head timesig_numerator=\"4\" mastervol=\"100\" timesig_denominator=\"4\" bpm=\"140\" masterpitch=\"0\" />\n"
+			"<song><trackcontainer width=\"600\" x=\"5\" y=\"5\" maximized=\"0\" height=\"300\" visible=\"1\" type=\"song\" minimized=\"0\" /></song>\n"
+			"</multimedia-project>\n")));
+
+		const CliRun bare = runCli(home.path(), {QStringLiteral("--allowroot"), QStringLiteral("--config"), config,
+			QStringLiteral("render"), project, QStringLiteral("-o"),
+			QDir(home.path()).filePath(QStringLiteral("bare.wav"))});
+		QCOMPARE(bare.status, QProcess::NormalExit);
+		QCOMPARE(bare.exitCode, EXIT_FAILURE);
+		QVERIFY2(bare.standardOutput.contains("is empty, aborting!"),
+			bare.standardOutput.constData());
+
+		const QString socketPath = QDir(home.path()).filePath(QStringLiteral("normal.sock"));
+		const QString rendered = QDir(home.path()).filePath(QStringLiteral("normal.wav"));
+		const CliRun normal = runCli(home.path(), {QStringLiteral("--allowroot"), QStringLiteral("--config"), config,
+			QStringLiteral("--control-socket"), socketPath,
+			QStringLiteral("render"), projectFixturePath(), QStringLiteral("-o"), rendered});
+		QCOMPARE(normal.status, QProcess::NormalExit);
+		QCOMPARE(normal.exitCode, EXIT_SUCCESS);
+		QVERIFY2(!QFile::exists(socketPath),
+			"a normal render left the control socket file behind");
+		QVERIFY2(QFile::exists(rendered), "a normal render wrote no output file");
+	}
 };
 
 QTEST_GUILESS_MAIN(MainCliStartupTest)
