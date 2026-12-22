@@ -842,6 +842,7 @@ tests/src/core/ArrangeToolsTestParts1.h
 tests/src/core/ArrangeToolsTestParts2.h
 tests/src/core/CollabTransportTestParts1.h
 tests/src/core/CollabTransportTestParts2.h
+tests/src/core/CollabTransportTestParts3.h
 tests/src/core/CompSlipNonFiniteScaleTest.cpp
 tests/src/core/ControlAutomationScriptTestParts1.h
 tests/src/core/ControlAutomationScriptTestParts2.h
