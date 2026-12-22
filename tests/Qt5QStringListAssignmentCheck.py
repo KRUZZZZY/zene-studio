@@ -20,12 +20,19 @@ compiles the same line; only the hosted Qt 5 build sees the defect. The portable
 is an explicit temporary - `plan.documents = QStringList{UnparsableTrack, trackDocument(Lead)};`
 - which selects the QStringList move-assignment on both.
 
-The check has two deterministic halves:
+The check has three deterministic halves:
 
-  * fixtures: a BAD `QStringList s; s = {a, b};` must be rejected by a Qt 5 tree, and a
-    GOOD `s = QStringList{a, b};` accepted. A tree that accepts BAD is not a Qt 5 tree
-    with the trap, so the probe reports itself skipped rather than passed.
-  * the real translation unit: tests/src/core/ImportTrackIoTest.cpp is recompiled
+  * port fixtures: a function-shaped `anUnparsableDocumentDoesNotShiftTheOthers()` that
+    assigns `plan.documents = {a, b};` must be rejected by the source assertion, while
+    the branch's `clear()` + `append()` form must be accepted.
+  * the port source: the `plan.documents` statements in
+    `anUnparsableDocumentDoesNotShiftTheOthers()` in tests/src/core/ImportTrackIoTest.cpp
+    must not contain a bare braced-init-list assignment. This runs on every host,
+    including one without a Qt 5 development tree.
+  * compiler fixtures and the real translation unit: a BAD `QStringList s; s = {a, b};`
+    must be rejected by a Qt 5 tree, and a GOOD `s = QStringList{a, b};` accepted. A tree
+    that accepts BAD is not a Qt 5 tree with the trap, so the compiler probe reports
+    itself skipped rather than passed. tests/src/core/ImportTrackIoTest.cpp is recompiled
     `-fsyntax-only` through this build's compile_commands.json against the Qt 5 headers
     (and the Qt 5 moc), retargeting the recorded Qt 6 include directories. That is the
     hosted job's compiler input, so a regression here is the hosted failure.
@@ -52,6 +59,7 @@ import sys
 import tempfile
 
 TEST_SOURCE = "tests/src/core/ImportTrackIoTest.cpp"
+FUNCTION_NAME = "anUnparsableDocumentDoesNotShiftTheOthers"
 
 # Qt 6 modules whose include directories must give way to the Qt 5 tree.
 QT_MODULES = {"qtcore", "qtgui", "qtwidgets", "qtxml", "qtnetwork", "qttest", "qtsvg", "qtdbus", "qtconcurrent"}
@@ -79,6 +87,88 @@ int main()
     return documents.size() == 2 ? 0 : 1;
 }
 """
+
+BAD_FUNCTION_FIXTURE = """\
+void anUnparsableDocumentDoesNotShiftTheOthers()
+{
+    control::transplant::TrackPlan plan;
+    plan.documents = {UnparsableTrack, trackDocument(Lead)};
+    plan.need = {0, 1};
+}
+"""
+
+GOOD_FUNCTION_FIXTURE = """\
+void anUnparsableDocumentDoesNotShiftTheOthers()
+{
+    control::transplant::TrackPlan plan;
+    plan.documents.clear();
+    plan.documents.append(UnparsableTrack);
+    plan.documents.append(trackDocument(Lead));
+    plan.need = {0, 1};
+}
+"""
+
+
+def function_body(text, name):
+    """The brace-balanced body of `void <name>()`, or None when it is absent."""
+    start = text.find(f"void {name}()")
+    if start < 0:
+        return None
+    opening = text.find("{", start)
+    if opening < 0:
+        return None
+    depth = 0
+    for index in range(opening, len(text)):
+        if text[index] == "{":
+            depth += 1
+        elif text[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return text[opening + 1:index]
+    return None
+
+
+def documents_statements(text):
+    """Every `plan.documents...;` statement in the port function, or None if it is absent."""
+    body = function_body(text, FUNCTION_NAME)
+    if body is None:
+        return None
+    return re.findall(r"\bplan\.documents[^;]*;", body)
+
+
+def port_assignment_failure(text, label):
+    """Reject a bare braced-init-list assignment to plan.documents in the port function."""
+    statements = documents_statements(text)
+    if statements is None:
+        return f"{label}: {FUNCTION_NAME}() not found"
+    if not statements:
+        return f"{label}: no plan.documents construction in {FUNCTION_NAME}()"
+    bad = [statement.strip() for statement in statements
+           if re.match(r"plan\.documents\s*=\s*\{", statement.strip())]
+    if bad:
+        return f"{label}: {FUNCTION_NAME}() assigns plan.documents a bare braced-init-list: {bad[0]}"
+    return None
+
+
+def port_fixture_verdict():
+    """(usable, verdict) for the source assertion itself, independent of any Qt tree."""
+    bad = port_assignment_failure(BAD_FUNCTION_FIXTURE, "bad fixture")
+    good = port_assignment_failure(GOOD_FUNCTION_FIXTURE, "good fixture")
+    if bad is None:
+        return False, "port fixture: a function-shaped bare braced assignment was accepted"
+    if good is not None:
+        return False, f"port fixture: the branch clear/append form was rejected ({good})"
+    return True, "port fixtures: bare-brace function rejected, clear/append function accepted"
+
+
+def check_port_source(root):
+    path = os.path.join(root, TEST_SOURCE)
+    try:
+        with open(path, encoding="utf-8") as handle:
+            text = handle.read()
+    except OSError as error:
+        return f"{TEST_SOURCE}: cannot read it ({error})"
+    return port_assignment_failure(text, TEST_SOURCE)
 
 
 def run(command, cwd=None, timeout=600):
@@ -213,7 +303,12 @@ def self_test(cxx, flags):
 
 
 def run_self_test(cxx):
-    """The fixtures still need a Qt 5 tree; they prove the instrument, never the product."""
+    """The source fixtures run anywhere; the compiler fixtures still need a Qt 5 tree."""
+    usable, verdict = port_fixture_verdict()
+    if not usable:
+        print(f"SELF-TEST FAIL: {verdict}")
+        return 1
+    print(verdict)
     flags = qt5_flags()
     if flags is None:
         print("self-test: skipped (no Qt 5 development tree found)")
@@ -227,7 +322,18 @@ def run_self_test(cxx):
 
 
 def check_product(cxx, root, build):
-    """The fixture verdict, then the real translation unit when this host has Qt 5."""
+    """The source fixtures and port assertion, then the real translation unit when this host has Qt 5."""
+    usable, verdict = port_fixture_verdict()
+    if not usable:
+        print(f"probe: FAIL ({verdict})")
+        return 1
+    print(verdict)
+    failure = check_port_source(root)
+    if failure:
+        print(failure)
+        print("FAIL: a QStringList takes a braced-init-list, which Qt 5.15 finds ambiguous; "
+              "assign an explicit QStringList temporary")
+        return 1
     flags = qt5_flags()
     if flags is None:
         print("probe: skipped (no Qt 5 development tree found)")
