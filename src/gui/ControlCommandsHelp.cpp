@@ -141,7 +141,18 @@ ControlResult appearanceCommand(const QJsonObject& args)
 		// theme 20: says when the change takes effect - unless only the workspace changed, which applies at once
 		if (!onlyTheWorkspaceChanged(before, after)) { appearance::noticeAppliesNextStart(); }
 	}
-	return ControlResult::success(appearance::toJson(appearance::options()));
+	QJsonObject result = appearance::toJson(appearance::options());
+	if (changed)
+	{
+		// cluster new-p8-20: say how this is reversed - the previous appearance and the undo step
+		// that writes it back - as scale.define (ControlCommandsNoteHarmony.cpp) does for its
+		// config write. Without the payload the registry falls back to an empty before/inverse.
+		const QJsonObject beforeState{{QStringLiteral("scale"), before.scale}, {QStringLiteral("palette"), before.palette},
+			{QStringLiteral("accessible"), before.accessible}, {QStringLiteral("workspace"), before.workspace}};
+		result.insert(QStringLiteral("__transaction"), transactionPayload(beforeState, QStringLiteral("control.undo"), {}, true,
+			QStringLiteral("action checkpoint: the recorded undo step writes the previous appearance back")));
+	}
+	return ControlResult::success(result);
 }
 
 void add(ControlRegistry& registry, const char* id, const QString& description, const QJsonObject& args, bool mutating, bool display,
