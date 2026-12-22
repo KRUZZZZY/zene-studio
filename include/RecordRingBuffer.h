@@ -133,10 +133,41 @@ public:
 	}
 
 	//! Frames currently available for the consumer.
-	std::size_t available() const noexcept
+	std::size_t available() const noexcept { return availableObserving([] {}); }
+
+	//! available(), running \a betweenLoads between its first two index loads: the
+	//! deterministic test seam that replays a producer/consumer step landing
+	//! there. \a betweenLoads must be realtime-safe when called from the
+	//! audio thread; available() passes an empty one.
+	//!
+	//! The read position is loaded first: both indices only move forward, so
+	//! the sampled write position cannot be older than the sampled read
+	//! position. The read position is then loaded again; while it is unchanged
+	//! the difference is the exact count at the write load. If the consumer
+	//! moved, a fresh write position is paired with the newest read position
+	//! and the result is clamped to capacity(), so a step landing anywhere in
+	//! the snapshot can neither wrap the unsigned subtraction nor report more
+	//! than the ring can hold. Bounded work (at most four loads): no allocation,
+	//! no locking, no waiting.
+	template<typename BetweenLoads>
+	std::size_t availableObserving(BetweenLoads&& betweenLoads) const noexcept
 	{
-		return static_cast<std::size_t>(m_writePos.load(std::memory_order_acquire)
-			- m_readPos.load(std::memory_order_acquire));
+		const auto readPos = m_readPos.load(std::memory_order_acquire);
+		betweenLoads();
+		const auto writePos = m_writePos.load(std::memory_order_acquire);
+		const auto rereadPos = m_readPos.load(std::memory_order_acquire);
+		if (rereadPos == readPos)
+		{
+			// The consumer did not move across the snapshot: this difference
+			// was the available count when writePos was loaded.
+			const auto count = writePos >= readPos ?
+				static_cast<std::size_t>(writePos - readPos) : std::size_t{0};
+			return std::min(count, m_capacity);
+		}
+		const auto latestWritePos = m_writePos.load(std::memory_order_acquire);
+		const auto count = latestWritePos > rereadPos ?
+			static_cast<std::size_t>(latestWritePos - rereadPos) : std::size_t{0};
+		return std::min(count, m_capacity);
 	}
 
 	std::size_t capacity() const noexcept { return m_capacity; }
