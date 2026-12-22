@@ -89,9 +89,39 @@ public:
 
 	void processInEvent( const MidiEvent& event, const TimePos& time = TimePos(), f_cnt_t offset = 0 ) override;
 	void processOutEvent( const MidiEvent& event, const TimePos& time = TimePos(), f_cnt_t offset = 0 ) override;
-	//! NotePlayHandle path: preserve this handle's base-instrument decision through its own note-off.
+	/*! NotePlayHandle path: preserve this handle's base-instrument decision through its own note-off.
+	 *  @a clearStaleExpression is set by the note-on of a note that carries no MPE expression of its
+	 *  own (see processMpeExpressionOutEvent for the model). */
 	void processOutEventForNote( const MidiEvent& event, const TimePos& time, f_cnt_t offset,
-		std::atomic_bool& baseInstrumentAccepted );
+		std::atomic_bool& baseInstrumentAccepted, bool clearStaleExpression = false );
+
+	/*! Cluster 5200: channel pressure and CC74 are CHANNEL state, so a receiver keeps what a
+	 *  note's expression left on its channel until something replaces it. A note WITHOUT
+	 *  expression that follows an expressive one on that channel must not inherit it.
+	 *
+	 *  Owner model: for each receiver channel and each of the two axes (0 pressure, 1 CC74) the
+	 *  track records who wrote the value standing there last - Neutral, NoteExpression (the
+	 *  engine's own per-note send, through this entry point) or Other (anything else that
+	 *  reached the instrument: an articulation CC, a MIDI CC model, automation, live input).
+	 *  The slots are relaxed atomics, keyed by the channel the INSTRUMENT actually got the event
+	 *  on - with MIDI parts a channel event is broadcast to every part channel and note-ons go
+	 *  to the part's channel, so the input channel of a note is not the key. A second table,
+	 *  keyed by the event channel, does the same for the external MIDI port, which filters but
+	 *  never remaps channels.
+	 *
+	 *  The note-on of an expressionless note takes the receiver's channel BACK to neutral by a
+	 *  compare-and-swap NoteExpression -> Neutral, and only on a success sends the neutral value,
+	 *  to that one channel and BEFORE the note-on, so a receiver that samples its channel state
+	 *  when a voice starts starts neutral. An axis owned by Other (a live controller, or the
+	 *  note's own articulation, which is sent before its note-on) is never overwritten.
+	 *  An expressive note's own sends keep their order (after its note-on) and the note-off
+	 *  sends nothing, so a release tail keeps its expression.
+	 *
+	 *  Race bound: the slots are written from the audio thread and from the MIDI-input thread
+	 *  without a lock. A live write racing the compare-and-swap can reach the receiver in either
+	 *  order - exactly what two unsynchronised writers to one channel already do. No lock, no
+	 *  allocation, no logging and no signal on these paths. */
+	void processMpeExpressionOutEvent( const MidiEvent& event, const TimePos& time, f_cnt_t offset );
 
 	/*! MPE per-note expression capture (task #601).
 	 *
@@ -458,8 +488,40 @@ private:
 	void destroyInstrument();
 
 	void processCCEvent(int controller);
+	//! Cluster 5200: who is sending a pressure/CC74 (see processMpeExpressionOutEvent). Plain is
+	//! everything the engine or the user sends that is not a note's own expression.
+	enum class MpeOutRole { Plain, NoteExpression, ExpressionlessNoteOn };
+	//! Cluster 5200: who wrote the value an axis of a receiver channel holds.
+	enum class MpeAxisOwner : std::uint8_t { Neutral = 0, NoteExpression, Other };
+	//! Per channel, the owner of the two axes: 0 channel pressure, 1 CC74 (MpeTimbreController).
+	using MpeOwnerTable = std::atomic<std::uint8_t>[16][2];
+	static constexpr int MpeAxisCount = 2;
+
 	void processOutEventImpl(const MidiEvent& event, const TimePos& time, f_cnt_t offset,
-		std::atomic_bool* baseInstrumentAccepted);
+		std::atomic_bool* baseInstrumentAccepted, MpeOutRole role);
+
+	//! The owner axis of @a event (0 pressure, 1 CC74), or -1 for an event that is neither.
+	static int mpeOwnerAxis(const MidiEvent& event) noexcept;
+	//! The value @a event carries on @a axis (mpeOwnerAxis).
+	static int mpeAxisValue(const MidiEvent& event, int axis) noexcept;
+	//! The owner @a event makes of its axis when sent with @a role: Other, or - for the note's own
+	//! expression - NoteExpression, or Neutral when the value is the neutral 0.
+	static MpeAxisOwner mpeOwnerAfter(const MidiEvent& event, int axis, MpeOutRole role) noexcept;
+	//! Marks @a owner on the channels of @a channelMask for @a axis (relaxed stores).
+	static void markMpeOwners(MpeOwnerTable& owners, std::uint16_t channelMask, int axis, MpeAxisOwner owner) noexcept;
+	//! Records what a channel event just written to @a instrumentMask's channels (and to the MIDI port on
+	//! event.channel()) did to the owner state; a no-op for an event that is not pressure or CC74.
+	void noteMpeChannelWrite(const MidiEvent& event, MpeOutRole role, std::uint16_t instrumentMask) noexcept;
+	//! A live pressure/CC74 about to be handed to the instrument: marks Other, then forwards it.
+	bool forwardLiveEventToInstrument(const MidiEvent& event, const TimePos& time, f_cnt_t offset);
+	//! CAS NoteExpression -> Neutral; true when this call took the axis back (and the value must be sent).
+	static bool takeBackMpeAxis(std::atomic<std::uint8_t>& owner) noexcept;
+	//! The neutral value of @a axis (a note without expression) as an event on @a channel.
+	static MidiEvent neutralMpeEvent(int axis, int channel) noexcept;
+	//! Before an expressionless note-on on @a channel: the neutral value of every axis the engine's own
+	//! expression still holds there, sent to the instrument / to the MIDI port (event channel) alone.
+	void clearStaleInstrumentExpression(int channel, const TimePos& time, f_cnt_t offset);
+	void clearStalePortExpression(int channel, const TimePos& time, f_cnt_t offset);
 
 	// MPE capture (task #601). Runs on whatever thread delivered the event and never writes a
 	// note handle: the capture is published in this track's atomics and applied by the render
@@ -490,15 +552,18 @@ private:
 	// 0.5.0 MX-112/MX-114/MX-120 (InstrumentTrackNotes.cpp)
 	//! processOutEvent's note-on, note-off and other messages to the instrument (@a fallbackChannel is the
 	//! channel the track would use without MIDI parts).
+	//! (@a role ExpressionlessNoteOn: the stale expression of the channel the note-on takes is cleared first.)
 	void sendNoteOn( const MidiEvent& event, int key, int fallbackChannel, const TimePos& time, f_cnt_t offset,
-		std::atomic_bool* baseInstrumentAccepted );
+		std::atomic_bool* baseInstrumentAccepted, MpeOutRole role );
 	void sendNoteOff( const MidiEvent& event, int key, int fallbackChannel, const TimePos& time, f_cnt_t offset,
 		std::atomic_bool* baseInstrumentAccepted );
-	void sendChannelEvent( const MidiEvent& event, const TimePos& time, f_cnt_t offset );
+	//! A channel-wide message to the instrument (every part channel with parts); records the pressure/CC74 owner.
+	void sendChannelEvent( const MidiEvent& event, const TimePos& time, f_cnt_t offset, MpeOutRole role );
 	//! The <midicontrollers> element: the MIDI CC rack's knob values.
 	void loadMidiControllers( const QDomElement& element );
-	//! A channel-wide or per-key message sent to the MIDI parts' channels; false when there are no parts.
-	bool sendToParts( const MidiEvent& event, const TimePos& time, f_cnt_t offset );
+	//! A channel-wide or per-key message sent to the MIDI parts' channels: the mask of the channels it was
+	//! written to (one bit each), 0 when there are no parts.
+	std::uint16_t sendToParts( const MidiEvent& event, const TimePos& time, f_cnt_t offset );
 	//! A note-on/off sent to the instrument, told to the per-voice modulators that follow this track.
 	void noteVoiceChanged( bool on, int channel, int key, f_cnt_t offset );
 	//! The layers, MIDI parts and output-bus routes, saved beside the instrument.
@@ -523,6 +588,11 @@ private:
 	//! from it. Layout: bit 31 published, bits 14-27 pitch + MaxPitchCents, bits 7-13 pressure,
 	//! bits 0-6 timbre.
 	static constexpr std::uint32_t MpeLivePublished = 1u << 31;
+	//! Cluster 5200: who wrote each axis of each channel last (MpeAxisOwner), relaxed atomics - see
+	//! processMpeExpressionOutEvent. Keyed by the receiver channel the instrument got the event on, ...
+	MpeOwnerTable m_mpeInstrumentOwner{};
+	//! ... and by the event channel handed to the external MIDI port (which filters but never remaps).
+	MpeOwnerTable m_mpePortOwner{};
 	MidiInputTransform m_inputTransform;
 	ArticulationMap m_articulations;
 	std::atomic<int> m_delayMs{0};

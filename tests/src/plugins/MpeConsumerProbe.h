@@ -92,6 +92,11 @@ public:
 	virtual std::uint64_t lastOffset( Axis axis, int channel ) const = 0;
 	//! How many \a axis events reached \a channel since its last note-on.
 	virtual int eventCount( Axis axis, int channel ) const = 0;
+	//! Cluster 5200: the value \a axis on \a channel HELD at the moment the channel's most recent
+	//! note-on arrived - i.e. what a receiver that samples its channel state at voice start would
+	//! have used. Captured before the note-on resets anything, so it is independent of the retain
+	//! mode: it shows exactly what the engine left on the channel ahead of that note-on.
+	virtual int stateAtNoteOn( Axis axis, int channel ) const = 0;
 };
 
 } // namespace testmpe

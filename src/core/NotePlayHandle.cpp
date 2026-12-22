@@ -218,10 +218,13 @@ void NotePlayHandle::sendMpeExpressionMidi( const TimePos& time, f_cnt_t offset 
 {
 	if( !hasMpeExpression() )
 	{
-		// Nothing was captured on this note: the instrument is left exactly as
-		// it was before this feature existed (no event, and no reset of
-		// whatever the instrument's own channel state already is). A stream is
-		// sent by scheduleMpeExpressionStream(), not here.
+		// Nothing was captured on this note, so there is nothing to send after its
+		// note-on. The expression an EARLIER note left standing on this channel is
+		// taken back BEFORE the note-on instead (play() asks for it with
+		// processOutEventForNote's clearStaleExpression), so a receiver that
+		// samples its channel state at voice start starts neutral. A stream is
+		// sent by scheduleMpeExpressionStream(), after this, so its own points
+		// still win.
 		return;
 	}
 
@@ -235,9 +238,11 @@ void NotePlayHandle::sendMpeExpressionMidi( const TimePos& time, f_cnt_t offset 
 	const bool streamPressure = hasMpeStream() && mpeStream().hasPressure();
 	const bool streamTimbre = hasMpeStream() && mpeStream().hasTimbre();
 
+	// processMpeExpressionOutEvent(): the engine's own per-note expression, which the track records as
+	// such so a later expressionless note-on can take it back (cluster 5200).
 	if( !streamPressure )
 	{
-		m_instrumentTrack->processOutEvent(
+		m_instrumentTrack->processMpeExpressionOutEvent(
 			MidiEvent( MidiChannelPressure, midiChannel(), mpePressure() ), time, offset );
 	}
 
@@ -245,7 +250,7 @@ void NotePlayHandle::sendMpeExpressionMidi( const TimePos& time, f_cnt_t offset 
 	// path consumes (MpeTimbreController, include/MpeExpression.h).
 	if( !streamTimbre )
 	{
-		m_instrumentTrack->processOutEvent(
+		m_instrumentTrack->processMpeExpressionOutEvent(
 			MidiEvent( MidiControlChange, midiChannel(), MpeTimbreController, mpeTimbre() ), time, offset );
 	}
 }
@@ -345,11 +350,13 @@ void NotePlayHandle::play( std::span<SampleFrame> buffer )
 				TimePos::fromFrames( offset(), Engine::framesPerTick() ), offset() );
 		}
 
-		// send MidiNoteOn event
+		// send MidiNoteOn event. Cluster 5200: a note that sends no pressure/CC74 of its own (no
+		// captured scalar expression - a stream alone is sent after the note-on) takes back what an
+		// earlier note's expression left on its channel, ahead of the note-on.
 		m_instrumentTrack->processOutEventForNote(
 			MidiEvent( MidiNoteOn, midiChannel(), midiKey(), midiVelocity( baseVelocity ) ),
 			TimePos::fromFrames( offset(), Engine::framesPerTick() ),
-			offset(), m_baseInstrumentNoteAccepted );
+			offset(), m_baseInstrumentNoteAccepted, !hasMpeExpression() );
 
 		// MPE (task #649): the note's captured pressure and timbre follow its
 		// note-on to the instrument, on the note's own channel, at the note's

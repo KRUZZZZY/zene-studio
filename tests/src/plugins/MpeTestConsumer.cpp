@@ -189,10 +189,20 @@ public:
 		switch( event.type() )
 		{
 			case MidiNoteOn:
+				// Cluster 5200: what the channel held when this voice started, captured
+				// BEFORE anything below resets it (see ConsumerProbe::stateAtNoteOn).
+				m_stateAtNoteOn[static_cast<int>( testmpe::Axis::Pitch )][channel] = m_pitchCents[channel];
+				m_stateAtNoteOn[static_cast<int>( testmpe::Axis::Pressure )][channel] = m_pressure[channel];
+				m_stateAtNoteOn[static_cast<int>( testmpe::Axis::Timbre )][channel] = m_timbre[channel];
 				// A note starts with its channel's axes neutral: whatever the
 				// previous note left behind must not colour this block.
-				m_pressure[channel] = 0;
-				m_timbre[channel] = 0;
+				// (Cluster 5200: not in retain mode, which is a receiver that
+				// keeps channel state the way real MPE instruments do.)
+				if( !m_retainChannelState )
+				{
+					m_pressure[channel] = 0;
+					m_timbre[channel] = 0;
+				}
 				m_release[channel] = 0;
 				m_pitchCents[channel] = 0;
 				for( int axis = 0; axis < kAxisCount; ++axis )
@@ -207,8 +217,12 @@ public:
 				// Q050-039: the note-off's velocity is release velocity. The
 				// release phase is no longer expressive, so the two axes are
 				// cleared and the block is coloured by this value instead.
-				m_pressure[channel] = 0;
-				m_timbre[channel] = 0;
+				// (Retain mode keeps them, like a receiver with real channel state.)
+				if( !m_retainChannelState )
+				{
+					m_pressure[channel] = 0;
+					m_timbre[channel] = 0;
+				}
 				m_release[channel] = std::clamp<int>( event.velocity(), 0, MidiMaxControllerValue );
 				return true;
 
@@ -279,6 +293,12 @@ public:
 			[std::clamp<int>( channel, 0, kChannelCount - 1 )];
 	}
 
+	int stateAtNoteOn( testmpe::Axis axis, int channel ) const override
+	{
+		return m_stateAtNoteOn[std::clamp<int>( static_cast<int>( axis ), 0, kAxisCount - 1 )]
+			[std::clamp<int>( channel, 0, kChannelCount - 1 )];
+	}
+
 	//! Instrument (a SerializingObject) requires the three serialization
 	//! entry points. A test subject has no state of its own to persist: the
 	//! expression it consumes belongs to the NOTE and is saved with it
@@ -310,6 +330,15 @@ public:
 		{
 			m_loggedEvents.store( 0, std::memory_order_release );
 			m_held.store( 0, std::memory_order_release );
+		}
+		// Cluster 5200: 'retainstate'=1 makes this a receiver that keeps each channel's pressure and CC74 across
+		// note-on and note-off until another event replaces them (what a real MPE instrument does); 0 restores
+		// the resetting default. Changing the mode starts from neutral channels.
+		if( element.hasAttribute( QStringLiteral( "retainstate" ) ) )
+		{
+			m_retainChannelState = element.attribute( QStringLiteral( "retainstate" ) ).toInt() != 0;
+			std::fill( std::begin( m_pressure ), std::end( m_pressure ), 0 );
+			std::fill( std::begin( m_timbre ), std::end( m_timbre ), 0 );
 		}
 	}
 
@@ -421,6 +450,7 @@ private:
 		++m_count[axis][channel];
 	}
 
+	bool m_retainChannelState = false;  //!< Cluster 5200: see loadSettings() 'retainstate'
 	int m_pressure[kChannelCount] = {};
 	int m_timbre[kChannelCount] = {};
 	//! The release velocity the last note-off on each channel carried (Q050-039).
@@ -431,6 +461,8 @@ private:
 	int m_value[kAxisCount][kChannelCount] = {};
 	std::uint64_t m_offset[kAxisCount][kChannelCount] = {};
 	int m_count[kAxisCount][kChannelCount] = {};
+	//! The axis values each channel held when its latest note-on arrived (stateAtNoteOn()).
+	int m_stateAtNoteOn[kAxisCount][kChannelCount] = {};
 };
 
 } // namespace
