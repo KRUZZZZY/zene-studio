@@ -220,6 +220,9 @@ bool isOfferedMarker(const QString& path)
  */
 ControlResult handleListReports()
 {
+	// Reads both facts without refusing (cluster new-p10-31-port): `installed`
+	// is the flag, `armed` is the kernel's dispositions, `agree` names a
+	// disagreement. This read stays answerable in every configuration.
 	const CrashPaths paths = crashPaths();
 	// A "report" is a file that is THERE: a directory with no report in it lists
 	// nothing, and report_path below is where a crash would write one. So
@@ -308,7 +311,10 @@ QJsonObject crashBeforeState(const CrashPaths& paths)
  */
 ControlResult handleAcknowledgeReport()
 {
-	if (!crashreporter::isInstalled()) { return noReporter(AcknowledgeName); }
+	// The kernel's predicate, not the flag (cluster new-p10-31-port, same gate
+	// as crash.disable): a replaced handler means the reporter is disarmed
+	// even while s_installed still says installed.
+	if (!crashreporter::handlersArmed()) { return noReporter(AcknowledgeName); }
 	const CrashPaths paths = crashPaths();
 	if (!paths.valid) { return noReporter(AcknowledgeName); }
 	const QFileInfo report(wire(paths.report));
@@ -400,7 +406,10 @@ return remaining;
  */
 ControlResult handleDiscardReport()
 {
-	if (!crashreporter::isInstalled()) { return noReporter(DiscardName); }
+	// The kernel's predicate, not the flag (cluster new-p10-31-port, same gate
+	// as crash.disable): a replaced handler means the reporter is disarmed
+	// even while s_installed still says installed.
+	if (!crashreporter::handlersArmed()) { return noReporter(DiscardName); }
 	const CrashPaths paths = crashPaths();
 	if (!paths.valid) { return noReporter(DiscardName); }
 
