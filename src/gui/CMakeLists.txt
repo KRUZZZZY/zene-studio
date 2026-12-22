@@ -65,6 +65,7 @@ SET(LMMS_SRCS
 	gui/ControlCommandsShortcuts.cpp
 	# Q050-055.1 x Q050-202: the shortcuts.* registration table, split from the handlers above.
 	gui/ControlCommandsShortcutsRegister.cpp
+	gui/ShortcutFrontEnd.cpp
 	# 0.5.0 L13 stage 1: automation.editor_mode, the automation editor's edit modes.
 	gui/ControlCommandsAutomationMode.cpp
 	gui/ControlCommandsArrangerView.cpp

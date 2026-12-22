@@ -64,6 +64,8 @@ struct LMMS_EXPORT RenderJob
 	//! A render's export settings as in force when it was queued (RenderQueue::add): a preset applied while
 	//! it waits is the next job's, not this one's.
 	ControlExportPreset settings;
+	//! The options this render was queued with, over the preset's (render.queue_add; already checked against `format`).
+	QJsonObject options;
 	State state = State::Queued;
 	int exitCode = 0;
 	QString error;

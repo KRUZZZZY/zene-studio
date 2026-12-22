@@ -2188,6 +2188,10 @@ What is bounded, stated rather than implied:
 - **No motorised-fader return path is proved.** `controller.feedback` writes the value the project
   holds; whether a given device acts on it (moves a fader rather than lighting a ring) is a property of
   the device, and is unverified here.
+- **A mapped control's feedback has no output device on ALSA-sequencer, WinMM and CoreMIDI.** `controller.map` and MIDI
+  learn subscribe the control to every input, and to no output (`bindMidiController`, `src/core/MidiLearn.cpp`), and those
+  clients deliver only to subscribed outputs. The write is counted (`output_events_written`) and goes nowhere until the
+  control's MIDI port is given an output. Found 2026-12-21 with the test MIDI client; not fixed.
 - **Feedback writes are filtered by the port's output channel**, like every other out-event
   (`MidiPort::processOutEvent`). Enabling feedback points the output channel at the channel the control
   transmits on, which is what makes the write pass; a project that later sets a different output

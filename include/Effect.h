@@ -359,6 +359,22 @@ protected:
 
 	virtual void onEnabledChanged() {}
 
+public:
+	/*! Rune lane 3 (D16): a device that runs a file the user opens - an amplifier model. openableFileType() is that file's
+	 *  extension (lower case; empty for every other device) and loadFile() opens one. It is not the descriptor's
+	 *  supportedFileTypes: the browser reads those as "an instrument for this file". Kept after the other virtual functions:
+	 *  a plug-in module built before them still finds each of those in its place. */
+	struct OpenedFile
+	{
+		QString path;    //!< empty when none
+		QString state;   //!< "none", "loading", "loaded" or "failed" (the file could not be used)
+		QString status;  //!< the line the device's own window shows
+	};
+	virtual QString openableFileType() const { return {}; }
+	virtual OpenedFile openedFile() const { return {}; }
+
+protected:
+
 	/**
 	 * If auto-quit is enabled ("Keep effects running even without input" setting is disabled),
 	 * after "decay" ms of the output buffer remaining below the silence threshold, the effect is

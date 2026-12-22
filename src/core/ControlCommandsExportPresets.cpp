@@ -232,11 +232,13 @@ void registerExportPresetAdd(ControlRegistry& registry)
 		"bit_depth is one of 16, 24 or 32 and stereo_mode one of mono, stereo or jointstereo; "
 		"the optional format (wav, flac, ogg, mp3 - the formats this build renders) and channels "
 		"(stereo or surround) are stored with the preset and put back by the export dialog when "
-		"the preset is applied; a value nothing could honour is refused here rather than discovered by a failed render. An "
+		"the preset is applied; the optional bit_rate (kbit/s, for mp3 and ogg) and compression_level (FLAC, 0 fastest "
+		"to 8 smallest) are used by every render to a format that has them, and refused beside a format that does not; "
+		"a value nothing could honour is refused here rather than discovered by a failed render. An "
 		"existing preset of that name is refused unless \"overwrite\":true. Reversible through a "
 		"recorded action checkpoint that removes the document - or writes back the revision it "
 		"replaced.");
-	cmd.argsSchema = objectSchema({
+	QJsonObject properties{
 		{QStringLiteral("name"), stringProperty()},
 		{QStringLiteral("sample_rate"), integerProperty(44100, 192000)},
 		{QStringLiteral("bit_depth"), enumProperty({QStringLiteral("16"), QStringLiteral("24"),
@@ -246,8 +248,10 @@ void registerExportPresetAdd(ControlRegistry& registry)
 		{QStringLiteral("format"), enumProperty(controlRenderableFormats())},
 		{QStringLiteral("channels"), enumProperty(surroundexport::channelModeNames())},
 		{QStringLiteral("overwrite"), booleanProperty()},
-	}, {QStringLiteral("name"), QStringLiteral("sample_rate"), QStringLiteral("bit_depth"),
-		QStringLiteral("stereo_mode")});
+	};
+	controlAddEncoderProperties(&properties);
+	cmd.argsSchema = objectSchema(properties, {QStringLiteral("name"), QStringLiteral("sample_rate"),
+		QStringLiteral("bit_depth"), QStringLiteral("stereo_mode")});
 	cmd.resultSchema = objectSchema({
 		{QStringLiteral("name"), stringProperty()},
 		{QStringLiteral("path"), stringProperty()},
@@ -258,6 +262,8 @@ void registerExportPresetAdd(ControlRegistry& registry)
 		{QStringLiteral("stereo_mode"), stringProperty()},
 		{QStringLiteral("format"), stringProperty()},
 		{QStringLiteral("channels"), stringProperty()},
+		{QStringLiteral("bit_rate"), nullable(integerProperty())},
+		{QStringLiteral("compression_level"), nullable(integerProperty())},
 		{QStringLiteral("replaced"), booleanProperty()},
 		{QStringLiteral("dir"), stringProperty()},
 	});
@@ -282,6 +288,8 @@ void registerExportPresetAdd(ControlRegistry& registry)
 
 		preset.format = args.value(QStringLiteral("format")).toString();
 		preset.channels = args.value(QStringLiteral("channels")).toString();
+		preset.options.bitRate = args.value(QStringLiteral("bit_rate")).toInt(preset.options.bitRate);
+		preset.options.compressionLevel = args.value(QStringLiteral("compression_level")).toInt(preset.options.compressionLevel);
 
 		const QString invalid = controlExportPresetValidate(preset);
 		if (!invalid.isEmpty())
@@ -353,6 +361,8 @@ void registerExportPresetApply(ControlRegistry& registry)
 		{QStringLiteral("stereo_mode"), stringProperty()},
 		{QStringLiteral("format"), stringProperty()},
 		{QStringLiteral("channels"), stringProperty()},
+		{QStringLiteral("bit_rate"), nullable(integerProperty())},
+		{QStringLiteral("compression_level"), nullable(integerProperty())},
 	});
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) {
@@ -438,6 +448,8 @@ void registerExportPresetRemove(ControlRegistry& registry)
 		{QStringLiteral("stereo_mode"), stringProperty()},
 		{QStringLiteral("format"), stringProperty()},
 		{QStringLiteral("channels"), stringProperty()},
+		{QStringLiteral("bit_rate"), nullable(integerProperty())},
+		{QStringLiteral("compression_level"), nullable(integerProperty())},
 	});
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) {

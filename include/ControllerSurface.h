@@ -24,6 +24,8 @@
 #ifndef LMMS_CONTROLLER_SURFACE_H
 #define LMMS_CONTROLLER_SURFACE_H
 
+#include <functional>
+
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QString>
@@ -111,6 +113,8 @@ public:
 
 	//! Resolve a target name to a live AutomatableModel, or nullptr.
 	AutomatableModel* resolveTarget(const QString& targetName) const;
+	//! The first model of the project that is @a wanted: the song's own object tree, then every journalled model outside it.
+	static AutomatableModel* findModel(const std::function<bool(const AutomatableModel&)>& wanted);
 
 private:
 	ControllerSurface() = default;

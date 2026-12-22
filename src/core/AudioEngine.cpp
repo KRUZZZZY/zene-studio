@@ -77,6 +77,7 @@
 #include "MidiWinMM.h"
 #include "MidiApple.h"
 #include "MidiDummy.h"
+#include "MidiTest.h"
 #include "MidiClock.h"
 
 #include "BufferManager.h"
@@ -2100,56 +2101,34 @@ bool AudioEngine::isAudioDevNameValid(QString name)
 	return false;
 }
 
+QStringList AudioEngine::midiClientNames()
+{
+	QStringList names;
+#ifdef LMMS_HAVE_ALSA
+	names << MidiAlsaSeq::name() << MidiAlsaRaw::name();
+#endif
+#ifdef LMMS_HAVE_JACK
+	names << MidiJack::name();
+#endif
+#ifdef LMMS_HAVE_OSS
+	names << MidiOss::name();
+#endif
+#ifdef LMMS_HAVE_SNDIO
+	names << MidiSndio::name();
+#endif
+#ifdef LMMS_HAVE_WINMM
+	names << MidiWinMM::name();
+#endif
+#ifdef LMMS_BUILD_APPLE
+	names << MidiApple::name();
+#endif
+	names << MidiDummy::name();
+	return names;
+}
+
 bool AudioEngine::isMidiDevNameValid(QString name)
 {
-#ifdef LMMS_HAVE_ALSA
-	if (name == MidiAlsaSeq::name() || name == MidiAlsaRaw::name())
-	{
-		return true;
-	}
-#endif
-
-#ifdef LMMS_HAVE_JACK
-	if (name == MidiJack::name())
-	{
-		return true;
-	}
-#endif
-
-#ifdef LMMS_HAVE_OSS
-	if (name == MidiOss::name())
-	{
-		return true;
-	}
-#endif
-
-#ifdef LMMS_HAVE_SNDIO
-	if (name == MidiSndio::name())
-	{
-		return true;
-	}
-#endif
-
-#ifdef LMMS_HAVE_WINMM
-	if (name == MidiWinMM::name())
-	{
-		return true;
-	}
-#endif
-
-#ifdef LMMS_BUILD_APPLE
-    if (name == MidiApple::name())
-    {
-		return true;
-    }
-#endif
-
-    if (name == MidiDummy::name())
-    {
-		return true;
-    }
-
-	return false;
+	return midiClientNames().contains(name) || name == MidiTest::name();
 }
 
 AudioDevice * AudioEngine::tryAudioDevices()
@@ -2320,6 +2299,12 @@ MidiClient * AudioEngine::tryMidiClients()
 	if( !isMidiDevNameValid( client_name ) )
 	{
 		client_name = "";
+	}
+
+	if( client_name == MidiTest::name() )
+	{
+		m_midiClientName = client_name;
+		return new MidiTest;
 	}
 
 #ifdef LMMS_HAVE_ALSA

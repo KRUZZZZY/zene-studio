@@ -4317,3 +4317,22 @@ include/NamedModel.h
 src/core/ControlCommandsMeterScope.cpp
 src/core/ControlCommandsBrowserFavorites.cpp
 tests/control-rune-engine-lane3.py
+# 2026-12-21 (Rune engine lane 3, D9): a render's encoder and loop options (fork-NEW), and their test.
+include/ControlRenderOptions.h
+src/core/ControlRenderOptions.cpp
+tests/control-render-options.py
+# 2026-12-21 (Rune engine lane 3, D6-D8): the test MIDI client, MIDI learn and step entry in the engine (fork-NEW).
+include/MidiTest.h
+src/core/midi/MidiTest.cpp
+src/core/ControlCommandsMidiTest.cpp
+src/core/ControlCommandsMidiEntry.cpp
+tests/control-midi-test-client.py
+# 2026-12-21 (Rune engine lane 3, D16, D17, D19): video.frame and the test of the three reads (fork-NEW).
+src/core/ControlCommandsVideoFrame.cpp
+tests/control-rune-engine-previews.py
+# 2026-12-21 (Rune engine lane 3, D1): interface commands answered by a front end in another process (fork-NEW).
+include/ControlFrontEnd.h
+src/core/ControlFrontEnd.cpp
+src/core/ControlCommandsInterface.cpp
+src/gui/ShortcutFrontEnd.cpp
+tests/control-interface-delegation.py

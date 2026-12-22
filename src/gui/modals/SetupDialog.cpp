@@ -788,6 +788,8 @@ SetupDialog::SetupDialog(ConfigTab tab_to_open) :
 		midiDevName = Engine::audioEngine()->midiClientName();
 		ConfigManager::inst()->setValue("audioengine", "mididev", midiDevName);
 	}
+	// The test client (include/MidiTest.h) is running but not offered: show the dummy one rather than a page there is not.
+	if (!m_midiIfaceSetupWidgets.contains(midiDevName)) { midiDevName = MidiDummy::name(); }
 	m_midiInterfaces->setCurrentIndex(m_midiInterfaces->findText(midiDevName));
 	m_midiIfaceSetupWidgets[midiDevName]->show();
 

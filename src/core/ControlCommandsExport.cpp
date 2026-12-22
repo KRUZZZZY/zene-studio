@@ -26,6 +26,7 @@
 #include <QJsonObject>
 #include <QString>
 
+#include "ControlExportPresetSupport.h"
 #include "ControlRegistry.h"
 #include "ControlReversibility.h"
 #include "ControlVocabulary.h"
@@ -77,7 +78,33 @@ QJsonObject exportSettingsJson()
 	// `--loudness-report` flag - the second half of the audit's complaint about
 	// this feature. Read from the same process-wide holder the other two are.
 	result.insert(QStringLiteral("loudness_report"), ExportRenderSettings::loudnessReport());
+	// What the next mp3 / ogg / flac render is encoded with unless it names its own: the applied preset's, or the defaults.
+	const ControlRenderOptions options = ControlExportPresetSettings::effective().options;
+	result.insert(QStringLiteral("bit_rate"), options.bitRate != 0 ? options.bitRate : ControlRenderOptions::DefaultBitRate);
+	result.insert(QStringLiteral("compression_level"),
+		options.compressionLevel >= 0 ? options.compressionLevel : ControlRenderOptions::DefaultCompression);
+	QJsonObject encoder;
+	controlAddEncoderProperties(&encoder);
+	result.insert(QStringLiteral("bit_rate_choices"), encoder.value(QStringLiteral("bit_rate")).toObject().value(QStringLiteral("enum")));
+	result.insert(QStringLiteral("compression_level_max"), ControlRenderOptions::MaxCompression);
 	return result;
+}
+
+//! exportSettingsJson()'s declaration, for all four commands that answer it: a setter adds its own `previous`.
+QJsonObject exportSettingsProperties()
+{
+	return QJsonObject{
+		{QStringLiteral("dither"), booleanProperty()},
+		{QStringLiteral("dither_mode"), stringProperty()},
+		{QStringLiteral("dither_mode_choices"), arrayProperty()},
+		{QStringLiteral("src_quality"), stringProperty()},
+		{QStringLiteral("src_quality_choices"), arrayProperty()},
+		{QStringLiteral("loudness_report"), booleanProperty()},
+		{QStringLiteral("bit_rate"), integerProperty()},
+		{QStringLiteral("bit_rate_choices"), arrayProperty()},
+		{QStringLiteral("compression_level"), integerProperty()},
+		{QStringLiteral("compression_level_max"), integerProperty()},
+	};
 }
 
 void registerExportGetSettings(ControlRegistry& registry)
@@ -95,16 +122,11 @@ void registerExportGetSettings(ControlRegistry& registry)
 		"because it is a measurement, not a render choice. Read-only: no transaction is "
 		"recorded. There is no interface for the first two; drive them through export.set_* "
 		"(docs/KNOWN-LIMITATIONS.md). The loudness report has an interface - the export dialog's "
-		"checkbox - and export.set_loudness_report drives the same value from here.");
+		"checkbox - and export.set_loudness_report drives the same value from here. `bit_rate` and `compression_level` are "
+		"what the next mp3 or ogg, and flac, render is encoded with unless the render names its own: the applied preset's, or "
+		"the defaults; `bit_rate_choices` and `compression_level_max` are what a render accepts.");
 	cmd.argsSchema = objectSchema({});
-	cmd.resultSchema = objectSchema({
-		{QStringLiteral("dither"), booleanProperty()},
-		{QStringLiteral("dither_mode"), stringProperty()},
-		{QStringLiteral("dither_mode_choices"), arrayProperty()},
-		{QStringLiteral("src_quality"), stringProperty()},
-		{QStringLiteral("src_quality_choices"), arrayProperty()},
-		{QStringLiteral("loudness_report"), booleanProperty()},
-	});
+	cmd.resultSchema = objectSchema(exportSettingsProperties());
 	// A read of a process-wide value: it answers before an engine exists, which
 	// is when an agent most needs to know what the next render will do.
 	cmd.mutating = false;
@@ -136,16 +158,10 @@ void registerExportSetDither(ControlRegistry& registry)
 		{QStringLiteral("dither"), booleanProperty()},
 		{QStringLiteral("mode"), enumProperty(ditherModeNames())},
 	});
-	cmd.resultSchema = objectSchema({
-		{QStringLiteral("dither"), booleanProperty()},
-		{QStringLiteral("dither_mode"), stringProperty()},
-		{QStringLiteral("dither_mode_choices"), arrayProperty()},
-		{QStringLiteral("previous"), booleanProperty()},
-		{QStringLiteral("previous_mode"), stringProperty()},
-		{QStringLiteral("src_quality"), stringProperty()},
-		{QStringLiteral("src_quality_choices"), arrayProperty()},
-		{QStringLiteral("loudness_report"), booleanProperty()},
-	});
+	QJsonObject reply = exportSettingsProperties();
+	reply.insert(QStringLiteral("previous"), booleanProperty());
+	reply.insert(QStringLiteral("previous_mode"), stringProperty());
+	cmd.resultSchema = objectSchema(reply);
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) {
 		const DitherMode previous = ExportRenderSettings::ditherMode();
@@ -212,15 +228,9 @@ void registerExportSetSrcQuality(ControlRegistry& registry)
 	cmd.argsSchema = objectSchema({
 		{QStringLiteral("src_quality"), stringProperty()},
 	}, {QStringLiteral("src_quality")});
-	cmd.resultSchema = objectSchema({
-		{QStringLiteral("src_quality"), stringProperty()},
-		{QStringLiteral("previous"), stringProperty()},
-		{QStringLiteral("dither"), booleanProperty()},
-		{QStringLiteral("dither_mode"), stringProperty()},
-		{QStringLiteral("dither_mode_choices"), arrayProperty()},
-		{QStringLiteral("src_quality_choices"), arrayProperty()},
-		{QStringLiteral("loudness_report"), booleanProperty()},
-	});
+	QJsonObject reply = exportSettingsProperties();
+	reply.insert(QStringLiteral("previous"), stringProperty());
+	cmd.resultSchema = objectSchema(reply);
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) {
 		const QString requested = args.value(QStringLiteral("src_quality")).toString();
@@ -291,15 +301,9 @@ void registerExportSetLoudnessReport(ControlRegistry& registry)
 	cmd.argsSchema = objectSchema({
 		{QStringLiteral("enabled"), booleanProperty()},
 	}, {QStringLiteral("enabled")});
-	cmd.resultSchema = objectSchema({
-		{QStringLiteral("loudness_report"), booleanProperty()},
-		{QStringLiteral("previous"), booleanProperty()},
-		{QStringLiteral("dither"), booleanProperty()},
-		{QStringLiteral("dither_mode"), stringProperty()},
-		{QStringLiteral("dither_mode_choices"), arrayProperty()},
-		{QStringLiteral("src_quality"), stringProperty()},
-		{QStringLiteral("src_quality_choices"), arrayProperty()},
-	});
+	QJsonObject reply = exportSettingsProperties();
+	reply.insert(QStringLiteral("previous"), booleanProperty());
+	cmd.resultSchema = objectSchema(reply);
 	cmd.mutating = true;
 	cmd.handler = [](const QJsonObject& args) {
 		const bool previous = ExportRenderSettings::loudnessReport();

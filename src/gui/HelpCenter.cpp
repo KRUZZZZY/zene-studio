@@ -313,26 +313,39 @@ QJsonArray GuidedTour::tours()
 	return out;
 }
 
-GuidedTour* GuidedTour::start(const QString& name, QWidget* window, QString* error)
+QJsonObject GuidedTour::tour(const QString& name, QString* error)
 {
 	QFile in(QDir(dataPath(QStringLiteral("tours"))).filePath(name + QStringLiteral(".json")));
-	const bool found = isTourName(name) && in.open(QIODevice::ReadOnly);
-	const QJsonArray steps = found ? usableTour(in).value(QStringLiteral("steps")).toArray() : QJsonArray();
-	if (steps.isEmpty() || window == nullptr)
+	if (!isTourName(name) || !in.open(QIODevice::ReadOnly))
 	{
-		*error = window == nullptr ? tr("there is no window to show a tour in")
-			: found ? tr("the tour '%1' is not usable: its file is empty, not valid JSON, or has a step with no title or text").arg(name)
-			: tr("there is no tour '%1'").arg(name);
+		*error = tr("there is no tour '%1'").arg(name);
+		return {};
+	}
+	const QJsonObject tour = usableTour(in);
+	if (tour.isEmpty())
+	{
+		*error = tr("the tour '%1' is not usable: its file is empty, not valid JSON, or has a step with no title or text").arg(name);
+	}
+	return tour;
+}
+
+GuidedTour* GuidedTour::start(const QString& name, QWidget* window, QString* error)
+{
+	if (window == nullptr)
+	{
+		*error = tr("there is no window to show a tour in");
 		return nullptr;
 	}
+	const QJsonArray steps = tour(name, error).value(QStringLiteral("steps")).toArray();
+	if (steps.isEmpty()) { return nullptr; }
 	for (auto* old : window->findChildren<GuidedTour*>())
 	{
 		old->hide();  // gone from the screen now, deleted once control returns to the event loop
 		old->deleteLater();
 	}
-	auto* tour = new GuidedTour(steps, window);
-	tour->showStep(0);
-	return tour;
+	auto* started = new GuidedTour(steps, window);
+	started->showStep(0);
+	return started;
 }
 
 GuidedTour::GuidedTour(const QJsonArray& steps, QWidget* window) :

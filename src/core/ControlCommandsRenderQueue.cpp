@@ -71,7 +71,7 @@ QJsonObject jobJson(const RenderJob& job)
 {
 	QJsonArray targetIds;
 	for (const int id : job.targetIds) { targetIds.append(id); }
-	return {{QStringLiteral("job"), job.id}, {QStringLiteral("task"), QStringLiteral("render-%1").arg(job.id)}, {QStringLiteral("kind"), RenderQueue::kindName(job.kind)},
+	QJsonObject row{{QStringLiteral("job"), job.id}, {QStringLiteral("task"), QStringLiteral("render-%1").arg(job.id)}, {QStringLiteral("kind"), RenderQueue::kindName(job.kind)},
 		{QStringLiteral("state"), RenderQueue::stateName(job.state)}, {QStringLiteral("source"), job.source}, {QStringLiteral("out"), job.out},
 		{QStringLiteral("operation"), job.operation}, {QStringLiteral("target_ids"), targetIds},
 		{QStringLiteral("phase"), job.phase}, {QStringLiteral("progress"), job.progress},
@@ -79,6 +79,21 @@ QJsonObject jobJson(const RenderJob& job)
 		{QStringLiteral("queued_ms"), static_cast<double>(job.queuedMs)}, {QStringLiteral("started_ms"), static_cast<double>(job.startedMs)},
 		{QStringLiteral("finished_ms"), static_cast<double>(job.finishedMs)},
 		{QStringLiteral("report"), job.report}};
+	if (job.kind == RenderJob::Kind::Render)
+	{
+		controlInsertEncoderJson(&row, job.settings.options, job.format);
+		row.insert(QStringLiteral("loop_repeats"), job.settings.options.loopRepeats);
+		row.insert(QStringLiteral("as_loop"), job.settings.options.asLoop);
+	}
+	return row;
+}
+
+//! The arguments of render.queue_add that only a project render has.
+const QStringList& renderOptionKeys()
+{
+	static const QStringList keys{QStringLiteral("bit_rate"), QStringLiteral("compression_level"), QStringLiteral("loop_repeats"),
+		QStringLiteral("as_loop")};
+	return keys;
 }
 
 //! The project a render job reads: 'project' (absolute, existing) or a snapshot of the session now.
@@ -131,23 +146,37 @@ ControlResult queued(const RenderJob& job, bool start)
 	return ControlResult::success(jobJson(*queue().job(id)));
 }
 
+//! The range a render job covers, or why it is none: refused here, not by the render child after the queue took it.
+QString readRange(const QJsonObject& args, RenderJob* job)
+{
+	const bool hasStart = args.contains(QStringLiteral("start_ticks"));
+	if (hasStart != args.contains(QStringLiteral("end_ticks"))) { return QStringLiteral("a range needs both start_ticks and end_ticks"); }
+	if (!hasStart) { return QString(); }
+	job->rangeBegin = args.value(QStringLiteral("start_ticks")).toInt();
+	job->rangeEnd = args.value(QStringLiteral("end_ticks")).toInt();
+	return job->rangeEnd > job->rangeBegin ? QString() : QStringLiteral("end_ticks must be after start_ticks");
+}
+
+//! The encoder and loop options a render job is queued with, or why its format cannot have them.
+QString readOptions(const QJsonObject& args, RenderJob* job)
+{
+	for (const QString& key : renderOptionKeys())
+	{
+		if (args.contains(key)) { job->options.insert(key, args.value(key)); }
+	}
+	ControlRenderOptions options;
+	return controlReadRenderOptions(job->options, job->format, &options);
+}
+
 ControlResult queueSessionRender(const QJsonObject& args)
 {
 	RenderJob job;
 	job.out = args.value(QStringLiteral("out")).toString();
 	job.format = args.value(QStringLiteral("format")).toString(QStringLiteral("wav"));
 	if (!QFileInfo(job.out).isAbsolute()) { return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("'out' must be absolute")); }
-	const bool hasStart = args.contains(QStringLiteral("start_ticks"));
-	if (hasStart != args.contains(QStringLiteral("end_ticks")))
-	{
-		return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("a range needs both start_ticks and end_ticks"));
-	}
-	job.rangeBegin = hasStart ? args.value(QStringLiteral("start_ticks")).toInt() : -1;
-	job.rangeEnd = hasStart ? args.value(QStringLiteral("end_ticks")).toInt() : -1;
-	if (hasStart && job.rangeEnd <= job.rangeBegin)  // refused here, not by the render child after the queue took it
-	{
-		return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("end_ticks must be after start_ticks"));
-	}
+	QString refused = readRange(args, &job);
+	if (refused.isEmpty()) { refused = readOptions(args, &job); }
+	if (!refused.isEmpty()) { return ControlResult::failure(ControlErrorKind::InvalidArgs, refused); }
 	ControlResult error;
 	if (!renderSource(args, &job, &error)) { return error; }
 	return queued(job, args.value(QStringLiteral("start")).toBool(true));
@@ -155,6 +184,13 @@ ControlResult queueSessionRender(const QJsonObject& args)
 
 ControlResult queueTrackBounceOutput(const QJsonObject& args)
 {
+	const bool hasOptions = std::any_of(renderOptionKeys().begin(), renderOptionKeys().end(),
+		[&args](const QString& key) { return args.contains(key); });
+	if (hasOptions)
+	{
+		return ControlResult::failure(ControlErrorKind::InvalidArgs, QStringLiteral("a track output bounce is a WAV of the track: %1 are "
+			"for a project render").arg(renderOptionKeys().join(QStringLiteral(", "))));
+	}
 	if (args.value(QStringLiteral("track")).toString().isEmpty()
 		|| !QFileInfo(args.value(QStringLiteral("out")).toString()).isAbsolute()
 		|| args.value(QStringLiteral("format")).toString(QStringLiteral("wav")) != QLatin1String("wav")
@@ -406,16 +442,19 @@ void add(ControlRegistry& registry, const char* id, const QString& description, 
 void registerRenderQueueCommands(ControlRegistry& registry)
 {
 	const QJsonObject formats = enumProperty(controlRenderableFormats());
+	QJsonObject queueProperties{
+		{QStringLiteral("out"), stringProperty()}, {QStringLiteral("format"), formats}, {QStringLiteral("project"), stringProperty()},
+		{QStringLiteral("start_ticks"), tickProperty()}, {QStringLiteral("end_ticks"), tickProperty()}, {QStringLiteral("start"), booleanProperty()},
+		{QStringLiteral("operation"), enumProperty({QStringLiteral("bounce")})}, {QStringLiteral("track"), stringProperty()},
+		{QStringLiteral("loop_repeats"), controlLoopRepeatsProperty()}, {QStringLiteral("as_loop"), booleanProperty()}};
+	controlAddEncoderProperties(&queueProperties);
 	add(registry, "render.queue_add", QStringLiteral("Queue a render to 'out' (absolute) as 'format': of the session as it is NOW "
 		"(a snapshot is taken, so later edits do not change it), another project file ('project'), or one track as an output-only "
 		"bounce ('operation':'bounce' with 'track'). Project renders may cover one range ('start_ticks' and 'end_ticks' together) "
-		"with the export settings in force. Jobs run one after another in a child "
+		"with the export settings in force; 'bit_rate', 'compression_level', 'loop_repeats' and 'as_loop' are render.render's. Jobs run one after another in a child "
 		"process without holding this surface ('start' false queues it without starting the queue now - it runs when the queue next runs); render.queue_list follows them and each ends "
 		"with a report (bytes, sha256, time, loudness)."),
-		{{QStringLiteral("out"), stringProperty()}, {QStringLiteral("format"), formats}, {QStringLiteral("project"), stringProperty()},
-			{QStringLiteral("start_ticks"), tickProperty()}, {QStringLiteral("end_ticks"), tickProperty()}, {QStringLiteral("start"), booleanProperty()},
-			{QStringLiteral("operation"), enumProperty({QStringLiteral("bounce")})}, {QStringLiteral("track"), stringProperty()}},
-		{QStringLiteral("out")}, queueAdd);
+		queueProperties, {QStringLiteral("out")}, queueAdd);
 	add(registry, "render.convert", QStringLiteral("Batch conversion: queue every audio file of 'files' (absolute) to be written "
 		"into 'out_dir' as 'format' (wav or flac), at 'sample_rate' (left out: the file's own) and 'bit_depth' (16, 24 - the "
 		"default - or 32 float, wav only). Runs in the render queue, off the control thread, each with its report."),

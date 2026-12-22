@@ -24,6 +24,8 @@
 
 #include "MidiLearn.h"
 
+#include <utility>
+
 #include <QCoreApplication>
 #include <QThread>
 
@@ -99,6 +101,7 @@ bool MidiLearn::onGuiThread()
 
 void MidiLearn::setEnabled(bool enabled)
 {
+	m_binder = nullptr;
 	// GUI thread. Every change takes a new generation, so a control-change the MIDI thread
 	// read under the previous state cannot be published after this change.
 	// Any change also discards a request the MIDI thread has claimed but the GUI has not applied yet:
@@ -135,6 +138,15 @@ void MidiLearn::setFocusTarget(AutomatableModel* model)
 	std::uint64_t state = m_slot.load(std::memory_order_acquire);
 	while (!m_slot.compare_exchange_weak(state, (state & ~kPending) + kGenerationUnit, std::memory_order_acq_rel,
 		std::memory_order_acquire)) {}
+}
+
+
+
+void MidiLearn::learnFor(AutomatableModel* target, std::function<void(int, int)> binder)
+{
+	setFocusTarget(target);
+	setEnabled(true);
+	m_binder = std::move(binder);
 }
 
 
@@ -317,7 +329,17 @@ bool MidiLearn::bindFocusedControl(int channel, int controllerNum)
 	AutomatableModel* target = m_focusTarget;
 	if (target == nullptr)
 	{
+		m_binder = nullptr;
 		return false;
+	}
+	if (m_binder != nullptr)
+	{
+		const std::function<void(int, int)> binder = std::move(m_binder);
+		setFocusTarget(nullptr);
+		setEnabled(false);
+		binder(channel, controllerNum);
+		m_bindingCount.fetch_add(1, std::memory_order_relaxed);
+		return true;
 	}
 
 	Song* song = Engine::getSong();

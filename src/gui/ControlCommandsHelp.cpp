@@ -90,6 +90,28 @@ ControlResult help(const QJsonObject& args)
 
 ControlResult tours(const QJsonObject&) { return ControlResult::success({{QStringLiteral("tours"), gui::GuidedTour::tours()}}); }
 
+//! Rune lane 3 (D17): a tour's steps, for a front end that shows them itself.
+ControlResult tourSteps(const QJsonObject& args)
+{
+	const QString name = args.value(QStringLiteral("name")).toString();
+	QString error;
+	const QJsonObject tour = gui::GuidedTour::tour(name, &error);
+	if (tour.isEmpty()) { return ControlResult::failure(ControlErrorKind::NotFound, error); }
+	QJsonArray steps;
+	for (const QJsonValue& value : tour.value(QStringLiteral("steps")).toArray())
+	{
+		const QJsonObject step = value.toObject();
+		QJsonObject row;
+		for (const char* field : {"title", "text", "target", "panel"})  // each a string in every step, empty when the file has none
+		{
+			row.insert(QLatin1String(field), step.value(QLatin1String(field)).toString());
+		}
+		steps.append(row);
+	}
+	return ControlResult::success({{QStringLiteral("name"), name}, {QStringLiteral("title"), tour.value(QStringLiteral("title")).toString()},
+		{QStringLiteral("steps"), steps}, {QStringLiteral("count"), steps.size()}});
+}
+
 ControlResult tour(const QJsonObject& args)
 {
 	QString error;
@@ -163,6 +185,10 @@ void registerHelpCommands(ControlRegistry& registry)
 			{QStringLiteral("query"), stringProperty()}}), false, true, help);
 	add(registry, "app.tours", QStringLiteral("The guided tours there are: each one's name, title and step count."),
 		objectSchema({}), false, false, tours);
+	add(registry, "app.tour_get", QStringLiteral("One guided tour ('name', as app.tours lists it) for a front end that shows it "
+		"itself: each step's 'title' and 'text', the 'target' it points at (a control's id; empty for none) and the 'panel' to show "
+		"first. Reads only; app.tour plays it in the interface."),
+		objectSchema({{QStringLiteral("name"), stringProperty()}}, {QStringLiteral("name")}), false, false, tourSteps);
 	add(registry, "app.tour", QStringLiteral("Start a guided tour ('name', as app.tours lists it): each step points at a part of the "
 		"window - showing its panel first when it is hidden - with Back, Next and Close. Interface state."),
 		objectSchema({{QStringLiteral("name"), stringProperty()}}, {QStringLiteral("name")}), false, true, tour);

@@ -65,6 +65,8 @@ QString bitDepthKey() { return QStringLiteral("bit_depth"); }
 QString stereoModeKey() { return QStringLiteral("stereo_mode"); }
 QString formatKey() { return QStringLiteral("format"); }
 QString channelsKey() { return QStringLiteral("channels"); }
+QString bitRateKey() { return QStringLiteral("bit_rate"); }
+QString compressionKey() { return QStringLiteral("compression_level"); }
 
 ControlResult invalidArgs(const QString& message)
 {
@@ -89,6 +91,22 @@ bool requiredField(const QJsonObject& document, const QString& key, QJsonValue* 
 	return true;
 }
 
+//! The encoder's two optional numbers (documents written before they joined the preset carry neither).
+bool readEncoderFields(const QJsonObject& document, const QString& path, ControlExportPreset* preset, ControlResult* error)
+{
+	for (const QString& key : {bitRateKey(), compressionKey()})
+	{
+		if (!document.contains(key) || document.value(key).isNull()) { continue; }
+		if (!document.value(key).isDouble())
+		{
+			*error = invalidArgs(QStringLiteral("%1: \"%2\" is not a number").arg(path, key));
+			return false;
+		}
+		(key == bitRateKey() ? preset->options.bitRate : preset->options.compressionLevel) = document.value(key).toInt();
+	}
+	return true;
+}
+
 //! The two optional fields (file format, channel mode): documents written before they joined
 //! the preset carry neither and read back as "not stated"; one that is present must be text.
 //! Then the whole record is validated.
@@ -105,6 +123,7 @@ bool readOptionalFieldsAndValidate(const QJsonObject& document, const QString& p
 		}
 		(key == formatKey() ? preset->format : preset->channels) = document.value(key).toString();
 	}
+	if (!readEncoderFields(document, path, preset, error)) { return false; }
 	const QString invalid = controlExportPresetValidate(*preset);
 	if (!invalid.isEmpty())
 	{
@@ -242,7 +261,7 @@ QString controlExportPresetValidate(const ControlExportPreset& preset)
 		return QStringLiteral("channels '%1' is not one of %2").arg(preset.channels,
 			surroundexport::channelModeNames().join(QStringLiteral(", ")));
 	}
-	return QString();
+	return controlEncoderRefusal(preset.options, preset.format);
 }
 
 QByteArray controlExportPresetDocument(const ControlExportPreset& preset)
@@ -259,6 +278,8 @@ QByteArray controlExportPresetDocument(const ControlExportPreset& preset)
 	// The two Q050-009 round 4 fields are written only when the preset states them.
 	if (!preset.format.isEmpty()) { document.insert(formatKey(), preset.format); }
 	if (!preset.channels.isEmpty()) { document.insert(channelsKey(), preset.channels); }
+	if (preset.options.bitRate != 0) { document.insert(bitRateKey(), preset.options.bitRate); }
+	if (preset.options.compressionLevel >= 0) { document.insert(compressionKey(), preset.options.compressionLevel); }
 	return QJsonDocument(document).toJson(QJsonDocument::Indented);
 }
 
@@ -345,6 +366,9 @@ QJsonObject controlExportPresetJson(const ControlExportPreset& preset, bool deta
 	// "" when the preset does not state a file format / channel mode.
 	out.insert(QStringLiteral("format"), preset.format);
 	out.insert(QStringLiteral("channels"), preset.channels);
+	// null when the preset does not state one: the render path's own default is used.
+	out.insert(bitRateKey(), preset.options.bitRate != 0 ? QJsonValue(preset.options.bitRate) : QJsonValue());
+	out.insert(compressionKey(), preset.options.compressionLevel >= 0 ? QJsonValue(preset.options.compressionLevel) : QJsonValue());
 	if (detailed)
 	{
 		const QFileInfo info(preset.path);
@@ -381,6 +405,7 @@ QStringList controlExportPresetRenderArgs(const ControlExportPreset& settings)
 		const char* mode = settings.stereoMode == OutputSettings::StereoMode::Mono ? "m" : "s";
 		args << QStringLiteral("-m") << QString::fromLatin1(mode);
 	}
+	args += controlRenderOptionArguments(settings.options);
 	return args;
 }
 

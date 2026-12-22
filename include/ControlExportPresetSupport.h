@@ -62,6 +62,7 @@
 #include <QStringList>
 
 #include "ControlDeviceSupport.h" // ControlResult, controlSafePresetName
+#include "ControlRenderOptions.h"
 #include "LmmsTypes.h"
 #include "OutputSettings.h"
 #include "lmms_export.h"
@@ -86,6 +87,9 @@ struct ControlExportPreset
 	//! out): applying it then leaves the dialog's own choice alone.
 	QString format;
 	QString channels;
+	//! The encoder's bit rate and compression level, stored when stated. The loop fields are one render's own and are
+	//! never stored.
+	ControlRenderOptions options;
 };
 
 //! The store's directory (trailing slash included) and its file suffix. Named

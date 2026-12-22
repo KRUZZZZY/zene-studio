@@ -8687,6 +8687,35 @@ if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
 		TIMEOUT 900
 	)
+	# Rune engine lane 3 (2026-12-21, D6-D8): MIDI learn, feedback, step entry and a control surface on the test MIDI
+	# client (include/MidiTest.h): in the process, no device, no port of the machine, no sound.
+	add_test(NAME ControlMidiTestClient
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/control-midi-test-client.py
+			$<TARGET_FILE:zene>)
+	set_tests_properties(ControlMidiTestClient PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+		TIMEOUT 600
+	)
+	# Rune engine lane 3 (2026-12-21, D16, D17, D19): an amplifier model on a slot, a tour's steps, one video frame.
+	add_test(NAME ControlRuneEnginePreviews
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/control-rune-engine-previews.py
+			$<TARGET_FILE:zene>)
+	set_tests_properties(ControlRuneEnginePreviews PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+		TIMEOUT 600
+	)
+	# Rune engine lane 3 (2026-12-21, D9): bit rate, FLAC compression, loop repeats and as_loop of the render commands,
+	# read from the files the render child writes (an MP3's frame header, a FLAC's stream info, a WAV's length).
+	add_test(NAME ControlRenderOptions
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/control-render-options.py
+			$<TARGET_FILE:zene>)
+	set_tests_properties(ControlRenderOptions PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+		TIMEOUT 900
+	)
 	# 0.5.0 L12 (Q050-009 / feature row 90): the batch section export (render.sections) one
 	# bounded file per named section, named after the section and rendered to its own ticks; and a
 	# stem export (render.stems) whose files carry the rate and bit depth of the applied render
@@ -9941,6 +9970,15 @@ endif()
 # above) cannot hold an add_test() call.
 # AF_UNIX clients: registered where the control suite is (see CONTROL_SUITE_AVAILABLE).
 if(PYTHON3_EXECUTABLE AND CONTROL_SUITE_AVAILABLE)
+	# Rune engine lane 3 (2026-12-21, D1): a front end in another process answers the interface commands of zene --engine.
+	add_test(NAME ControlInterfaceDelegation
+		COMMAND ${PYTHON3_EXECUTABLE}
+			${CMAKE_CURRENT_SOURCE_DIR}/control-interface-delegation.py
+			$<TARGET_FILE:zene>)
+	set_tests_properties(ControlInterfaceDelegation PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+		TIMEOUT 300
+	)
 	# Q050-334.1: ordered, bounded project-change events over a real socket (includes one idle-timeout wait).
 	add_test(NAME ControlProjectEvents
 		COMMAND ${PYTHON3_EXECUTABLE}

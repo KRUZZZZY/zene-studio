@@ -274,6 +274,8 @@ QString parseRenderArgs(const QJsonObject& args, QString* out, QString* formatNa
 	// its own command line, so an apply changes the render's OPTIONS rather than
 	// its renderer.
 	*settings = ControlExportPresetSettings::effective();
+	const QString refusedOption = controlReadRenderOptions(args, *formatName, &settings->options);
+	if (!refusedOption.isEmpty()) { return refusedOption; }
 	return parseRenderChannels(args, *format, channels);
 }
 
@@ -489,6 +491,9 @@ ControlResult renderSessionResult(const RenderReply& reply, const control::CliRe
 		QString::fromLatin1(controlExportPresetStereoModeName(settings.stereoMode)));
 	result.insert(QStringLiteral("applied_preset"),
 		ControlExportPresetSettings::activeName());
+	controlInsertEncoderJson(&result, settings.options, formatName);
+	result.insert(QStringLiteral("loop_repeats"), settings.options.loopRepeats);
+	result.insert(QStringLiteral("as_loop"), settings.options.asLoop);
 	result.insert(QStringLiteral("bytes"), static_cast<qint64>(info.size()));
 	insertRenderChannels(result, channels);
 	const bool wave = format == ProjectRenderer::ExportFileFormat::Wave;
@@ -524,10 +529,13 @@ void registerRenderRender(ControlRegistry& registry)
 	cmd.description = QStringLiteral("Render the current session to a file and return its hash "
 		"(headless). Whole project by default; pass start_ticks and end_ticks TOGETHER to render "
 		"only that span of the song (a selection), in which case the span is rendered exactly - "
-		"no tail bar and no loop repetition - and the reply reports the range and the frame "
+		"no tail bar, and once unless `loop_repeats` says otherwise - and the reply reports the range and the frame "
 		"count. The render is started with the export settings in force: the preset applied "
 		"through export.preset_apply (sample rate, bit depth, stereo mode), or the render path's "
-		"own defaults when none is applied. `channels`: 'stereo' (the default; a surround master is "
+		"own defaults when none is applied. `bit_rate` (kbit/s, mp3 and ogg), `compression_level` (flac, 0 fastest to 8 smallest) "
+		"set the encoder for this render, over the preset's; one the format has no use for is refused. `loop_repeats` plays "
+		"the song's loop section, or the range given, that many times; `as_loop` leaves out the bar after the end that a "
+		"whole-song render keeps for the tail. `channels`: 'stereo' (the default; a surround master is "
 		"folded with the ITU-R BS.775 downmix) or 'surround' - one WAV channel per speaker of the "
 		"surround master (6 for 5.1, 8 for 7.1, WAVE_FORMAT_EXTENSIBLE with its channel mask), refused "
 		"on a stereo master, for a format other than wav, and with the loudness report on; the reply's "
@@ -537,8 +545,9 @@ void registerRenderRender(ControlRegistry& registry)
 		"Runs in a CHILD process. The reply is sent when the child ends; OTHER connections are "
 		"answered while it runs (the connection that sent it gets nothing else first), and the render is "
 		"listed, with a cancel, in task.list and app.tasks (docs/RENDER-CHILD-WAIT.md).");
-	cmd.argsSchema = objectSchema(
-		{{QStringLiteral("out"), stringProperty()},
+	QJsonObject properties{{QStringLiteral("out"), stringProperty()},
+			{QStringLiteral("loop_repeats"), controlLoopRepeatsProperty()},
+			{QStringLiteral("as_loop"), booleanProperty()},
 			{QStringLiteral("format"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
 				// BUILT-CAPABILITY list, not the format vocabulary: a build
 				// without LAME/libvorbis must not advertise mp3/ogg
@@ -547,8 +556,9 @@ void registerRenderRender(ControlRegistry& registry)
 			{QStringLiteral("start_ticks"), tickProperty()},
 			{QStringLiteral("end_ticks"), tickProperty()},
 			{QStringLiteral("channels"), QJsonObject{{QStringLiteral("type"), QStringLiteral("string")},
-				{QStringLiteral("enum"), QJsonArray::fromStringList(surroundexport::channelModeNames())}}}},
-		{QStringLiteral("out")});
+				{QStringLiteral("enum"), QJsonArray::fromStringList(surroundexport::channelModeNames())}}}};
+	controlAddEncoderProperties(&properties);
+	cmd.argsSchema = objectSchema(properties, {QStringLiteral("out")});
 	cmd.resultSchema = objectSchema({
 		{QStringLiteral("path"), stringProperty()},
 		{QStringLiteral("frames"), QJsonObject{{QStringLiteral("type"), QStringLiteral("integer")}}},
@@ -557,6 +567,10 @@ void registerRenderRender(ControlRegistry& registry)
 		{QStringLiteral("bit_depth"), stringProperty()},
 		{QStringLiteral("stereo_mode"), stringProperty()},
 		{QStringLiteral("applied_preset"), stringProperty()},
+		{QStringLiteral("bit_rate"), nullable(integerProperty())},
+		{QStringLiteral("compression_level"), nullable(integerProperty())},
+		{QStringLiteral("loop_repeats"), integerProperty()},
+		{QStringLiteral("as_loop"), booleanProperty()},
 		{QStringLiteral("range"), nullable(objectProperty())},
 		{QStringLiteral("bytes"), numberProperty()},
 		{QStringLiteral("format"), stringProperty()},

@@ -333,6 +333,7 @@ include/ControlDeviceSupport.h
 include/ControlEdit.h
 include/ControlEventHub.h
 include/ControlExportPresetSupport.h
+include/ControlFrontEnd.h
 include/ControlGrooveSupport.h
 include/ControlHardwareIoSupport.h
 include/ControlInstrumentCommands.h
@@ -353,6 +354,7 @@ include/ControlRecordingSupport.h
 include/ControlRegistry.h
 include/ControlRegistryGroups.h
 include/ControlRenderJob.h
+include/ControlRenderOptions.h
 include/ControlRenderStaging.h
 include/ControlResultCheck.h
 include/ControlReversibility.h
@@ -624,6 +626,7 @@ include/MidiSndio.h
 include/MidiSurfaceInput.h
 include/MidiTakeCapture.h
 include/MidiTakeRecorder.h
+include/MidiTest.h
 include/MidiWinMM.h
 include/MidiWinMMOutRouting.h
 include/MidiWinMMOutput.h
@@ -1769,6 +1772,7 @@ src/core/ControlCommandsImportTracks.cpp
 src/core/ControlCommandsInputMeters.cpp
 src/core/ControlCommandsInputTransform.cpp
 src/core/ControlCommandsInterchange.cpp
+src/core/ControlCommandsInterface.cpp
 src/core/ControlCommandsKeyNames.cpp
 src/core/ControlCommandsLaunchBindings.cpp
 src/core/ControlCommandsLibraryClips.cpp
@@ -1786,10 +1790,12 @@ src/core/ControlCommandsMeterFile.cpp
 src/core/ControlCommandsMeterScope.cpp
 src/core/ControlCommandsMeterSpeech.cpp
 src/core/ControlCommandsMidi.cpp
+src/core/ControlCommandsMidiEntry.cpp
 src/core/ControlCommandsMidiReconnect.cpp
 src/core/ControlCommandsMidiReconnectEdit.cpp
 src/core/ControlCommandsMidiReconnectShared.h
 src/core/ControlCommandsMidiTakes.cpp
+src/core/ControlCommandsMidiTest.cpp
 src/core/ControlCommandsMixer.cpp
 src/core/ControlCommandsMixerListen.cpp
 src/core/ControlCommandsMixerMasking.cpp
@@ -1956,6 +1962,7 @@ src/core/ControlCommandsVcaMix.cpp
 src/core/ControlCommandsVcaNest.cpp
 src/core/ControlCommandsVcaShared.h
 src/core/ControlCommandsVideo.cpp
+src/core/ControlCommandsVideoFrame.cpp
 src/core/ControlCommandsVideoRender.cpp
 src/core/ControlCommandsW3Engine.cpp
 src/core/ControlCommandsWarp.cpp
@@ -1981,6 +1988,7 @@ src/core/ControlDeviceVst3.cpp
 src/core/ControlEditSupport.cpp
 src/core/ControlEventHub.cpp
 src/core/ControlExportPresetSupport.cpp
+src/core/ControlFrontEnd.cpp
 src/core/ControlGrooveSupport.cpp
 src/core/ControlHardwareIoSupport.cpp
 src/core/ControlInterfaceRequirement.cpp
@@ -2002,6 +2010,7 @@ src/core/ControlRegistryRecords.cpp
 src/core/ControlRegistryRegistrations.cpp
 src/core/ControlRegistryShutdown.cpp
 src/core/ControlRenderJob.cpp
+src/core/ControlRenderOptions.cpp
 src/core/ControlRenderStaging.cpp
 src/core/ControlReversibility.cpp
 src/core/ControlReversibilityTable.cpp
@@ -2451,6 +2460,7 @@ src/core/midi/MidiOss.cpp
 src/core/midi/MidiPort.cpp
 src/core/midi/MidiReconnect.cpp
 src/core/midi/MidiSndio.cpp
+src/core/midi/MidiTest.cpp
 src/core/midi/MidiWinMM.cpp
 src/core/midi/MpeExpression.cpp
 src/core/midi/MpeStreamSnapshot.cpp
@@ -2629,6 +2639,7 @@ src/gui/SessionGridView.cpp
 src/gui/SessionSyncAction.cpp
 src/gui/SessionTransportBar.cpp
 src/gui/SessionTuningMenu.cpp
+src/gui/ShortcutFrontEnd.cpp
 src/gui/ShortcutMap.cpp
 src/gui/ShortcutPresets.cpp
 src/gui/ShortcutsPage.cpp

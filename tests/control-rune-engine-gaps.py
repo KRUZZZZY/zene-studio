@@ -482,7 +482,7 @@ CHECKS = [
     ("undo-history-enum", check_undo_history_enum),
 ]
 
-SERVE_REFUSED = ("window.get_state", "window.undo_history", "window.command_palette", "shortcuts.list", "app.about",
+SERVE_REFUSED = ("window.get_state", "window.undo_history", "window.command_palette", "app.about",
                  "window.fullscreen", "task.show")
 INTERFACE_REFUSALS = (r'noInterface\(QStringLiteral\("([a-z_.]+)"\)', r'noArranger\(QStringLiteral\("([a-z_.]+)"\)',
                       r"command '([a-z_.]+)' requires an interface")

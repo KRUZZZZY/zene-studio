@@ -450,13 +450,15 @@ void registerMidiDeviceList(ControlRegistry& registry)
 	cmd.description = QStringLiteral("The MIDI client that is running, the client the config "
 		"file selects, and every readable/writable port it exposes. With no MIDI backend open "
 		"the client is the dummy one and both port lists are empty, which is reported as such "
-		"rather than as an error.");
+		"rather than as an error. `clients` are the ones this build can run: what settings.set takes for "
+		"audioengine/mididev, read at the next start.");
 	cmd.argsSchema = objectSchema({});
 	cmd.resultSchema = objectSchema({
 		{QStringLiteral("client"), stringProperty()},
 		{QStringLiteral("configured"), stringProperty()},
 		{QStringLiteral("readable"), QJsonObject{{QStringLiteral("type"), QStringLiteral("array")}}},
 		{QStringLiteral("writable"), QJsonObject{{QStringLiteral("type"), QStringLiteral("array")}}},
+		{QStringLiteral("clients"), QJsonObject{{QStringLiteral("type"), QStringLiteral("array")}}},
 		{QStringLiteral("count"), integerProperty()},
 	});
 	cmd.handler = [](const QJsonObject&) {
@@ -476,6 +478,7 @@ void registerMidiDeviceList(ControlRegistry& registry)
 		}
 		result.insert(QStringLiteral("readable"), readable);
 		result.insert(QStringLiteral("writable"), writable);
+		result.insert(QStringLiteral("clients"), QJsonArray::fromStringList(AudioEngine::midiClientNames()));
 		result.insert(QStringLiteral("count"), readable.size() + writable.size());
 		return ControlResult::success(result);
 	};

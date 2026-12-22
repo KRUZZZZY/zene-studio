@@ -483,6 +483,13 @@ QJsonObject controlEffectJson(Effect* effect, int index)
 	out.insert(QStringLiteral("wet"), static_cast<double>(effect->wetLevel()));
 	out.insert(QStringLiteral("latency_frames"), effect->latencyFrames());
 	out.insert(QStringLiteral("parameters"), controlParameterList(effect));
+	if (!effect->openableFileType().isEmpty())  // Rune lane 3 (D16): the model an amplifier runs
+	{
+		const Effect::OpenedFile file = effect->openedFile();
+		out.insert(QStringLiteral("model_path"), file.path);
+		out.insert(QStringLiteral("model_state"), file.state);
+		out.insert(QStringLiteral("model_status"), file.status);
+	}
 	return out;
 }
 

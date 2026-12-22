@@ -61,36 +61,11 @@ namespace
 // the same address.
 // ---------------------------------------------------------------------------
 
-//! The model a connection drives, or nullptr when the connection is not in the
-//! song's object tree (a model deleted after its controller was created).
-//! Walks the same tree ControllerSurface::resolveTarget walks, but matches on
-//! the connection's IDENTITY rather than on a name, so two controls that share
-//! a display name cannot be swapped.
+//! The model a connection drives, or nullptr when it drives none (a model deleted after its controller was created).
+//! Matched on the connection's IDENTITY rather than on a name, so two controls that share a display name cannot be swapped.
 AutomatableModel* modelOfConnection(const ControllerConnection* wanted)
 {
-	Song* song = Engine::getSong();
-	if (song == nullptr) { return nullptr; }
-
-	QList<QObject*> queue;
-	queue.append(song);
-	while (!queue.isEmpty())
-	{
-		QObject* obj = queue.takeFirst();
-		auto* model = dynamic_cast<AutomatableModel*>(obj);
-		if (model != nullptr && model->controllerConnection() == wanted)
-		{
-			return model;
-		}
-		queue.append(obj->findChildren<QObject*>(QString(), Qt::FindDirectChildrenOnly));
-	}
-	// Rune W3: a model outside the song's QObject tree - an instrument's parameter, which controller.map binds -
-	// was reported orphaned (`control: ""`). Every model is a journalled object, so the journal finds it.
-	for (JournallingObject* object : Engine::projectJournal()->journallingObjects())
-	{
-		auto* model = dynamic_cast<AutomatableModel*>(object);
-		if (model != nullptr && model->controllerConnection() == wanted) { return model; }
-	}
-	return nullptr;
+	return ControllerSurface::findModel([wanted](const AutomatableModel& model) { return model.controllerConnection() == wanted; });
 }
 
 //! Every bound MidiController in the project, with the model it drives.
@@ -118,26 +93,6 @@ QVector<BoundControl> boundControls()
 		result.append(bound);
 	}
 	return result;
-}
-
-//! Whether any model in the song answers to \a name. Used only to tell "no
-//! such control" from "that control exists but no MIDI controller drives it".
-bool modelNamedExists(const QString& name)
-{
-	if (name.isEmpty()) { return false; }
-	Song* song = Engine::getSong();
-	if (song == nullptr) { return false; }
-
-	QList<QObject*> queue;
-	queue.append(song);
-	while (!queue.isEmpty())
-	{
-		QObject* obj = queue.takeFirst();
-		auto* model = dynamic_cast<AutomatableModel*>(obj);
-		if (model != nullptr && model->fullDisplayName() == name) { return true; }
-		queue.append(obj->findChildren<QObject*>(QString(), Qt::FindDirectChildrenOnly));
-	}
-	return false;
 }
 
 //! The other bound control in @a all that answers to @a name too, or nullptr when \a bound is the only one - i.e. when
@@ -212,7 +167,7 @@ BoundControl findBoundControl(const QString& spec, ControlResult* error)
 
 	// Distinguish "no such control" from "the control exists but is not bound
 	// to MIDI": only the first is a name the caller got wrong.
-	const bool exists = modelNamedExists(spec);
+	const bool exists = ControllerSurface::instance().resolveTarget(spec) != nullptr;
 	*error = ControlResult::failure(ControlErrorKind::NotFound,
 		exists
 			? QStringLiteral("'%1' is not driven by a MIDI controller: only a model whose "

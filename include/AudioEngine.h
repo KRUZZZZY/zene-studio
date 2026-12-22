@@ -700,6 +700,8 @@ public:
 #endif
 
 	static bool isAudioDevNameValid(QString name);
+	//! The MIDI clients this build can run, by the names the config file selects them with (the test one is left out).
+	static QStringList midiClientNames();
 	static bool isMidiDevNameValid(QString name);
 
 	//! @returns true if sanitization of inf/nan values is enabled

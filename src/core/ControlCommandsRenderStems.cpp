@@ -150,7 +150,7 @@ QString parseStemArgs(const QJsonObject& args, StemRequest* request)
 	// render.render, so a selected export preset's rate and bit depth reach the
 	// stems instead of the fixed 44.1 kHz this verb used to pass.
 	request->settings = ControlExportPresetSettings::effective();
-	return QString();
+	return controlReadRenderOptions(args, request->formatName, &request->settings.options);
 }
 
 //! The last \a maxBytes of the file at \a path, as text. The child's own output
@@ -464,6 +464,8 @@ ControlResult stemExportSession(const QJsonObject& args)
 	result.insert(QStringLiteral("stereo_mode"),
 		QString::fromLatin1(controlExportPresetStereoModeName(request.settings.stereoMode)));
 	result.insert(QStringLiteral("applied_preset"), ControlExportPresetSettings::activeName());
+	controlInsertEncoderJson(&result, request.settings.options, request.formatName);
+	result.insert(QStringLiteral("loop_repeats"), request.settings.options.loopRepeats);
 	result.insert(QStringLiteral("tail_bars"), request.tailBars);
 	result.insert(QStringLiteral("count"), stems.size());
 	result.insert(QStringLiteral("stems"), stems);
@@ -482,18 +484,23 @@ void registerRenderStems(ControlRegistry& registry)
 		"1, the whole-project render's own convention). The stems are written with the export "
 		"settings in force - the sample rate, bit depth and stereo mode of the preset applied "
 		"through export.preset_apply, or the render path's own defaults (44100 Hz, 16-bit, joint "
-		"stereo) when none is applied; the reply names them. Returns the new file names. NOTE the "
+		"stereo) when none is applied; the reply names them. `bit_rate` (kbit/s, mp3 and ogg), `compression_level` (flac, 0 fastest to 8 smallest) "
+		"set the encoder for these files, over the preset's; one the format has no use for is refused. `loop_repeats` plays "
+		"the song's loop section that many times. Returns the new file names. NOTE the "
 		"declared bound: the render runs in a child process and this surface does not answer - not "
 		"even control.ping - until it finishes (docs/KNOWN-LIMITATIONS.md).");
 	// The declared bound, in the description above and in the argument contract here:
 	// a caller can lower it by asking for fewer stems or a smaller project, but it
 	// cannot be raised away, so there is no `timeout` knob to pretend it is bounded.
-	cmd.argsSchema = objectSchema({
+	QJsonObject properties{
 		{QStringLiteral("out"), stringProperty()},
+		{QStringLiteral("loop_repeats"), controlLoopRepeatsProperty()},
 		{QStringLiteral("format"), enumProperty({QStringLiteral("wav"), QStringLiteral("flac"),
 			QStringLiteral("ogg"), QStringLiteral("mp3")})},
 		{QStringLiteral("tail_bars"), integerProperty(0, 64)},
-	}, {QStringLiteral("out")});
+	};
+	controlAddEncoderProperties(&properties);
+	cmd.argsSchema = objectSchema(properties, {QStringLiteral("out")});
 	cmd.resultSchema = objectSchema({
 		{QStringLiteral("directory"), stringProperty()},
 		{QStringLiteral("format"), stringProperty()},
@@ -501,6 +508,9 @@ void registerRenderStems(ControlRegistry& registry)
 		{QStringLiteral("bit_depth"), stringProperty()},
 		{QStringLiteral("stereo_mode"), stringProperty()},
 		{QStringLiteral("applied_preset"), stringProperty()},
+		{QStringLiteral("bit_rate"), nullable(integerProperty())},
+		{QStringLiteral("compression_level"), nullable(integerProperty())},
+		{QStringLiteral("loop_repeats"), integerProperty()},
 		{QStringLiteral("tail_bars"), integerProperty(0, 64)},
 		{QStringLiteral("count"), integerProperty()},
 		{QStringLiteral("stems"), arrayProperty()},

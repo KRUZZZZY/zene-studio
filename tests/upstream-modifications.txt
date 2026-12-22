@@ -6331,3 +6331,13 @@ src/tracks/InstrumentTrack.cpp	Rune engine lane 3 (2026-12-21): namedModels(): t
 README.md	Rune engine lane 3 (2026-12-21): canary 970 ids / 80 groups (songcontroller.rename, move; meter.scope; browser.favorites_list, add, remove).
 docs/RELEASE-NOTES-v0.3.0-alpha.md	Rune engine lane 3 (2026-12-21): A16 histogram re-taken for the six new rows.
 tests/CMakeLists.txt	Rune engine lane 3 (2026-12-21): registers ControlRuneEngineLane3 (tests/control-rune-engine-lane3.py).
+src/core/main.cpp	Rune engine lane 3 (2026-12-21, D9): reads --compression and --loop-repeats (readRenderOptionFlag, src/core/ControlRenderOptions.cpp) and hands the count to Song::setLoopRenderCount, which the export dialog has always driven.
+src/core/CMakeLists.txt	Rune engine lane 3 (2026-12-21, D9): adds core/ControlRenderOptions.cpp.
+tests/CMakeLists.txt	Rune engine lane 3 (2026-12-21, D9): registers ControlRenderOptions (tests/control-render-options.py).
+src/core/AudioEngine.cpp	Rune engine lane 3 (2026-12-21, D6-D8): runs the test MIDI client (include/MidiTest.h) when the config file names it - never by default - and lists the build's clients in one place (midiClientNames), which isMidiDevNameValid reads.
+include/AudioEngine.h	Rune engine lane 3 (2026-12-21, D6-D8): declares midiClientNames().
+src/gui/modals/SetupDialog.cpp	Rune engine lane 3 (2026-12-21, D6-D8): a running client the dialog has no page for (the test one) shows the dummy page instead of dereferencing a missing widget.
+src/core/CMakeLists.txt	Rune engine lane 3 (2026-12-21, D6-D8): adds core/midi/MidiTest.cpp, core/ControlCommandsMidiTest.cpp and core/ControlCommandsMidiEntry.cpp.
+src/core/Song.cpp	Rune engine lane 3 (2026-12-21, D6-D8): (D9) a render child reads the project's loop points, which --loop-repeats plays; the timeline section stays preserved and reported.
+tests/CMakeLists.txt	Rune engine lane 3 (2026-12-21, D6-D8): registers ControlMidiTestClient (tests/control-midi-test-client.py).
+include/Effect.h	Rune engine lane 3 (2026-12-21, D16): openableFileType() and openedFile(), for a device that runs a file (Neural Amp Modeler's model); after the other virtual functions, so an older module still fits.

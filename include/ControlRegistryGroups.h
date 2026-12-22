@@ -1043,6 +1043,15 @@ LMMS_EXPORT void registerSongControllerCommands(ControlRegistry& registry);
 //! Rune engine lane 3 (2026-12-21): meter.scope, one channel's stereo frames (ControlCommandsMeterScope.cpp), and
 //! browser.favorites_list / _add / _remove (ControlCommandsBrowserFavorites.cpp).
 LMMS_EXPORT void registerMeterScopeCommand(ControlRegistry& registry);
+//! Rune engine lane 3 (D6): midi.test_inject / midi.test_sent, the two ends of the test MIDI client (include/MidiTest.h).
+LMMS_EXPORT void registerMidiTestCommands(ControlRegistry& registry);
+//! Rune engine lane 3 (D7, D8): midi.learn_start / _cancel / _get_state and note.step_input_set / _get.
+LMMS_EXPORT void registerMidiEntryCommands(ControlRegistry& registry);
+//! The parameter controller.map's arguments name: track + parameter (as automation.* address it), else 'target' by name;
+//! null with \a error filled.
+class AutomatableModel;
+struct ControlResult;
+AutomatableModel* controllerMapParameter(const QJsonObject& args, ControlResult* error);
 LMMS_EXPORT void registerBrowserFavoriteCommands(ControlRegistry& registry);
 } // namespace lmms
 

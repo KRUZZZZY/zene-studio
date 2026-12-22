@@ -22,6 +22,7 @@
  */
 
 #include "ControlRegistry.h"
+#include "ControlFrontEnd.h"
 #include "ControlInterfaceRequirement.h"
 #include "ControlDeferred.h"
 #include "ControlResultCheck.h"
@@ -194,6 +195,19 @@ bool ControlRegistry::startupComplete()
 }
 
 
+//! Rune lane 3 (D1): an instance without a window hands @a command to the front end that attached for it.
+static bool delegated(const ControlCommand& command)
+{
+	return !control::interfaceAvailable() && control::FrontEnd::instance().handles(command.id);
+}
+
+//! What answers @a command: its own handler, or the front end.
+static std::function<ControlResult(const QJsonObject&)> answererOf(const ControlCommand& command)
+{
+	if (!delegated(command)) { return command.handler; }
+	return [id = command.id](const QJsonObject& args) { return control::FrontEnd::instance().delegate(id, args); };
+}
+
 QString ControlRegistry::checkRequires(const ControlCommand& command) const
 {
 	for (const QString& requirement : command.requiresDecl)
@@ -258,7 +272,8 @@ ControlResult ControlRegistry::dispatch(const QString& id, const QJsonObject& ar
 			QStringLiteral("no command '%1'").arg(id));
 	}
 
-	const QString unmet = checkRequires(*cmd);
+	// Delegated, the window and the display it is on are the front end's.
+	const QString unmet = delegated(*cmd) ? QString() : checkRequires(*cmd);
 	if (!unmet.isEmpty())
 	{
 		return ControlResult::failure(ControlErrorKind::Requires, unmet);
@@ -280,7 +295,7 @@ ControlResult ControlRegistry::dispatch(const QString& id, const QJsonObject& ar
 			QStringLiteral("the engine is not addressable yet [%1]: %2").arg(state.code, state.message));
 	}
 
-	const std::function<ControlResult(const QJsonObject&)> handler = cmd->handler;
+	const std::function<ControlResult(const QJsonObject&)> handler = answererOf(*cmd);
 	const bool mutating = cmd->mutating;
 	const QString commandId = cmd->id;
 	return runOnUiThread([this, handler, mutating, commandId, args]() {

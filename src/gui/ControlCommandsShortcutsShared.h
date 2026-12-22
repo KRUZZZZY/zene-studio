@@ -27,8 +27,13 @@
 #define LMMS_CONTROL_COMMANDS_SHORTCUTS_SHARED_H
 
 #include <QJsonObject>
+#include <QList>
+#include <QString>
 
 #include "ControlRegistry.h"
+#include "ShortcutMap.h"
+
+class QMenuBar;
 
 namespace lmms::shortcutcommands
 {
@@ -41,6 +46,16 @@ ControlResult exportSet(const QJsonObject& args);
 ControlResult importSet(const QJsonObject& args);
 ControlResult presetList(const QJsonObject& args);
 ControlResult presetApply(const QJsonObject& args);
+
+// --- DEFINED in ShortcutFrontEnd.cpp: the map of an instance without a window ---
+//! The binding of an action this process does not have, from its stored key in @a chosen.
+gui::ShortcutMap::Binding storedBinding(const QString& id, const QString& command, const QString& defaults, const QJsonObject& chosen);
+//! The attached front end's actions, then every other id a key is stored for.
+QList<gui::ShortcutMap::Binding> frontEndBindings();
+//! The bindings of the menus @a menus, or of the front end when this instance has none (null).
+QList<gui::ShortcutMap::Binding> menuBindings(QMenuBar* menus);
+//! Those and the panels' own, in one list, for a scoped clash check and for the list command.
+QList<gui::ShortcutMap::Binding> allBindings(QMenuBar* menus);
 
 } // namespace lmms::shortcutcommands
 

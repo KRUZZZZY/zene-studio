@@ -101,6 +101,8 @@ public:
 	//! The usable tours there are: their names (the file names) and titles. A file that is not a usable tour
 	//! (not JSON, no steps, or a step with no title or text) is left out and reported.
 	static QJsonArray tours();
+	//! The usable tour @a name as its file has it (title, steps); an empty object, and @a error, when there is none.
+	static QJsonObject tour(const QString& name, QString* error);
 	//! Start the tour @a name over @a window; nullptr (and @a error) when there is no such usable tour.
 	static GuidedTour* start(const QString& name, QWidget* window, QString* error);
 	int stepCount() const { return static_cast<int>(m_steps.size()); }

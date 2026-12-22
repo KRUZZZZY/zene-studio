@@ -92,6 +92,7 @@
 #include "ScriptConsole.h"
 #include "ScriptEngine.h"
 #include "ControlRegistry.h"
+#include "ControlRenderOptions.h"
 #include "ControlServer.h"
 #include "EngineServe.h"
 #include "UnattendedRun.h"
@@ -248,7 +249,11 @@ void printHelp()
 		"          on a stereo master and with --loudness-report\n"
 		"  -f, --format <format>         Specify format of render-output where\n"
 		"          Format is either 'wav', 'flac', 'ogg' or 'mp3'.\n"
+		"      --compression <level>      FLAC compression: 0 (fastest) to 8 (smallest).\n"
+		"          Default: 5\n"
 		"  -l, --loop                     Render as a loop\n"
+		"      --loop-repeats <count>     Play the project's loop section, or the range\n"
+		"          given, <count> times. Default: 1\n"
 		"      --loudness-report          Also measure the render and write an\n"
 		"          EBU R128 loudness report beside it\n"
 		"          (<output>.loudness.txt); measure-only, the audio is\n"
@@ -493,6 +498,8 @@ int main( int argc, char * * argv )
 	bool exitAfterImport = false;
 	bool allowRoot = false;
 	bool renderLoop = false;
+	int renderLoopRepeats = 1;  // --loop-repeats
+	QString renderOptionError;
 	bool renderTracks = false;
 	bool renderStems = false;
 	int stemTailBars = 1;
@@ -946,6 +953,10 @@ int main( int argc, char * * argv )
 		else if( arg == "--loop" || arg == "-l" )
 		{
 			renderLoop = true;
+		}
+		else if( readRenderOptionFlag( argc, argv, &i, &os, &renderLoopRepeats, &renderOptionError ) )
+		{
+			if( !renderOptionError.isEmpty() ) { return usageError( renderOptionError ); }
 		}
 		else if( arg == "--output" || arg == "-o" )
 		{
@@ -1540,6 +1551,7 @@ int main( int argc, char * * argv )
 		}
 
 		Engine::getSong()->setExportLoop( renderLoop );
+		Engine::getSong()->setLoopRenderCount( renderLoopRepeats );
 
 		// The RANGE, when one was asked for. It rides the engine's own bounded
 		// render rather than a second renderer: the timeline's loop points are

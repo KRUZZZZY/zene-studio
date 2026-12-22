@@ -33,6 +33,7 @@
 #include <QUuid>
 
 #include "ControlChangeReport.h"
+#include "ControlFrontEnd.h"
 #include "ControlRegistry.h"
 #include "ControlTransportEvents.h"
 #include "ProjectJournal.h"
@@ -206,20 +207,39 @@ void ControlEventHub::publishInterfaceEvent(const QString& event, const QJsonObj
 
 void ControlEventHub::publishInterface(const QString& name, const QJsonObject& body)
 {
-	for (auto it = m_subscribers.begin(); it != m_subscribers.end(); ++it)
-	{
-		QJsonObject event = body;
-		event.insert(QStringLiteral("event"), name);
-		event.insert(QStringLiteral("subscription"), it->id);
-		event.insert(QStringLiteral("session"), m_session);
-		event.insert(QStringLiteral("project_seq"), wire(m_seq));
-		it->queue.push(m_seq + 1, compact(event), false);
-		if (!it->wakePosted)
-		{
-			it->wakePosted = true;
-			it->connection.wake();
-		}
-	}
+	for (auto it = m_subscribers.begin(); it != m_subscribers.end(); ++it) { queueInterfaceLine(*it, interfaceLine(*it, name, body)); }
+}
+
+QByteArray ControlEventHub::interfaceLine(const Subscriber& subscriber, const QString& event, QJsonObject body) const
+{
+	body.insert(QStringLiteral("event"), event);
+	body.insert(QStringLiteral("subscription"), subscriber.id);
+	body.insert(QStringLiteral("session"), m_session);
+	body.insert(QStringLiteral("project_seq"), wire(m_seq));
+	return compact(body);
+}
+
+void ControlEventHub::queueInterfaceLine(Subscriber& subscriber, const QByteArray& line)
+{
+	subscriber.queue.push(m_seq + 1, line, false);
+	if (subscriber.wakePosted) { return; }
+	subscriber.wakePosted = true;
+	subscriber.connection.wake();
+}
+
+bool ControlEventHub::publishTo(quint64 key, const QString& event, const QJsonObject& body)
+{
+	const auto it = m_subscribers.find(key);
+	if (it == m_subscribers.end()) { return false; }
+	const QByteArray line = interfaceLine(*it, event, body);
+	if (line.size() > MaxEventLineBytes) { return false; }
+	queueInterfaceLine(*it, line);
+	return true;
+}
+
+quint64 ControlEventHub::currentConnectionKey()
+{
+	return s_currentConnection != nullptr ? s_currentConnection->key : 0;
 }
 
 bool ControlEventHub::hasCurrentConnection() const
@@ -257,7 +277,9 @@ QJsonObject ControlEventHub::unsubscribe(const QString& subscription)
 	if (it == m_subscribers.end() || it->id != subscription) { return QJsonObject(); }
 	const QJsonObject result{{QStringLiteral("unsubscribed"), true}, {QStringLiteral("subscription"), subscription},
 		{QStringLiteral("last_delivered_seq"), wire(it->lastDelivered)}, {QStringLiteral("discarded"), it->queue.size()}};
+	const quint64 key = it.key();
 	m_subscribers.erase(it);
+	FrontEnd::instance().connectionLost(key);
 	return result;
 }
 
@@ -285,20 +307,28 @@ bool ControlEventHub::nextLine(quint64 key, QByteArray* line)
 			"read commands)")}});
 	++m_overflows;
 	m_subscribers.erase(it);
+	FrontEnd::instance().connectionLost(key);
 	return true;
 }
 
 void ControlEventHub::connectionClosed(quint64 key)
 {
 	if (m_subscribers.remove(key) > 0) { ++m_disconnects; }
+	FrontEnd::instance().connectionLost(key);
 }
 
 void ControlEventHub::ownerClosed(const void* owner)
 {
 	for (auto it = m_subscribers.begin(); it != m_subscribers.end();)
 	{
-		if (it->connection.owner == owner) { it = m_subscribers.erase(it); }
-		else { ++it; }
+		if (it->connection.owner != owner)
+		{
+			++it;
+			continue;
+		}
+		const quint64 key = it.key();
+		it = m_subscribers.erase(it);
+		FrontEnd::instance().connectionLost(key);
 	}
 }
 

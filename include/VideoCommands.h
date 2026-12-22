@@ -39,6 +39,8 @@ class ControlRegistry;
  *  unavailable. */
 LMMS_EXPORT void registerVideoCommands(ControlRegistry& registry);
 LMMS_EXPORT void registerVideoRenderCommand(ControlRegistry& registry);
+//! Rune lane 3 (D19): video.frame (src/core/ControlCommandsVideoFrame.cpp).
+LMMS_EXPORT void registerVideoFrameCommand(ControlRegistry& registry);
 LMMS_EXPORT void registerVideoWindowCommand(ControlRegistry& registry);
 
 } // namespace lmms

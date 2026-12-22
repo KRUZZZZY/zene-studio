@@ -323,6 +323,54 @@ bullet has a check in `tests/control-rune-engine-lane3.py` (ctest `ControlRuneEn
   `control.undo` as `irreversible`), and `view.announcements` without `level` reports it. Tests:
   `routing-unchanged`, `announcements-read`.
 
+- **A render's encoder and loop options** (D9): `render.render`, `render.queue_add` and `render.stems` take `bit_rate`
+  (mp3, ogg), `compression_level` (flac, 0 to 8) and `loop_repeats`; the first two also `as_loop` (no tail bar; for
+  stems that is `tail_bars: 0`). A render preset stores the first two, `export.get_settings` reads them back, and a
+  render's own argument wins over the preset's. An option the format has no use for is refused by name; the preset's is
+  put aside instead, because one preset serves every format. A render child reads the project's loop points now (it
+  played the default one-bar loop: nothing had ever asked it to repeat). It has `--compression` and
+  `--loop-repeats` for it. There is no `vbr`: neither encoder here has one to switch (LAME runs at a constant rate, and
+  Vorbis takes the rate as its quality). Test: `tests/control-render-options.py` (ctest `ControlRenderOptions`).
+
+- **A MIDI client for tests** (D6): with `audioengine/mididev` set to `Test (in-process, no device)` the engine opens
+  no port of the machine; `midi.test_inject` plays bytes into it as a device would and `midi.test_sent` reads what the
+  engine sent. Both are refused under any other client, none configured never means this one, and the settings dialog
+  does not offer it. `midi.device_list` has `clients`, the ones the build can run (what `settings.set
+  audioengine/mididev` takes). Test: `tests/control-midi-test-client.py` (ctest `ControlMidiTestClient`).
+- **MIDI learn without the interface** (D7): `midi.learn_start` with the arguments of `controller.map`,
+  `midi.learn_cancel`, `midi.learn_get_state`. `controller.map` itself makes the mapping, so it is that command's undo
+  step and arrives as its `project_changed` event: there is no event of its own. Test: `learn`, `feedback`.
+  Fixed with it: undoing `controller.map` on an instrument's parameter left a dead controller on it (and a controller
+  template never found one), because the search by name looked in the song's object tree only, where an instrument's
+  parameters are not. Every such search is now `ControllerSurface::findModel`.
+- **Step entry from a MIDI keyboard without the interface** (D8): `note.step_input_set` / `_get` beside the
+  `note.step_input` that was there. A rest and a step back are `position` (the cursor), so there is no command for
+  either. Test: `step-input`.
+
+- **An amplifier model on a slot** (D16): `plugin.open_file` takes `plugin` (`fx-<n>`; default the instrument), so a `.nam`
+  opens in Neural Amp Modeler on any channel, track or clip. The load runs in the background: `dsp.get_state` has
+  `model_path`, `model_state` (`none`, `loading`, `loaded`, `failed`) and `model_status` for such a device.
+- **A tour's steps** (D17): `app.tour_get {name}`, in serve mode too. `target` is a control's object name in the Qt
+  interface; Rune maps it to its own.
+- **One video frame** (D19): `video.frame {ticks | seconds, max_width}` writes a PNG and answers its path. A preview at a
+  modest rate: the picture is decoded on the interface thread, and no rate has been measured.
+  Test for the three: `tests/control-rune-engine-previews.py` (ctest `ControlRuneEnginePreviews`).
+
+- **The interface commands, answered by Rune** (D1): in serve mode a front end calls `events.subscribe`, then
+  `interface.attach {name, handles, actions?}`; each command in `handles` that anybody else sends arrives as an
+  `interface_request` event, and `interface.reply {request, result | error}` is the caller's answer. `interface.get_state`
+  lists what can be handed over (`delegable`): the commands that require the interface and are not mutating. Two
+  mutating ones stay refused: `window.header_set` and `arrangement.fit_tracks`, which write what the Qt window keeps. No answer in 5 s is `busy`: the error
+  kinds are a closed set, so there is no `timeout` kind as D1 had it. Test: `tests/control-interface-delegation.py`
+  (ctest `ControlInterfaceDelegation`). Rune does not attach yet.
+
+- **Shortcuts without a window** (D2): `shortcuts.*` works on the `actions` the front end gave at attach (`command`, added to
+  D1's three fields, is how a shipped map finds them) and on every other stored id, which is kept. A
+  `shortcuts_changed` event follows each change, its undo and its redo. Settings as before: one undo step each.
+- **A front end's own layouts** (D3): `window.layout_save` / `layout_project_save` take `kind` and `data`; `layout_list` has
+  `kinds`, and the new `window.layout_get` reads one back. `layout_apply` goes through D1 with its name only: the front end
+  reads the data itself. The Qt window refuses another front end's layout. Test for both: `ControlInterfaceDelegation`.
+
 **Already there, no work:** a parallel chain's devices answer to their own `fx-<n>` ids with the channel as target
 (ids are unique across the rack), so section 9's "not done" about a `chain` argument is closed (D15);
 `note.list` has `slide` and `lyric` (D14).

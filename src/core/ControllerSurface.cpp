@@ -32,8 +32,12 @@
 #include "ConfigManager.h"
 #include "ControllerConnection.h"
 #include "Engine.h"
+#include "Instrument.h"
+#include "InstrumentTrack.h"
 #include "MidiController.h"
 #include "MidiLearn.h"
+#include "PatternStore.h"
+#include "ProjectJournal.h"
 #include "Song.h"
 
 namespace lmms
@@ -216,22 +220,7 @@ bool ControllerSurface::removeTemplate(const QString& name)
 
 AutomatableModel* ControllerSurface::modelOfConnection(const ControllerConnection* connection)
 {
-	Song* song = Engine::getSong();
-	if (song == nullptr) { return nullptr; }
-
-	QList<QObject*> queue;
-	queue.append(song);
-	while (!queue.isEmpty())
-	{
-		QObject* obj = queue.takeFirst();
-		auto* model = dynamic_cast<AutomatableModel*>(obj);
-		if (model != nullptr && model->controllerConnection() == connection)
-		{
-			return model;
-		}
-		queue.append(obj->findChildren<QObject*>(QString(), Qt::FindDirectChildrenOnly));
-	}
-	return nullptr;
+	return ControllerSurface::findModel([connection](const AutomatableModel& model) { return model.controllerConnection() == connection; });
 }
 
 QVector<ControllerTemplateBinding> ControllerSurface::currentBindings() const
@@ -260,31 +249,54 @@ QVector<ControllerTemplateBinding> ControllerSurface::currentBindings() const
 	return result;
 }
 
-AutomatableModel* ControllerSurface::resolveTarget(const QString& targetName) const
+AutomatableModel* ControllerSurface::findModel(const std::function<bool(const AutomatableModel&)>& wanted)
 {
-	if (targetName.isEmpty())
-	{
-		return nullptr;
-	}
 	Song* song = Engine::getSong();
-	if (song == nullptr)
-	{
-		return nullptr;
-	}
+	if (song == nullptr) { return nullptr; }
+
 	// Breadth-first search over the QObject tree starting at the song.
 	QList<QObject*> queue;
 	queue.append(song);
 	while (!queue.isEmpty())
 	{
 		QObject* obj = queue.takeFirst();
-		auto* am = dynamic_cast<AutomatableModel*>(obj);
-		if (am != nullptr && am->fullDisplayName() == targetName)
-		{
-			return am;
-		}
+		auto* model = dynamic_cast<AutomatableModel*>(obj);
+		if (model != nullptr && wanted(*model)) { return model; }
 		queue.append(obj->findChildren<QObject*>(QString(), Qt::FindDirectChildrenOnly));
 	}
+	// A model outside the song's QObject tree - an instrument's parameter - is a journalled object like every other.
+	for (JournallingObject* object : Engine::projectJournal()->journallingObjects())
+	{
+		auto* model = dynamic_cast<AutomatableModel*>(object);
+		if (model != nullptr && wanted(*model)) { return model; }
+	}
 	return nullptr;
+}
+
+namespace
+{
+
+//! Whether @a model is the song's, the Pattern Editor's or an instrument's on a track of theirs. A name alone does not say so:
+//! the preset preview's hidden track, for one, has a "Volume" too.
+bool belongsToProject(const AutomatableModel& model)
+{
+	const QObject* root = &model;
+	while (root->parent() != nullptr) { root = root->parent(); }
+	const auto ofProject = [](const QObject* owner) { return owner == Engine::getSong() || owner == Engine::patternStore(); };
+	if (ofProject(root)) { return true; }
+	const auto* instrument = dynamic_cast<const Instrument*>(root);  // an instrument has no QObject parent, only its track
+	const InstrumentTrack* track = instrument != nullptr ? instrument->instrumentTrack() : nullptr;
+	return track != nullptr && ofProject(track->trackContainer());
+}
+
+} // namespace
+
+AutomatableModel* ControllerSurface::resolveTarget(const QString& targetName) const
+{
+	if (targetName.isEmpty()) { return nullptr; }
+	return findModel([&targetName](const AutomatableModel& model) {
+		return model.fullDisplayName() == targetName && belongsToProject(model);
+	});
 }
 
 } // namespace lmms

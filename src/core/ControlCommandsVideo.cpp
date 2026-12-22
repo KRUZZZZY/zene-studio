@@ -386,6 +386,7 @@ void registerVideoCommands(ControlRegistry& registry)
 		{{QStringLiteral("clip"), stringProperty()}, {QStringLiteral("out"), stringProperty()}, {QStringLiteral("background"), booleanProperty()}},
 		{}, true, extractAudio);
 	registerVideoRenderCommand(registry);
+	registerVideoFrameCommand(registry);
 	registerVideoWindowCommand(registry);
 }
 

@@ -50,11 +50,7 @@ namespace lmms
 
 using namespace control;
 
-namespace
-{
-
-//! The parameter a call names: track + parameter (as automation.* address it), else 'target' by name.
-AutomatableModel* parameterOf(const QJsonObject& args, ControlResult* error)
+AutomatableModel* controllerMapParameter(const QJsonObject& args, ControlResult* error)
 {
 	if (args.contains(QStringLiteral("track")))
 	{
@@ -71,6 +67,9 @@ AutomatableModel* parameterOf(const QJsonObject& args, ControlResult* error)
 	}
 	return model;
 }
+
+namespace
+{
 
 /*! A MIDI mapping as one undo step has to put it back: the control-change and its two options. The takeover POINT is part of
  *  the binding too: a rebuilt MidiController starts at the default 0.0f, so restoring the flag without the point the user
@@ -174,7 +173,7 @@ QJsonObject mapTransaction(const QString& name, const PreviousConnection& old)
 ControlResult mapControl(const QJsonObject& args)
 {
 	ControlResult error;
-	AutomatableModel* model = parameterOf(args, &error);
+	AutomatableModel* model = controllerMapParameter(args, &error);
 	if (model == nullptr) { return error; }
 	const MidiBinding binding{args.value(QStringLiteral("channel")).toInt(1), args.value(QStringLiteral("controller")).toInt(),
 		args.value(QStringLiteral("soft_takeover")).toBool(), args.value(QStringLiteral("feedback")).toBool()};
@@ -196,7 +195,7 @@ ControlResult mapControl(const QJsonObject& args)
 ControlResult unmapControl(const QJsonObject& args)
 {
 	ControlResult error;
-	AutomatableModel* model = parameterOf(args, &error);
+	AutomatableModel* model = controllerMapParameter(args, &error);
 	if (model == nullptr) { return error; }
 	const MidiBinding old = bindingOf(model);
 	if (old.channel < 0) { return ControlResult::failure(ControlErrorKind::NotFound, QStringLiteral("that parameter has no MIDI mapping")); }

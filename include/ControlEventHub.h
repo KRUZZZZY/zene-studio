@@ -140,6 +140,12 @@ public:
 	 *  Does nothing until a control server has created the hub. */
 	static void publishInterfaceEvent(const QString& event, const QJsonObject& body);
 
+	/*! Rune engine lane 3 (D1): an event for one connection only, on its subscription, as publishInterfaceEvent sends one to
+	 *  every subscriber. False when @a key has no subscription or the line would exceed MaxEventLineBytes. */
+	bool publishTo(quint64 key, const QString& event, const QJsonObject& body);
+	//! The connection whose request is being served, or 0.
+	static quint64 currentConnectionKey();
+
 	//! Journal side: a step was pushed, undone or redone, or the project was replaced. Outside a registered command
 	//! this is the only sign of a GUI edit. Any thread: off the UI thread it is posted there first.
 	void journalChanged(const QString& kind);
@@ -180,6 +186,8 @@ private:
 	void publish(const QString& source, const QString& kind, const QString& command, const QJsonObject& args,
 		const QJsonObject& report = QJsonObject());
 	void publishInterface(const QString& event, const QJsonObject& body);
+	QByteArray interfaceLine(const Subscriber& subscriber, const QString& event, QJsonObject body) const;
+	void queueInterfaceLine(Subscriber& subscriber, const QByteArray& line);
 	void onCommandFinished(const QString& commandId, const QJsonObject& args, bool mutating, bool changed,
 		bool enclosedByMutating, int depthAfter, const QJsonObject& report);
 

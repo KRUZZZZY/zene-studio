@@ -1,5 +1,5 @@
 {
-  "captured_at": "2026-12-21T23:08:11Z",
+  "captured_at": "2026-12-22T00:04:24Z",
   "commands": [
     {
       "args_schema": {
@@ -181,6 +181,28 @@
         "display",
         "interface"
       ],
+      "result_schema": {
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "description": "One guided tour ('name', as app.tours lists it) for a front end that shows it itself: each step's 'title' and 'text', the 'target' it points at (a control's id; empty for none) and the 'panel' to show first. Reads only; app.tour plays it in the interface.",
+      "group": "app",
+      "id": "app.tour_get",
+      "mutating": false,
+      "requires": [],
       "result_schema": {
         "type": "object"
       }
@@ -11468,7 +11490,7 @@
         "required": [],
         "type": "object"
       },
-      "description": "Every device chain with its fx-<n> instances, each one's parameter values and, on an instrument track, its 'inst' entry with the instrument's parameters. With 'target' it reads exactly that target, an empty chain included; without it, every track and mixer channel that carries at least one device. A clip-<n> target reads an audio clip's own effects (Q050-111).",
+      "description": "Every device chain with its fx-<n> instances, each one's parameter values and, on an instrument track, its 'inst' entry with the instrument's parameters. With 'target' it reads exactly that target, an empty chain included; without it, every track and mixer channel that carries at least one device. A clip-<n> target reads an audio clip's own effects (Q050-111). A device that runs a file (Neural Amp Modeler) also has 'model_path', 'model_state' (none, loading, loaded, failed) and 'model_status', the line its window shows; plugin.open_file opens one.",
       "group": "dsp",
       "id": "dsp.get_state",
       "mutating": false,
@@ -11615,7 +11637,7 @@
         "required": [],
         "type": "object"
       },
-      "description": "Read the render settings that outlive one OutputSettings: whether the next export dithers, which sample-rate-conversion quality it resamples with, and whether it writes an EBU R128 loudness report beside its output. All three are OFF/DEFAULT unless something asked for otherwise - dither is off by default because this release's render-reproducibility claim depends on it, 'linear' is the converter every render the engine has produced so far used, and the loudness report is opt-in because it is a measurement, not a render choice. Read-only: no transaction is recorded. There is no interface for the first two; drive them through export.set_* (docs/KNOWN-LIMITATIONS.md). The loudness report has an interface - the export dialog's checkbox - and export.set_loudness_report drives the same value from here.",
+      "description": "Read the render settings that outlive one OutputSettings: whether the next export dithers, which sample-rate-conversion quality it resamples with, and whether it writes an EBU R128 loudness report beside its output. All three are OFF/DEFAULT unless something asked for otherwise - dither is off by default because this release's render-reproducibility claim depends on it, 'linear' is the converter every render the engine has produced so far used, and the loudness report is opt-in because it is a measurement, not a render choice. Read-only: no transaction is recorded. There is no interface for the first two; drive them through export.set_* (docs/KNOWN-LIMITATIONS.md). The loudness report has an interface - the export dialog's checkbox - and export.set_loudness_report drives the same value from here. `bit_rate` and `compression_level` are what the next mp3 or ogg, and flac, render is encoded with unless the render names its own: the applied preset's, or the defaults; `bit_rate_choices` and `compression_level_max` are what a render accepts.",
       "group": "export",
       "id": "export.get_settings",
       "mutating": false,
@@ -11623,6 +11645,18 @@
       "result_schema": {
         "additionalProperties": false,
         "properties": {
+          "bit_rate": {
+            "type": "integer"
+          },
+          "bit_rate_choices": {
+            "type": "array"
+          },
+          "compression_level": {
+            "type": "integer"
+          },
+          "compression_level_max": {
+            "type": "integer"
+          },
           "dither": {
             "type": "boolean"
           },
@@ -11658,12 +11692,28 @@
             ],
             "type": "string"
           },
+          "bit_rate": {
+            "enum": [
+              64,
+              128,
+              160,
+              192,
+              256,
+              320
+            ],
+            "type": "integer"
+          },
           "channels": {
             "enum": [
               "stereo",
               "surround"
             ],
             "type": "string"
+          },
+          "compression_level": {
+            "maximum": 8,
+            "minimum": 0,
+            "type": "integer"
           },
           "format": {
             "enum": [
@@ -11702,7 +11752,7 @@
         ],
         "type": "object"
       },
-      "description": "Save a named render/export preset: the sample rate, the bit depth and the stereo mode a render is launched with. Writes ONE document in the store (renderpresets/<name>.zrp), outside the project, so the preset can be applied to another project and project.save/project.open cannot lose it. sample_rate must be inside the window the render path accepts (44100 to 192000 Hz - the shipped CLI's own check), bit_depth is one of 16, 24 or 32 and stereo_mode one of mono, stereo or jointstereo; the optional format (wav, flac, ogg, mp3 - the formats this build renders) and channels (stereo or surround) are stored with the preset and put back by the export dialog when the preset is applied; a value nothing could honour is refused here rather than discovered by a failed render. An existing preset of that name is refused unless \"overwrite\":true. Reversible through a recorded action checkpoint that removes the document - or writes back the revision it replaced.",
+      "description": "Save a named render/export preset: the sample rate, the bit depth and the stereo mode a render is launched with. Writes ONE document in the store (renderpresets/<name>.zrp), outside the project, so the preset can be applied to another project and project.save/project.open cannot lose it. sample_rate must be inside the window the render path accepts (44100 to 192000 Hz - the shipped CLI's own check), bit_depth is one of 16, 24 or 32 and stereo_mode one of mono, stereo or jointstereo; the optional format (wav, flac, ogg, mp3 - the formats this build renders) and channels (stereo or surround) are stored with the preset and put back by the export dialog when the preset is applied; the optional bit_rate (kbit/s, for mp3 and ogg) and compression_level (FLAC, 0 fastest to 8 smallest) are used by every render to a format that has them, and refused beside a format that does not; a value nothing could honour is refused here rather than discovered by a failed render. An existing preset of that name is refused unless \"overwrite\":true. Reversible through a recorded action checkpoint that removes the document - or writes back the revision it replaced.",
       "group": "export",
       "id": "export.preset_add",
       "mutating": true,
@@ -11713,11 +11763,23 @@
           "bit_depth": {
             "type": "string"
           },
+          "bit_rate": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "bytes": {
             "type": "integer"
           },
           "channels": {
             "type": "string"
+          },
+          "compression_level": {
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "dir": {
             "type": "string"
@@ -11779,8 +11841,20 @@
           "bit_depth": {
             "type": "string"
           },
+          "bit_rate": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "channels": {
             "type": "string"
+          },
+          "compression_level": {
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "format": {
             "type": "string"
@@ -11877,11 +11951,23 @@
           "bit_depth": {
             "type": "string"
           },
+          "bit_rate": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "bytes": {
             "type": "integer"
           },
           "channels": {
             "type": "string"
+          },
+          "compression_level": {
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "count": {
             "type": "integer"
@@ -11939,6 +12025,18 @@
       "result_schema": {
         "additionalProperties": false,
         "properties": {
+          "bit_rate": {
+            "type": "integer"
+          },
+          "bit_rate_choices": {
+            "type": "array"
+          },
+          "compression_level": {
+            "type": "integer"
+          },
+          "compression_level_max": {
+            "type": "integer"
+          },
           "dither": {
             "type": "boolean"
           },
@@ -11989,6 +12087,18 @@
       "result_schema": {
         "additionalProperties": false,
         "properties": {
+          "bit_rate": {
+            "type": "integer"
+          },
+          "bit_rate_choices": {
+            "type": "array"
+          },
+          "compression_level": {
+            "type": "integer"
+          },
+          "compression_level_max": {
+            "type": "integer"
+          },
           "dither": {
             "type": "boolean"
           },
@@ -12036,6 +12146,18 @@
       "result_schema": {
         "additionalProperties": false,
         "properties": {
+          "bit_rate": {
+            "type": "integer"
+          },
+          "bit_rate_choices": {
+            "type": "array"
+          },
+          "compression_level": {
+            "type": "integer"
+          },
+          "compression_level_max": {
+            "type": "integer"
+          },
           "dither": {
             "type": "boolean"
           },
@@ -13685,6 +13807,129 @@
           }
         },
         "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "actions": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "command": {
+                  "type": "string"
+                },
+                "default_chord": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "handles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "handles"
+        ],
+        "type": "object"
+      },
+      "description": "For the front end of an instance without a window (zene --engine): answer the commands that require an interface. `handles` lists the ids it answers, each one of interface.get_state's `delegable`; `actions` is its own action list ({id, title, default_chord, command}), which shortcuts.* then works on: `command` is the registry command the action runs. Call events.subscribe on the same connection first. From then on each such command another connection sends arrives here as an event line {\"event\":\"interface_request\",\"request\",\"command\",\"args\"}, and interface.reply's answer is what that caller receives; without one within 5000 ms the caller gets `busy`. One front end at a time. It is attached until interface.detach, or until its connection or subscription ends.",
+      "group": "interface",
+      "id": "interface.attach",
+      "mutating": false,
+      "requires": [],
+      "result_schema": {
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "description": "Stop answering the interface commands, on the connection that attached. Its subscription stays; the requests it has not answered end with `requires`.",
+      "group": "interface",
+      "id": "interface.detach",
+      "mutating": false,
+      "requires": [],
+      "result_schema": {
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "description": "Which front end answers the interface commands: `window` (this instance has its own), `attached`, its `name`, what it `handles`, its `actions`, how many requests are `waiting` for it, and `delegable`, the commands a front end can take: those that require the interface and change no project state.",
+      "group": "interface",
+      "id": "interface.get_state",
+      "mutating": false,
+      "requires": [],
+      "result_schema": {
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "request": {
+            "type": "string"
+          },
+          "result": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "request"
+        ],
+        "type": "object"
+      },
+      "description": "The attached front end's answer to one `interface_request` event, by its `request`: `result`, the object the command's caller receives, or `error` with a `kind` (not_found, requires, invalid_args, busy, refused) and a `message`. `not_found` when the request is no longer waiting.",
+      "group": "interface",
+      "id": "interface.reply",
+      "mutating": false,
+      "requires": [],
+      "result_schema": {
         "type": "object"
       }
     },
@@ -15577,7 +15822,7 @@
         "required": [],
         "type": "object"
       },
-      "description": "The MIDI client that is running, the client the config file selects, and every readable/writable port it exposes. With no MIDI backend open the client is the dummy one and both port lists are empty, which is reported as such rather than as an error.",
+      "description": "The MIDI client that is running, the client the config file selects, and every readable/writable port it exposes. With no MIDI backend open the client is the dummy one and both port lists are empty, which is reported as such rather than as an error. `clients` are the ones this build can run: what settings.set takes for audioengine/mididev, read at the next start.",
       "group": "midi",
       "id": "midi.device_list",
       "mutating": false,
@@ -15587,6 +15832,9 @@
         "properties": {
           "client": {
             "type": "string"
+          },
+          "clients": {
+            "type": "array"
           },
           "configured": {
             "type": "string"
@@ -15602,6 +15850,70 @@
           }
         },
         "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "description": "End the learn midi.learn_start began; `cancelled` is false when none was on.",
+      "group": "midi",
+      "id": "midi.learn_cancel",
+      "mutating": false,
+      "requires": [],
+      "result_schema": {
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "description": "Whether a learn midi.learn_start began is on (`learning`), the `control` it is for, what the `last` one mapped (`control`, `channel`, `controller`; null when none has) and, when the last mapping was refused, why (`refusal`).",
+      "group": "midi",
+      "id": "midi.learn_get_state",
+      "mutating": false,
+      "requires": [],
+      "result_schema": {
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "feedback": {
+            "type": "boolean"
+          },
+          "parameter": {
+            "type": "string"
+          },
+          "soft_takeover": {
+            "type": "boolean"
+          },
+          "target": {
+            "type": "string"
+          },
+          "track": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "description": "Map the parameter named - 'track' and 'parameter', or 'target', as controller.map takes them - to the next MIDI controller that moves: any channel, any input. The mapping is made by controller.map, so it is one undo step and arrives as that command's project_changed event; the learn then ends. One learn at a time: another replaces it. Works with no interface. midi.learn_cancel ends it; midi.learn_get_state says what is waited for and what the last one mapped.",
+      "group": "midi",
+      "id": "midi.learn_start",
+      "mutating": false,
+      "requires": [],
+      "result_schema": {
         "type": "object"
       }
     },
@@ -16010,6 +16322,59 @@
           }
         },
         "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "bytes": {
+            "items": {
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "port": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "bytes"
+        ],
+        "type": "object"
+      },
+      "description": "For tests, with the test MIDI client only (audioengine/mididev \"Test (in-process, no device)\"; refused under any other): deliver `bytes` - one or more whole MIDI messages, each with its status byte, no SysEx - as if the device on input `port` (midi.device_list `readable`; default the first) had sent them. MIDI learn, the retrospective capture, the clock and every engine port subscribed to that input see them as they see a device's. `messages` says how many there were.",
+      "group": "midi",
+      "id": "midi.test_inject",
+      "mutating": false,
+      "requires": [],
+      "result_schema": {
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "after": {
+            "type": "integer"
+          },
+          "port": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "description": "For tests, with the test MIDI client only: the messages the engine sent, oldest first, each with its `number` (1 is the first), output `port` and `bytes`. `after` leaves out those up to that number and `port` those of other outputs; `sent` counts every message, and the last 1024 are kept.",
+      "group": "midi",
+      "id": "midi.test_sent",
+      "mutating": false,
+      "requires": [],
+      "result_schema": {
         "type": "object"
       }
     },
@@ -21215,6 +21580,66 @@
         "properties": {
           "clip": {
             "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "description": "The step cursor (`cursor`, ticks) of 'clip' - or, with none given, of the clip that takes the MIDI keys - whether that clip is `enabled`, and the `step` and `length` in force.",
+      "group": "note",
+      "id": "note.step_input_get",
+      "mutating": false,
+      "requires": [],
+      "result_schema": {
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "clip": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "length": {
+            "maximum": 1919808,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "position": {
+            "maximum": 1919808,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "step": {
+            "maximum": 1919808,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "clip"
+        ],
+        "type": "object"
+      },
+      "description": "Step entry from a MIDI keyboard, with no interface needed: while `enabled`, each key the clip's track receives is entered through note.step_input - at the clip's step cursor, with `length` ticks, moving the cursor on by `step` (both 12, a sixteenth, until set; `length` follows a new `step` unless given) - one undo step per key. One clip at a time: enabling another moves it. `position` puts the cursor somewhere, enabled or not: on by a step is a rest, back by one goes over the last step again. The note editor's own Step input mode is separate: use one of them.",
+      "group": "note",
+      "id": "note.step_input_set",
+      "mutating": false,
+      "requires": [],
+      "result_schema": {
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "clip": {
+            "type": "string"
           },
           "edits": {
             "type": "array"
@@ -23225,6 +23650,9 @@
           "path": {
             "type": "string"
           },
+          "plugin": {
+            "type": "string"
+          },
           "target": {
             "type": "string"
           }
@@ -23235,7 +23663,7 @@
         ],
         "type": "object"
       },
-      "description": "Open a file in the instrument a track already carries - what the instrument window's Open button does: an .sfz in the SFZ Player, a sample in the Audio File Processor. The instrument must be the one that opens the file's extension (browser.load puts a file on a NEW track instead). A file the instrument cannot load is refused and the instrument keeps what it had. One control.undo step restores the previous file and settings.",
+      "description": "Open a file in the instrument a track already carries - what the instrument window's Open button does: an .sfz in the SFZ Player, a sample in the Audio File Processor. The instrument must be the one that opens the file's extension (browser.load puts a file on a NEW track instead). A file the instrument cannot load is refused and the instrument keeps what it had. With `plugin` naming an effect (fx-<n>; default 'inst', the instrument) it is a file that effect runs: a .nam model in Neural Amp Modeler, on a channel, a track or a clip. The model is read in the background: dsp.get_state's `model_state` goes from loading to loaded or failed, and a failed one keeps the sound there was. One control.undo step restores the previous file and settings.",
       "group": "plugin",
       "id": "plugin.open_file",
       "mutating": true,
@@ -30192,6 +30620,25 @@
       "args_schema": {
         "additionalProperties": false,
         "properties": {
+          "as_loop": {
+            "type": "boolean"
+          },
+          "bit_rate": {
+            "enum": [
+              64,
+              128,
+              160,
+              192,
+              256,
+              320
+            ],
+            "type": "integer"
+          },
+          "compression_level": {
+            "maximum": 8,
+            "minimum": 0,
+            "type": "integer"
+          },
           "end_ticks": {
             "maximum": 2147483647,
             "minimum": 0,
@@ -30205,6 +30652,11 @@
               "mp3"
             ],
             "type": "string"
+          },
+          "loop_repeats": {
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "integer"
           },
           "operation": {
             "enum": [
@@ -30235,7 +30687,7 @@
         ],
         "type": "object"
       },
-      "description": "Queue a render to 'out' (absolute) as 'format': of the session as it is NOW (a snapshot is taken, so later edits do not change it), another project file ('project'), or one track as an output-only bounce ('operation':'bounce' with 'track'). Project renders may cover one range ('start_ticks' and 'end_ticks' together) with the export settings in force. Jobs run one after another in a child process without holding this surface ('start' false queues it without starting the queue now - it runs when the queue next runs); render.queue_list follows them and each ends with a report (bytes, sha256, time, loudness).",
+      "description": "Queue a render to 'out' (absolute) as 'format': of the session as it is NOW (a snapshot is taken, so later edits do not change it), another project file ('project'), or one track as an output-only bounce ('operation':'bounce' with 'track'). Project renders may cover one range ('start_ticks' and 'end_ticks' together) with the export settings in force; 'bit_rate', 'compression_level', 'loop_repeats' and 'as_loop' are render.render's. Jobs run one after another in a child process without holding this surface ('start' false queues it without starting the queue now - it runs when the queue next runs); render.queue_list follows them and each ends with a report (bytes, sha256, time, loudness).",
       "group": "render",
       "id": "render.queue_add",
       "mutating": false,
@@ -30418,12 +30870,31 @@
       "args_schema": {
         "additionalProperties": false,
         "properties": {
+          "as_loop": {
+            "type": "boolean"
+          },
+          "bit_rate": {
+            "enum": [
+              64,
+              128,
+              160,
+              192,
+              256,
+              320
+            ],
+            "type": "integer"
+          },
           "channels": {
             "enum": [
               "stereo",
               "surround"
             ],
             "type": "string"
+          },
+          "compression_level": {
+            "maximum": 8,
+            "minimum": 0,
+            "type": "integer"
           },
           "end_ticks": {
             "maximum": 2147483647,
@@ -30439,6 +30910,11 @@
             ],
             "type": "string"
           },
+          "loop_repeats": {
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "integer"
+          },
           "out": {
             "type": "string"
           },
@@ -30453,7 +30929,7 @@
         ],
         "type": "object"
       },
-      "description": "Render the current session to a file and return its hash (headless). Whole project by default; pass start_ticks and end_ticks TOGETHER to render only that span of the song (a selection), in which case the span is rendered exactly - no tail bar and no loop repetition - and the reply reports the range and the frame count. The render is started with the export settings in force: the preset applied through export.preset_apply (sample rate, bit depth, stereo mode), or the render path's own defaults when none is applied. `channels`: 'stereo' (the default; a surround master is folded with the ITU-R BS.775 downmix) or 'surround' - one WAV channel per speaker of the surround master (6 for 5.1, 8 for 7.1, WAVE_FORMAT_EXTENSIBLE with its channel mask), refused on a stereo master, for a format other than wav, and with the loudness report on; the reply's `channels` and `channel_layout` say what the file holds. The render is OFFLINE (no audio device), so hardware inserts are bypassed and the dry signal is rendered: the reply's `hardware_inserts` says so (hardware 'unavailable', `bypassed`, the inserts that are on); render.realtime plays the song through them. Runs in a CHILD process. The reply is sent when the child ends; OTHER connections are answered while it runs (the connection that sent it gets nothing else first), and the render is listed, with a cancel, in task.list and app.tasks (docs/RENDER-CHILD-WAIT.md).",
+      "description": "Render the current session to a file and return its hash (headless). Whole project by default; pass start_ticks and end_ticks TOGETHER to render only that span of the song (a selection), in which case the span is rendered exactly - no tail bar, and once unless `loop_repeats` says otherwise - and the reply reports the range and the frame count. The render is started with the export settings in force: the preset applied through export.preset_apply (sample rate, bit depth, stereo mode), or the render path's own defaults when none is applied. `bit_rate` (kbit/s, mp3 and ogg), `compression_level` (flac, 0 fastest to 8 smallest) set the encoder for this render, over the preset's; one the format has no use for is refused. `loop_repeats` plays the song's loop section, or the range given, that many times; `as_loop` leaves out the bar after the end that a whole-song render keeps for the tail. `channels`: 'stereo' (the default; a surround master is folded with the ITU-R BS.775 downmix) or 'surround' - one WAV channel per speaker of the surround master (6 for 5.1, 8 for 7.1, WAVE_FORMAT_EXTENSIBLE with its channel mask), refused on a stereo master, for a format other than wav, and with the loudness report on; the reply's `channels` and `channel_layout` say what the file holds. The render is OFFLINE (no audio device), so hardware inserts are bypassed and the dry signal is rendered: the reply's `hardware_inserts` says so (hardware 'unavailable', `bypassed`, the inserts that are on); render.realtime plays the song through them. Runs in a CHILD process. The reply is sent when the child ends; OTHER connections are answered while it runs (the connection that sent it gets nothing else first), and the render is listed, with a cancel, in task.list and app.tasks (docs/RENDER-CHILD-WAIT.md).",
       "group": "render",
       "id": "render.render",
       "mutating": false,
@@ -30464,8 +30940,17 @@
           "applied_preset": {
             "type": "string"
           },
+          "as_loop": {
+            "type": "boolean"
+          },
           "bit_depth": {
             "type": "string"
+          },
+          "bit_rate": {
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "bytes": {
             "type": "number"
@@ -30476,6 +30961,12 @@
           "channels": {
             "type": "integer"
           },
+          "compression_level": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "format": {
             "type": "string"
           },
@@ -30484,6 +30975,9 @@
           },
           "hardware_inserts": {
             "type": "object"
+          },
+          "loop_repeats": {
+            "type": "integer"
           },
           "path": {
             "type": "string"
@@ -30571,6 +31065,22 @@
       "args_schema": {
         "additionalProperties": false,
         "properties": {
+          "bit_rate": {
+            "enum": [
+              64,
+              128,
+              160,
+              192,
+              256,
+              320
+            ],
+            "type": "integer"
+          },
+          "compression_level": {
+            "maximum": 8,
+            "minimum": 0,
+            "type": "integer"
+          },
           "format": {
             "enum": [
               "wav",
@@ -30579,6 +31089,11 @@
               "mp3"
             ],
             "type": "string"
+          },
+          "loop_repeats": {
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "integer"
           },
           "out": {
             "type": "string"
@@ -30594,7 +31109,7 @@
         ],
         "type": "object"
       },
-      "description": "Export every unmuted track to its own file in an absolute directory: one stem per track, post-fader and post-effects, including that track's own sends and their tails, each rendered to the project's length plus 'tail_bars' bars (default 1, the whole-project render's own convention). The stems are written with the export settings in force - the sample rate, bit depth and stereo mode of the preset applied through export.preset_apply, or the render path's own defaults (44100 Hz, 16-bit, joint stereo) when none is applied; the reply names them. Returns the new file names. NOTE the declared bound: the render runs in a child process and this surface does not answer - not even control.ping - until it finishes (docs/KNOWN-LIMITATIONS.md).",
+      "description": "Export every unmuted track to its own file in an absolute directory: one stem per track, post-fader and post-effects, including that track's own sends and their tails, each rendered to the project's length plus 'tail_bars' bars (default 1, the whole-project render's own convention). The stems are written with the export settings in force - the sample rate, bit depth and stereo mode of the preset applied through export.preset_apply, or the render path's own defaults (44100 Hz, 16-bit, joint stereo) when none is applied; the reply names them. `bit_rate` (kbit/s, mp3 and ogg), `compression_level` (flac, 0 fastest to 8 smallest) set the encoder for these files, over the preset's; one the format has no use for is refused. `loop_repeats` plays the song's loop section that many times. Returns the new file names. NOTE the declared bound: the render runs in a child process and this surface does not answer - not even control.ping - until it finishes (docs/KNOWN-LIMITATIONS.md).",
       "group": "render",
       "id": "render.stems",
       "mutating": false,
@@ -30608,6 +31123,18 @@
           "bit_depth": {
             "type": "string"
           },
+          "bit_rate": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "compression_level": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "count": {
             "type": "integer"
           },
@@ -30616,6 +31143,9 @@
           },
           "format": {
             "type": "string"
+          },
+          "loop_repeats": {
+            "type": "integer"
           },
           "sample_rate": {
             "type": "integer"
@@ -34893,9 +35423,7 @@
       "group": "shortcuts",
       "id": "shortcuts.export",
       "mutating": false,
-      "requires": [
-        "interface"
-      ],
+      "requires": [],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -34940,9 +35468,7 @@
       "group": "shortcuts",
       "id": "shortcuts.import",
       "mutating": true,
-      "requires": [
-        "interface"
-      ],
+      "requires": [],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -34986,13 +35512,11 @@
         "required": [],
         "type": "object"
       },
-      "description": "Every action that can carry a keyboard shortcut: the menu actions ('scope' empty) and the arranger's, note editor's, automation editor's and Perform's own actions ('scope' names which - the same key may differ in each). A binding is its id, its scope, the registry command it declares, its current keys, the code's own default and whether the user overrode it; 'conflict' names the actions of the SAME scope already on those keys (a clash to resolve, while the same key in another scope is not one). 'query' filters by id, keys, command or scope; 'scope' keeps one context. 'conflict_count' is how many rows clash.",
+      "description": "Every action that can carry a keyboard shortcut: the menu actions ('scope' empty) and the arranger's, note editor's, automation editor's and Perform's own actions ('scope' names which - the same key may differ in each). A binding is its id, its scope, the registry command it declares, its current keys, the code's own default and whether the user overrode it; 'conflict' names the actions of the SAME scope already on those keys (a clash to resolve, while the same key in another scope is not one). 'query' filters by id, keys, command or scope; 'scope' keeps one context. 'conflict_count' is how many rows clash. Without a window the actions are the attached front end's (interface.attach `actions`) and every other id a key is stored for; each change to the map is announced as a `shortcuts_changed` event.",
       "group": "shortcuts",
       "id": "shortcuts.list",
       "mutating": false,
-      "requires": [
-        "interface"
-      ],
+      "requires": [],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -35033,9 +35557,7 @@
       "group": "shortcuts",
       "id": "shortcuts.preset_apply",
       "mutating": true,
-      "requires": [
-        "interface"
-      ],
+      "requires": [],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -35112,9 +35634,7 @@
       "group": "shortcuts",
       "id": "shortcuts.reset",
       "mutating": true,
-      "requires": [
-        "interface"
-      ],
+      "requires": [],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -35161,9 +35681,7 @@
       "group": "shortcuts",
       "id": "shortcuts.set",
       "mutating": true,
-      "requires": [
-        "interface"
-      ],
+      "requires": [],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -41185,6 +41703,36 @@
     {
       "args_schema": {
         "additionalProperties": false,
+        "properties": {
+          "max_width": {
+            "maximum": 1920,
+            "minimum": 16,
+            "type": "integer"
+          },
+          "seconds": {
+            "type": "number"
+          },
+          "ticks": {
+            "maximum": 2147483647,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "description": "One picture of the project's video, for a preview that follows the play head: the frame at song position `ticks` or `seconds` (the play head when neither is given), at most `max_width` pixels wide (480; never larger than the video), written as a PNG. `file` is its path - each call a new name, the last 8 are kept, and all go when the instance ends - with `clip`, `clip_seconds`, `width` and `height`. Outside every clip `clip` and `file` are empty: there is no picture. For many frames use video.render_frames. The project is not changed.",
+      "group": "video",
+      "id": "video.frame",
+      "mutating": false,
+      "requires": [],
+      "result_schema": {
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
         "properties": {},
         "required": [],
         "type": "object"
@@ -42397,11 +42945,44 @@
     {
       "args_schema": {
         "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "description": "One saved layout as it was given: its 'kind' and 'data'. 'name' is one of window.layout_list's; without it, the layout the project remembers. A front end asked to apply a layout reads it here.",
+      "group": "window",
+      "id": "window.layout_get",
+      "mutating": false,
+      "requires": [],
+      "result_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "object"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
+    },
+    {
+      "args_schema": {
+        "additionalProperties": false,
         "properties": {},
         "required": [],
         "type": "object"
       },
-      "description": "The personal library's layout names, its limit, whether the project remembers a layout of its own ('project_layout', window.layout_project_*), and whether a project's layout is on screen with the personal one put aside ('project_layout_shown').",
+      "description": "The personal library's layout names, its limit, whether the project remembers a layout of its own ('project_layout', window.layout_project_*), and whether a project's layout is on screen with the personal one put aside ('project_layout_shown'). 'kinds' says whose each layout is (name -> \"qt\" for the built-in window's, else the front end's 'kind'), and 'project_layout_kind' the project's.",
       "group": "window",
       "id": "window.layout_list",
       "mutating": false,
@@ -42409,6 +42990,9 @@
       "result_schema": {
         "additionalProperties": false,
         "properties": {
+          "kinds": {
+            "type": "object"
+          },
           "layouts": {
             "type": "array"
           },
@@ -42417,6 +43001,9 @@
           },
           "project_layout": {
             "type": "boolean"
+          },
+          "project_layout_kind": {
+            "type": "string"
           },
           "project_layout_shown": {
             "type": "boolean"
@@ -42470,17 +43057,22 @@
     {
       "args_schema": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "data": {
+            "type": "object"
+          },
+          "kind": {
+            "type": "string"
+          }
+        },
         "required": [],
         "type": "object"
       },
-      "description": "Remember the window layout on screen with the project (the same parts window.layout_save keeps: 'captures' lists them), replacing the one it remembered ('replaced'). Saved with the project and put back when it opens; one undo step ('changed' false, and no step, when it remembered just this one).",
+      "description": "Remember the window layout on screen with the project (the same parts window.layout_save keeps: 'captures' lists them), replacing the one it remembered ('replaced'). Saved with the project and put back when it opens; one undo step ('changed' false, and no step, when it remembered just this one). A front end in another process gives its own layout as 'kind' and 'data', as in window.layout_save.",
       "group": "window",
       "id": "window.layout_project_save",
       "mutating": true,
-      "requires": [
-        "interface"
-      ],
+      "requires": [],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -42534,6 +43126,12 @@
       "args_schema": {
         "additionalProperties": false,
         "properties": {
+          "data": {
+            "type": "object"
+          },
+          "kind": {
+            "type": "string"
+          },
           "name": {
             "type": "string"
           },
@@ -42546,13 +43144,11 @@
         ],
         "type": "object"
       },
-      "description": "Save the window layout - the view, the open, pinned and floating panels and the splitter sizes ('captures' lists the parts kept) - under 'name' in the personal library, replacing one of that name ('replaced') unless 'replace' is false, when a name in use is refused. At most 32 are kept ('max_layouts'), in the config file; one undo step.",
+      "description": "Save the window layout - the view, the open, pinned and floating panels and the splitter sizes ('captures' lists the parts kept) - under 'name' in the personal library, replacing one of that name ('replaced') unless 'replace' is false, when a name in use is refused. At most 32 are kept ('max_layouts'), in the config file; one undo step. A front end in another process gives its own layout as 'kind' (its name) and 'data' (an object only it reads); without them it is the layout of this instance's window.",
       "group": "window",
       "id": "window.layout_save",
       "mutating": true,
-      "requires": [
-        "interface"
-      ],
+      "requires": [],
       "result_schema": {
         "additionalProperties": false,
         "properties": {
@@ -44171,7 +44767,7 @@
       }
     }
   ],
-  "count": 970,
+  "count": 984,
   "instance": {
     "binary": null,
     "binary_bytes": null,
@@ -44179,15 +44775,15 @@
     "lane": "/home/kruzzzzy/Documents/AI_KOS_PROJECT/projects/zene-studio-program/zene-fable-rune/tools/zene-pa-agentctl",
     "lane_head": null,
     "proto": 1,
-    "source_socket": "/tmp/zctl-run-9sl_7k_v/zene.sock",
-    "version": "0.4.0-alpha.8857+e100cbb"
+    "source_socket": "/tmp/zctl-run-rhaaw39g/zene.sock",
+    "version": "0.4.0-alpha.8858+3a6fded"
   },
   "kind": "zene-control-command-list",
   "proto": 1,
   "schema": 1,
   "surface": {
-    "group_count": 80,
-    "id_count": 970,
-    "ids_sha256": "08725c41beb54af271b5cbd35d5b1e9837ffdc351cc514f6927c9b31575e3a8e"
+    "group_count": 81,
+    "id_count": 984,
+    "ids_sha256": "cad1ddaf3612fed586a42a2521e4697aaddc9b722980373d48492a44b50dd054"
   }
 }

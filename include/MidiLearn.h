@@ -32,6 +32,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 
 namespace lmms
 {
@@ -88,6 +89,13 @@ public:
 	//! is kept as a QPointer, so it is nulled by the model's own destruction
 	//! instead of going stale while a binding is in flight.
 	void setFocusTarget(AutomatableModel* model);
+
+	/*! Arms a learn for @a target whose binding @a binder makes, instead of bindFocusedControl(): it is called once, on the
+	 *  GUI thread, with the 1-based channel and the controller number (midi.learn_start makes the mapping an undoable
+	 *  command). setEnabled() either way ends such a learn, so the two kinds cannot be on together. GUI thread only. */
+	void learnFor(AutomatableModel* target, std::function<void(int, int)> binder);
+	//! Whether a learnFor() is still waiting for its control-change. GUI thread only.
+	bool hasBinder() const { return m_binder != nullptr; }
 	AutomatableModel* focusTarget() const;
 
 	//! The single entry point every MIDI input path feeds. Called from the MIDI
@@ -152,6 +160,8 @@ private:
 	//! the GUI thread); it reads this flag instead.
 	std::atomic<bool> m_focusTargetSet{false};
 	QPointer<AutomatableModel> m_focusTarget;
+	//! What makes the binding of a learnFor(); empty for the ordinary learn. GUI thread only.
+	std::function<void(int, int)> m_binder;
 
 	std::atomic<unsigned int> m_bindingCount{0};
 	std::atomic<Qt::HANDLE> m_lastBindingThreadId{nullptr};

@@ -3040,6 +3040,13 @@ bool Song::restoreGuiSection(const QDomElement & element)
 	}
 	if( getGUI() == nullptr )
 	{
+		// A render child has no timeline of its own to restore, but `--loop-repeats` plays the project's loop section:
+		// its two ends are read here, and the section stays preserved and reported like the other four.
+		if( element.nodeName() == getTimeline(PlayMode::Song).nodeName() && element.hasAttribute( "lp1pos" ) )
+		{
+			getTimeline(PlayMode::Song).setLoopPoints( TimePos( element.attribute( "lp0pos" ).toInt() ),
+				TimePos( element.attribute( "lp1pos" ).toInt() ) );
+		}
 		// The notes are project content, not window state: claimed and kept (project.notes_get reads them,
 		// buildProjectDocument writes them back) instead of carried through as an unclaimed section.
 		if( element.nodeName() == QLatin1String( "projectnotes" ) )

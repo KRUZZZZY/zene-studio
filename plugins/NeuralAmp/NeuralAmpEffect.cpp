@@ -324,6 +324,22 @@ QString NeuralAmpEffect::modelStatus() const
 }
 
 
+Effect::OpenedFile NeuralAmpEffect::openedFile() const
+{
+	bool busy = false;
+	{
+		std::lock_guard<std::mutex> lock(m_loadMutex);
+		busy = m_hasPending || m_workerRunning;
+	}
+	OpenedFile file{modelPath(), QStringLiteral("loading"), modelStatus()};
+	if (busy) { return file; }
+	// The worker is done, and it always leaves one of these: the status it wrote last is the outcome.
+	if (file.path.isEmpty()) { file.state = QStringLiteral("none"); }
+	else { file.state = file.status.startsWith(QLatin1String("loaded ")) ? QStringLiteral("loaded") : QStringLiteral("failed"); }
+	return file;
+}
+
+
 Effect::ProcessStatus NeuralAmpEffect::processImpl(
 	SampleFrame* buf, const f_cnt_t frames)
 {

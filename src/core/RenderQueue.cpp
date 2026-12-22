@@ -341,7 +341,11 @@ int RenderQueue::add(RenderJob job)
 	job.state = RenderJob::State::Queued;
 	job.phase = QStringLiteral("queued");
 	job.queuedMs = now();
-	if (job.kind == RenderJob::Kind::Render) { job.settings = ControlExportPresetSettings::effective(); }
+	if (job.kind == RenderJob::Kind::Render)
+	{
+		job.settings = ControlExportPresetSettings::effective();
+		controlReadRenderOptions(job.options, job.format, &job.settings.options);
+	}
 	m_jobs.push_back(job);
 	// 0.5.0 theme 24: the job is listed in the task area from the moment it is queued, with the queue's own cancel.
 	m_jobs.back().taskToken = TaskCenter::instance().begin(this, job.id,

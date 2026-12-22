@@ -391,6 +391,8 @@ set(LMMS_SRCS
 	core/ControlCommandsNoteExpression.cpp
 	core/ControlCommandsMidi.cpp
 	core/ControlCommandsMidiTakes.cpp
+	core/ControlCommandsMidiEntry.cpp
+	core/ControlCommandsMidiTest.cpp
 	core/ControlCommandsMidiReconnect.cpp
 	core/ControlCommandsMidiReconnectEdit.cpp
 	core/ControlCommandsNotes.cpp
@@ -525,6 +527,7 @@ set(LMMS_SRCS
 	# (controlExportPresetRenderArgs), so there is no second render path.
 	core/ControlCommandsExportPresets.cpp
 	core/ControlExportPresetSupport.cpp
+	core/ControlRenderOptions.cpp
 	# board card #709: the feedback.* group - the cycle-permitted
 	# signal-graph submode (get_state / enable / disable) and its engine seam.
 	core/ControlCommandsFeedback.cpp
@@ -1014,6 +1017,9 @@ set(LMMS_SRCS
 	core/VideoAudioExtract.cpp
 	core/VideoFramePump.cpp
 	core/ControlCommandsVideo.cpp
+	core/ControlCommandsInterface.cpp
+	core/ControlCommandsVideoFrame.cpp
+	core/ControlFrontEnd.cpp
 	core/ControlCommandsVideoRender.cpp
 	core/ControlReversibilityTableVideo.cpp
 	# 0.5.0 theme 24: the background task area's reporting API and task.* commands.
@@ -1420,6 +1426,7 @@ set(LMMS_SRCS
 	core/midi/MidiJack.cpp
 	core/midi/MidiOss.cpp
 	core/midi/MidiSndio.cpp
+	core/midi/MidiTest.cpp
 	core/midi/MidiApple.cpp
 	core/midi/MidiPort.cpp
 	core/midi/MidiReconnect.cpp
