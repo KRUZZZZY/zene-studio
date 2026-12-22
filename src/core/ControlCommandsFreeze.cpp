@@ -80,10 +80,18 @@ std::vector<Track::FrozenTake::MutedClip> control::isolateFreezeRegion(Track* tr
 		const BounceInPlace::Range& range, QJsonArray* cut)
 {
 	std::vector<std::pair<tick_t, tick_t>> split;
+	QVector<Clip*> inside;
+	arrangement::isolateRegion(track, range.start, range.end, &split, &inside);
 	std::vector<Track::FrozenTake::MutedClip> muted;
-	for (const auto& piece : arrangement::isolateRegion(track, range.start, range.end, &split))
+	muted.reserve(static_cast<std::size_t>(inside.size()));
+	for (const Clip* clip : inside)
 	{
-		muted.push_back(Track::FrozenTake::MutedClip{piece.first, piece.second});
+		// BUG 5 (cluster new-p10-33): the record names the clip's STABLE id beside its window. Two clips can
+		// share a window exactly, and a record of the window alone muted - and later released - whichever of
+		// the pair came first: the clip the USER had muted, while the clip the freeze meant to mute played on
+		// under the take.
+		muted.push_back(Track::FrozenTake::MutedClip{clip->startPosition().getTicks(),
+			clip->length().getTicks(), clip->id()});
 	}
 	for (const auto& clip : split)
 	{

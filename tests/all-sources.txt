@@ -3158,6 +3158,7 @@ tests/src/core/ExternalMidiDeviceMidiOutRetentionTest.h
 tests/src/core/ExternalMidiDeviceTest.cpp
 tests/src/core/FileSizeLimitTestSupport.h
 tests/src/core/FixedRateAudioDevice.h
+tests/src/core/FreezeMutedClipIdentityTest.cpp
 tests/src/core/FreezeRegionRepairTest.cpp
 tests/src/core/FrozenTakeCapacityTest.cpp
 tests/src/core/FrozenTakeHandoffTest.cpp

@@ -3076,6 +3076,12 @@ docs/qwen-fixes-2026-10/sol-train-62-file-length-3145.md
 # cluster new-p12-317: WAV export write/close failure reporting (device, render, RenderManager).
 tests/src/core/ExportWavWriteErrorTest.cpp
 tests/src/core/FreezeRegionRepairTest.cpp
+# cluster new-p10-33: a region freeze records the clip it muted by its STABLE id, so two clips at the same
+# window are told apart; a window-only record (an older file) keeps working. Companion to FreezeRegionRepairTest,
+# which is at the file-length ratchet's limit.
+tests/src/core/FreezeMutedClipIdentityTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p10-33.md
+docs/qwen-fixes-2026-10/cluster-new-p10-33-port.md
 tests/src/core/FrozenTakeCapacityTest.cpp
 tests/src/core/FrozenTakeHandoffTest.cpp
 tests/src/core/FrozenTakeRoundTwoTest.cpp
