@@ -1179,6 +1179,38 @@ private slots:
 			qPrintable(QStringLiteral("a refused fractional argument changed the clip: %1")
 				.arg(describe(takeOf(clip)))));
 	}
+
+	//! A fractional step field (slot/timing/velocity) inside groove.set's
+	//! steps[] is refused, not truncated toward zero into a different step.
+	void fractionalStepFieldsAreRefused()
+	{
+		const int groovesBefore = projectPool().size();
+		const auto setWithStep = [](const QJsonObject& step) {
+			return run(QStringLiteral("groove.set"),
+				{{QStringLiteral("name"), QStringLiteral("fracstep")},
+					{QStringLiteral("length_ticks"), 48}, {QStringLiteral("step_ticks"), 12},
+					{QStringLiteral("steps"), QJsonArray{step}}});
+		};
+		const QVector<QJsonObject> fractionalSteps{
+			{{QStringLiteral("slot"), 1.8}, {QStringLiteral("timing"), 3},
+				{QStringLiteral("velocity"), 100}},
+			{{QStringLiteral("slot"), 1}, {QStringLiteral("timing"), 2.5},
+				{QStringLiteral("velocity"), 100}},
+			{{QStringLiteral("slot"), 1}, {QStringLiteral("timing"), 3},
+				{QStringLiteral("velocity"), 100.5}},
+			{{QStringLiteral("slot"), -0.5}, {QStringLiteral("timing"), 3},
+				{QStringLiteral("velocity"), 100}},
+		};
+		for (const QJsonObject& step : fractionalSteps)
+		{
+			const ControlResult refused = setWithStep(step);
+			QVERIFY2(!refused.ok, "a fractional step field was accepted");
+			QCOMPARE(refused.errorKind, ControlErrorKind::InvalidArgs);
+			QVERIFY2(projectPool().find(QStringLiteral("fracstep")) == nullptr,
+				"a groove with a truncated fractional step was written");
+			QCOMPARE(projectPool().size(), groovesBefore);
+		}
+	}
 };
 
 QTEST_GUILESS_MAIN(ControlGrooveCommandsTest)
