@@ -35,6 +35,9 @@
 #include <QTemporaryDir>
 #include <QXmlStreamReader>
 
+#include <cstddef>
+#include <cstdint>
+
 #include "ConfigManager.h"
 #include "ControlRegistry.h"
 #include "Engine.h"
@@ -74,6 +77,26 @@ QJsonObject audioCell(int track, int scene)
 	return {{QStringLiteral("track"), track}, {QStringLiteral("scene"), scene}, {QStringLiteral("type"), QStringLiteral("audio")},
 		{QStringLiteral("source"), QStringLiteral("loop%1.wav").arg(track)}};
 }
+
+/*! 4929: fill the scheduler's bounded command queue until @a free entries are left. No audio thread runs in this
+ *  binary, so the space stays what this leaves it; a stop for a slot nothing launched is a no-op once drained. */
+void fillCommandQueue(SessionScheduler& scheduler, std::size_t free)
+{
+	while (scheduler.commandQueueSpace() > free)
+	{
+		QVERIFY(scheduler.requestStop(254, 511, LaunchMode::Trigger, LaunchQuantisation::None));
+	}
+}
+
+/*! 4929: empty the queue again - one period takes CommandQueueCapacity commands - so the next test starts clean. */
+void drainCommandQueue(SessionScheduler& scheduler)
+{
+	scheduler.processAudio(clockAt(0), 16);
+	QCOMPARE(int(scheduler.commandQueueSpace()), int(SessionScheduler::CommandQueueCapacity));
+}
+
+/*! The ProjectJournal's depth: one more per recorded undo step. */
+int undoDepth() { return run(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt(); }
 
 /*! The <session setlist="..."/> the config file at @a path holds, as {items, index}: the setlist a restart
  *  reads back. An empty object while the file holds none (or does not exist yet). */
@@ -192,6 +215,65 @@ private slots:
 		// A left-out 'bars' still links the chain to the row's length.
 		QVERIFY(run(QStringLiteral("session.set_playlist"), {{QStringLiteral("scenes"), QJsonArray{0, 1}}}).ok);
 		QVERIFY(model.scene(0).followActions().front().linked);
+	}
+
+	/*! 4929: arming a playlist is one queue entry per scene's plan, and the queue is bounded. With no room the
+	 *  command used to report success while every plan was dropped - the chains written, the scheduler never told -
+	 *  so it is refused BEFORE the model is touched: a success now means every step of the playlist is armed. */
+	void aPlaylistTheQueueCannotTakeIsRefused()
+	{
+		SessionScheduler& scheduler = Engine::getSong()->sessionScheduler();
+		// aNegativePlaylistLengthIsRefused left chains on scenes 0 and 1: clear them so "nothing written" below
+		// reads as an empty chain, as it did before that test existed.
+		drainCommandQueue(scheduler);
+		QVERIFY(run(QStringLiteral("session.set_playlist"),
+			{{QStringLiteral("scenes"), QJsonArray{0, 1}}, {QStringLiteral("clear"), true}}).ok);
+		drainCommandQueue(scheduler);
+		fillCommandQueue(scheduler, 0);
+		const std::uint64_t dropped = scheduler.droppedCommands();
+		const int depth = undoDepth();
+		const ControlResult refused = run(QStringLiteral("session.set_playlist"),
+			{{QStringLiteral("scenes"), QJsonArray{0, 1}}, {QStringLiteral("bars"), 2}});
+		QCOMPARE(refused.errorKind, ControlErrorKind::Refused);
+		QVERIFY2(refused.errorMessage.contains(QStringLiteral("2 queue entries")), qPrintable(refused.errorMessage));
+		const SessionModel& model = Engine::getSong()->sessionModel();
+		QVERIFY(model.scene(0).followActions().empty());  // nothing written: no chain the engine never got
+		QVERIFY(model.scene(1).followActions().empty());
+		QCOMPARE(undoDepth(), depth);                    // and no undo step for a playlist that did not land
+		QVERIFY(scheduler.droppedCommands() == dropped);  // nor plans pushed at and dropped on the floor
+		drainCommandQueue(scheduler);
+	}
+
+	/*! 4929: the count is exact - a playlist that fits arms every step and uses every entry it needs, and one
+	 *  entry short refuses it (arming and clearing alike: one plan per scene either way) with the chains kept. */
+	void aPlaylistNeedsOneQueueEntryPerScene()
+	{
+		SessionScheduler& scheduler = Engine::getSong()->sessionScheduler();
+		drainCommandQueue(scheduler);
+		fillCommandQueue(scheduler, 2);
+		const ControlResult armed = run(QStringLiteral("session.set_playlist"),
+			{{QStringLiteral("scenes"), QJsonArray{2, 1}}, {QStringLiteral("bars"), 1}});
+		QVERIFY2(armed.ok, qPrintable(armed.errorMessage));
+		QCOMPARE(int(scheduler.commandQueueSpace()), 0);  // exactly the two plans it needed
+		const SessionModel& model = Engine::getSong()->sessionModel();
+		QCOMPARE(model.scene(2).followActions().front().jumpTo, 1);
+		QCOMPARE(model.scene(1).followActions().front().type, FollowAction::Type::Stop);
+
+		drainCommandQueue(scheduler);
+		fillCommandQueue(scheduler, 1);
+		QCOMPARE(run(QStringLiteral("session.set_playlist"), {{QStringLiteral("scenes"), QJsonArray{0, 1}}}).errorKind,
+			ControlErrorKind::Refused);
+		QVERIFY(model.scene(0).followActions().empty());                                // two plans need two entries
+		QCOMPARE(model.scene(1).followActions().front().type, FollowAction::Type::Stop);  // and it keeps the chain it has
+		QCOMPARE(run(QStringLiteral("session.set_playlist"),
+			{{QStringLiteral("scenes"), QJsonArray{2, 1}}, {QStringLiteral("clear"), true}}).errorKind, ControlErrorKind::Refused);
+		QVERIFY(!model.scene(2).followActions().empty());  // a clear arms one plan per scene too, so it is refused as well
+		drainCommandQueue(scheduler);
+
+		QVERIFY(run(QStringLiteral("control.undo")).ok);  // one honest step: the undo takes the chains back off
+		QVERIFY(model.scene(2).followActions().empty());
+		QVERIFY(model.scene(1).followActions().empty());
+		drainCommandQueue(scheduler);
 	}
 
 	void theSetlistIsAPreference()
