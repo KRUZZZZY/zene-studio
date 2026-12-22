@@ -109,6 +109,9 @@ CollabLink::CollabLink(QSslSocket* socket, int maxLineBytes, QObject* parent) :
 	m_socket->setParent(this);
 	m_socket->setSocketOption(QAbstractSocket::KeepAliveOption, 1);
 	m_socket->setSocketOption(QAbstractSocket::LowDelayOption, 1);
+	// Bounds what Qt buffers from the peer between two reads: the default (0) lets it buffer without limit, so a
+	// burst of short lines would wait here whole instead of being dispatched as it arrives.
+	m_socket->setReadBufferSize(MaxReadChunkBytes);
 	connect(m_socket, &QIODevice::readyRead, this, &CollabLink::onReadyRead);
 	connect(m_socket, &QAbstractSocket::disconnected, this, &CollabLink::onDisconnected);
 	// Whatever arrived together with the end of the handshake is read on the next turn of the loop, after the
@@ -180,23 +183,42 @@ bool CollabLink::takeLine(QByteArray* line)
 void CollabLink::onReadyRead()
 {
 	if (m_closed) { return; }
-	m_buffer.append(m_socket->readAll());
+	// One step at a time, dispatching as we go: the per-line cap bounds one line, this bounds the batch, so a
+	// peer that sends a burst of short lines cannot make one readyRead retain the whole burst.
+	while (!m_closed && m_socket->bytesAvailable() > 0)
+	{
+		const QByteArray chunk = m_socket->read(MaxReadChunkBytes);
+		if (chunk.isEmpty()) { break; }  // readable a moment ago, nothing to take now: wait for the next readyRead
+		m_buffer.append(chunk);
+		if (!dispatchLines()) { return; }
+	}
+}
+
+bool CollabLink::dispatchLines()
+{
 	QByteArray line;
 	while (!m_closed)
 	{
-		const qsizetype end = m_buffer.indexOf('\n');
-		if (end < 0) { break; }
+		// Resume the search where it stopped: a line that spans several read steps is not scanned again per step.
+		const qsizetype end = m_buffer.indexOf('\n', m_scanned);
+		if (end < 0)
+		{
+			m_scanned = m_buffer.size();
+			break;
+		}
 		if (end > m_maxLineBytes)
 		{
 			close(QStringLiteral("a message was over the size limit"));
-			return;
+			return false;
 		}
 		if (!takeLine(&line)) { break; }
+		m_scanned = 0;  // the line left the front of the buffer: the rest moved down with it
 		const QJsonDocument document = QJsonDocument::fromJson(line.trimmed());
 		emit received(document.isObject() ? document.object() : QJsonObject(), line);
 	}
 	// A line that never ends is bounded: past the cap the connection is closed rather than buffered.
 	if (!m_closed && m_buffer.size() > m_maxLineBytes) { close(QStringLiteral("a message was over the size limit")); }
+	return !m_closed;
 }
 
 } // namespace lmms::collab
