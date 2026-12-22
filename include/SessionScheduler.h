@@ -30,6 +30,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include <QtCore/QList>
+
 #include "LmmsTypes.h"
 #include "SessionArrangementRecorder.h"
 #include "SessionAudioRecorder.h"
@@ -262,12 +264,40 @@ public:
 	bool publishSlotContent( int track, int scene, int patternId, tick_t loopLengthTicks,
 		bool legato = false, tick_t startTicks = 0, const SampleBuffer* clip = nullptr, const SessionAudioShape& audio = {} ) noexcept;
 
+	//! One cell the audio thread refused to install because the content table
+	//! was full (3537). patternId is what the cell tried to publish
+	//! (-1 for an audio cell, whose clip pointer is not carried here).
+	struct RefusedContentCell
+	{
+		int track = -1;
+		int scene = -1;
+		int patternId = -1;
+	};
+	//! The cells whose content was queued but never installed because the
+	//! fixed content table was full, in slot-index order (NOT refusal order:
+	//! a refusal takes the first empty slot, so a cell that installs and a
+	//! later refusal can reuse its slot). At most MaxRefusedContentCells are
+	//! listed: past that the audio thread evicts the cell it has refused
+	//! longest ago, so a flood keeps the newest cells and the rest are visible
+	//! only through droppedCommands(). A cell that later installs (an entry was
+	//! freed) is no longer listed. Model thread; builds a short list from the
+	//! audio thread's fixed slots - the one snapshot a caller needs to name the
+	//! unpublished cells, which droppedCommands() alone cannot do. Cells whose
+	//! track is outside 0..32767 or scene outside 0..65535 cannot be packed and
+	//! are counted but not listed (the grid clamps at 256 tracks x 512 scenes).
+	QList<RefusedContentCell> refusedContentCells() const noexcept;
+	//! Number of refused-cell slots; fixed, so the audio thread never
+	//! allocates recording a refusal.
+	static constexpr std::size_t MaxRefusedContentCells = 128;
+
 	//! What this column should render this period (#597). Audio thread.
 	SessionSlotPlayback playbackForColumn( int track ) const noexcept;
 
 	//! Q050-489: commands that can still be queued now - a lower bound, the audio thread only frees more. Model thread.
 	std::size_t commandQueueSpace() const noexcept { return m_queue.space(); }
-	//! Commands refused because the queue was full. Any thread.
+	//! Commands refused because the queue was full, or because a fixed table
+	//! had no free entry (a press, a Follow plan, a scene plan, or a content
+	//! cell - see refusedContentCells()). Any thread.
 	std::uint64_t droppedCommands() const noexcept
 	{
 		return m_dropped.load( std::memory_order_relaxed );
@@ -514,6 +544,13 @@ private:
 	void applyCommand( const Command& command, const SessionClockContext& ctx ) noexcept;
 	//! Audio thread: applies one published cell's content (#597); body in SessionPlayback.cpp.
 	bool applySlotContent( const SessionSlotContent& content ) noexcept;
+	//! Audio thread: records (or clears) one refused content cell in the fixed
+	//! slots; bounded, no allocation. Bodies in SessionPlayback.cpp.
+	void noteRefusedContentCell( const SessionSlotContent& content ) noexcept;
+	void noteContentInstalled( const SessionSlotContent& content ) noexcept;
+	//! Audio thread: clears the refused-cell slots (a project change, beside
+	//! m_slotContent.clear()); body in SessionPlayback.cpp.
+	void clearRefusedContentCells() noexcept;
 	//! Publishes one start event for the model thread. Audio thread; body in SessionFollow.cpp.
 	void publishStart( tick_t line, tick_t observed ) noexcept;
 	//! Applies a pending reset() request. True when everything was dropped.
@@ -588,6 +625,21 @@ private:
 	//! Audio thread, once per period: each column's phase and scene, packed per column.
 	void publishColumns() noexcept;
 	std::array<std::atomic<std::uint32_t>, PublishedColumns> m_columnStates{};
+
+	//! The refused-cell slots the model thread reads (3537): written only by
+	//! the audio thread (applyCommand's Content branch). One slot is ONE atomic
+	//! word - valid(1) | track(15) | scene(16) | pattern(32), bit 63 down - so
+	//! a reader gets a consistent cell from a single acquire load and (0,0) is
+	//! representable (0 means empty). The model thread scans every slot; there
+	//! is no shared count.
+	std::array<std::atomic<std::uint64_t>, MaxRefusedContentCells> m_refusedContent{};
+	//! Audio-thread-only bookkeeping, parallel to m_refusedContent: when each
+	//! slot was last refused (a newer refusal has a larger stamp), used to
+	//! evict the stalest cell when every slot is taken. A 32-bit stamp wraps
+	//! after 2^32 refusals; the eviction order is then wrong for one lap, which
+	//! only decides WHICH cell of an overflowing flood is listed.
+	std::array<std::uint32_t, MaxRefusedContentCells> m_refusedStamp{};
+	std::uint32_t m_refusedClock = 0;
 
 	std::array<InstalledScenePlan, MaxFollowPlans> m_scenePlans{};
 	int m_activeScene = -1;

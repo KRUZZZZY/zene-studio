@@ -3500,6 +3500,7 @@ tests/src/core/SessionNoOpUndoStepTest.cpp
 tests/src/core/SessionPerformTest.cpp
 tests/src/core/SessionPlaybackRenderTest.cpp
 tests/src/core/SessionPlaybackTest.cpp
+tests/src/core/SessionRefusedCellsTest.cpp
 tests/src/core/SessionSceneFollowTest.cpp
 tests/src/core/SessionSchedulerRenderTest.cpp
 tests/src/core/SessionSchedulerTest.cpp
