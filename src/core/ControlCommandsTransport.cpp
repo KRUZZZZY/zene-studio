@@ -290,9 +290,15 @@ void registerTransportCommands(ControlRegistry& registry)
 			Song* song = Engine::getSong();
 			const int previous = song->getTempo();
 			const int bpm = static_cast<int>(args.value(QStringLiteral("bpm")).toDouble());
-			// A Song-level journal checkpoint gives the engine's own undo stack a
-			// real inverse for this change (SPEC A16, ProjectJournal).
-			song->addJournalCheckPoint();
+			// The tempo is a scalar on the Song's tempo IntModel, a
+			// JournallingObject of its own, so checkpointing the MODEL gives
+			// the engine's own undo stack a real inverse for exactly the value
+			// this command changes (SPEC A16, ProjectJournal) - the same
+			// mechanism track.set_mute uses for its BoolModel. A Song-level
+			// checkpoint would capture only TrackContainer::saveSettings (the
+			// tracks), not the BPM, and undoing through it would remake every
+			// track to restore a tempo it never contained.
+			song->tempoModel().addJournalCheckPoint();
 			song->setTempo(bpm);
 
 			QJsonObject result;
@@ -303,7 +309,7 @@ void registerTransportCommands(ControlRegistry& registry)
 				QJsonObject{{QStringLiteral("op"), QStringLiteral("transport.set_tempo")},
 					{QStringLiteral("args"), QJsonObject{{QStringLiteral("bpm"), previous}}}});
 			transaction.insert(QStringLiteral("reversible"), true);
-			transaction.insert(QStringLiteral("mechanism"), QStringLiteral("ProjectJournal (Song checkpoint)"));
+			transaction.insert(QStringLiteral("mechanism"), QStringLiteral("ProjectJournal (tempo model checkpoint)"));
 			result.insert(QStringLiteral("__transaction"), transaction);
 			return ControlResult::success(result);
 		};
