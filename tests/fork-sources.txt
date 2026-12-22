@@ -1,6 +1,11 @@
 # Sources added by this fork on top of upstream master 4e677cb6c6ab.
 # Train 77: tests/src/core/ControlLinkCommandsTestParts.h holds unchanged test slot definitions split to stay within the file-length limit.
 #
+# 2026-12-15 (cluster new-p17-242): tests/src/core/BrowserIndexCancelTest.cpp is fork-NEW - a
+# cancelled (or failed-save) index scan publishes the walk's final scanned/analysed counts
+# instead of the last 64-file checkpoint (often zero); cancellation is injected at an exact
+# file count through the LMMS_TESTING scan-progress probe, no timing. Emitted below beside
+# BrowserIndexLoadTest.cpp; no other entry changed.
 # The entry list below is the byte-exact output of the command under "Regenerate with".
 # 2026-09-16 (030/ratchet-decision): the manifest's own verify step below was run and did NOT
 # print REPRODUCES - ten entries were not derivable by the recipe (seven fork-NEW tests/*.py
@@ -2949,6 +2954,7 @@ tests/src/core/BandLimitedWaveTest.cpp
 tests/src/core/BasicFiltersSampleRateTest.cpp
 tests/src/core/BrowserCatalogTest.cpp
 tests/src/core/BrowserFeaturesWindowTest.cpp
+tests/src/core/BrowserIndexCancelTest.cpp
 tests/src/core/BrowserIndexLoadTest.cpp
 tests/src/core/BrowserIndexScanProgressTest.cpp
 tests/src/core/BrowserIndexStoreWriteTest.cpp
