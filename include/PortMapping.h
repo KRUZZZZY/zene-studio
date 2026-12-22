@@ -169,6 +169,8 @@ public:
 	explicit PortMapping(QObject* parent = nullptr);
 	~PortMapping() override;
 
+	/*! Asks the router (PCP/NAT-PMP first, then UPnP) to open \a internalPort for peers. Port 0 names no listening
+	 *  endpoint, so start(0) asks neither mapper: it reports that refusal through finished(), with busy() false. */
 	void start(quint16 internalPort);
 	void stop();
 	bool busy() const { return m_busy; }

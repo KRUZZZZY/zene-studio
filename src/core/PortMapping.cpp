@@ -115,6 +115,15 @@ void PortMapping::start(quint16 internalPort)
 {
 	stop();
 	m_internal = internalPort;
+	if (internalPort == 0)
+	{
+		// Port 0 is bind()'s "any free port", not an endpoint a peer can connect to: asking a router to open it
+		// would map a port nothing listens on, and a router that echoed it back would read as a success.
+		m_result.message = QStringLiteral("port 0 names no port a peer can connect to, so no router mapping was "
+			"asked for: pass the TCP port the host listens on");
+		emit finished(m_result);
+		return;
+	}
 	m_busy = true;
 	m_stopped = false;
 	m_pmpFailure.clear();
