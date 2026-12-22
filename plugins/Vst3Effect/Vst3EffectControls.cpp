@@ -28,6 +28,8 @@
 
 #include <QTimer>
 
+#include "Engine.h"
+#include "Song.h"
 #include "Vst3Effect.h"
 #include "Vst3EffectControlDialog.h"
 
@@ -145,6 +147,14 @@ void Vst3EffectControls::loadSettings(const QDomElement& element)
 	if (!stateRestored)
 	{
 		qWarning() << "VST3: plug-in state chunks could not be restored; applying parameter fallback";
+		// Everything the chunks carried outside the writable parameters is lost with them, so the failure
+		// goes into the project's load report - the channel the LV2 controls and the convolution reverb
+		// already use - naming the plug-in (cluster 4533).
+		if (Song* song = Engine::getSong())
+		{
+			song->collectError(tr("VST3 plug-in %1: its saved state could not be restored, so only the "
+				"saved parameter values were applied.").arg(plugin->className()));
+		}
 	}
 
 	// The host's saved values of the writable parameters: all of them when the chunks could not be applied
