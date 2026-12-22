@@ -141,8 +141,8 @@ class RenderMenuQueueTest : public QObject
 
 	QTemporaryDir m_dir;
 
-	//! Cancel what the last case queued and wait for the child, so a case never
-	//! starts over another case's job (the same bounded drain ControlRenderJobTest uses).
+	//! Cancel what the last case queued and wait until the queue is empty, so a case never starts over another
+	//! case's job: a cancelled bounce stays listed (RenderQueue::clearFinished) until its child has wound down.
 	void cancelAndDrain()
 	{
 		ControlRegistry::instance()->invoke(QStringLiteral("render.queue_cancel"), {{QStringLiteral("all"), true}});
@@ -151,16 +151,11 @@ class RenderMenuQueueTest : public QObject
 		while (timer.elapsed() < 10000)
 		{
 			QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-			bool open = false;
-			for (const QJsonValue& value : queueJobs())
-			{
-				const QString state = value.toObject().value(QStringLiteral("state")).toString();
-				open = open || state == QLatin1String("queued") || state == QLatin1String("running");
-			}
-			if (!open) { break; }
+			ControlRegistry::instance()->invoke(QStringLiteral("render.queue_clear"));
+			if (queueJobs().isEmpty()) { return; }
 			QTest::qWait(5);
 		}
-		ControlRegistry::instance()->invoke(QStringLiteral("render.queue_clear"));
+		QFAIL("the render queue did not drain in 10 s");
 	}
 
 private slots:
