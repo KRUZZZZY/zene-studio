@@ -47,6 +47,7 @@
 #include "MixerListen.h"
 #include "MixerPostInserts.h"
 #include "PhaseDMixerTestSupport.h"
+#include "ProjectJournal.h"
 #include "SampleFrame.h"
 #include "Song.h"
 
@@ -510,6 +511,90 @@ private slots:
 		QCOMPARE(route->pan()->value(), 0.f);
 		QVERIFY2(!refused.ok, "a NaN send pan was accepted as a successful edit");
 		QCOMPARE(refused.errorKind, ControlErrorKind::InvalidArgs);
+	}
+
+	//! Cluster 5710 setup: a send between channels 1 and 3 that the test then
+	//! removes, leaving the channels at 0..3 for the renumbering steps.
+	void removedSendFixture(const QString& command, const QJsonObject& args, QString* fromId,
+		QString* toId)
+	{
+		Engine::getSong()->clearProject();
+		Mixer* mixer = Engine::mixer();
+		// Four channels: after channel 2 is removed, index 3 is still a live
+		// channel (the one the removed send's receiver renumbered from), so
+		// the "different send at the recorded positions" can be placed there.
+		while (mixer->numChannels() <= 4) { mixer->createChannel(); }
+		*fromId = control::channelIdOf(mixer->mixerChannel(1));
+		*toId = control::channelIdOf(mixer->mixerChannel(3));
+		QJsonObject made = args;
+		made.insert(QStringLiteral("channel"), *fromId);
+		made.insert(QStringLiteral("to"), *toId);
+		QVERIFY(run(command, made).ok);
+		QJsonObject remove{{QStringLiteral("channel"), *fromId}, {QStringLiteral("to"), *toId}};
+		if (command == QStringLiteral("mixer.sidechain_to"))
+		{
+			remove.insert(QStringLiteral("sidechain"), true);
+		}
+		QVERIFY(run(QStringLiteral("mixer.route_remove"), remove).ok);
+	}
+
+	/*! Cluster 5710: a route_remove undo step resolves its channels BY ID when it
+	 *  runs, not by the positions recorded when it was written.
+	 *
+	 *  Removing a send records positions 1 and 3; channel 2 is then removed
+	 *  straight on the mixer and a DIFFERENT send is placed at those recorded
+	 *  positions. Undo must re-create the removed send between the channels
+	 *  it named and leave the route now at the recorded positions alone.
+	 *
+	 *  clearProject() empties the journal (Song.cpp:2129), so the remove step
+	 *  recorded here is the only step: ONE control.undo must run it. */
+	void aRouteRemoveUndoFollowsItsChannelsThroughARenumbering()
+	{
+		QString fromId;
+		QString toId;
+		removedSendFixture(QStringLiteral("mixer.send_to"),
+			{{QStringLiteral("amount"), 0.37}}, &fromId, &toId);
+		Mixer* mixer = Engine::mixer();
+		QVERIFY(control::findMixerRoute(1, 3) == nullptr);
+		mixer->deleteChannel(2);  // (fromId, toId) renumber from (1, 3) to (1, 2)
+		QVERIFY(mixer->createChannelSend(1, 3, 0.61f) != nullptr);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		MixerRoute* restored = control::findMixerRoute(1, 2);
+		MixerRoute* other = control::findMixerRoute(1, 3);
+		const bool restoredOk = restored != nullptr && restored->amount()->value() == 0.37f;
+		const bool otherOk = other != nullptr && other->amount()->value() == 0.61f;
+		mixer->deleteChannelSend(1, 2);
+		mixer->deleteChannelSend(1, 3);
+		mixer->createChannel();
+		QVERIFY2(restoredOk, "the route_remove undo did not restore the removed send between its own channels");
+		QVERIFY2(otherOk, "the route_remove undo changed the send now at the recorded positions");
+	}
+
+	//! The sidechain sibling of the test above: same stale-position pattern on
+	//! mixer.route_remove with sidechain true.
+	void aSidechainRemoveUndoFollowsItsChannelsThroughARenumbering()
+	{
+		QString fromId;
+		QString toId;
+		removedSendFixture(QStringLiteral("mixer.sidechain_to"),
+			{{QStringLiteral("amount"), 0.37}, {QStringLiteral("tap_point"), QStringLiteral("pre_fader")}},
+			&fromId, &toId);
+		Mixer* mixer = Engine::mixer();
+		QVERIFY(mixer->channelSidechainSend(1, 3) == nullptr);
+		mixer->deleteChannel(2);
+		QVERIFY(mixer->createSidechainSend(1, 3, 0.61f, SidechainTapPoint::PostFader) != nullptr);
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		MixerSidechainRoute* restored = mixer->channelSidechainSend(1, 2);
+		MixerSidechainRoute* other = mixer->channelSidechainSend(1, 3);
+		const bool restoredOk = restored != nullptr && restored->amount()->value() == 0.37f
+			&& restored->mode() == SidechainTapPoint::PreFader;
+		const bool otherOk = other != nullptr && other->amount()->value() == 0.61f
+			&& other->mode() == SidechainTapPoint::PostFader;
+		mixer->deleteSidechainSend(1, 2);
+		mixer->deleteSidechainSend(1, 3);
+		mixer->createChannel();
+		QVERIFY2(restoredOk, "the sidechain remove undo did not restore the removed send between its own channels");
+		QVERIFY2(otherOk, "the sidechain remove undo changed the send now at the recorded positions");
 	}
 };
 
