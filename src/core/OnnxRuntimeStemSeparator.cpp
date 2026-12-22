@@ -31,6 +31,7 @@
 #include <exception>
 #include <limits>
 #include <memory>
+#include <numbers>
 #include <string>
 #include <vector>
 
@@ -348,7 +349,7 @@ StemSeparator::Status OnnxRuntimeStemSeparator::separate(const SampleBuffer& mix
 		for (int i = 0; i < segment; ++i)
 		{
 			window[static_cast<size_t>(i)] = 0.5f
-				- 0.5f * std::cos(2.0f * static_cast<float>(M_PI)
+				- 0.5f * std::cos(2.0f * std::numbers::pi_v<float>
 					* (static_cast<float>(i) + 0.5f) / static_cast<float>(segment));
 		}
 
