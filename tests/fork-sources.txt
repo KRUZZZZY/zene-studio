@@ -4920,3 +4920,9 @@ tests/src/core/ControllerSurfaceTemplateUndoTest.cpp
 # cluster new-p16-101: LocklessAllocator blockIndex validates integer address ranges before computing an offset (fork-NEW regression).
 tests/src/core/LocklessAllocatorPointerTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p16-101-port.md
+# cluster new-p9-367: a preset preview holds a note the audio engine owns. The engine drops the preview
+# container reference before it releases a note to the manager pool, so the preview handle never reads or
+# noteOff()s a pooled slot; the handle also records the installed note generation, because the manager
+# rebuilds the next note in a released note storage. Regression test + verification report.
+tests/src/core/PresetPreviewNoteLifetimeTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p9-367-port.md

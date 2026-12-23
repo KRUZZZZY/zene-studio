@@ -57,6 +57,7 @@
 #include "InstrumentTrack.h"
 #include "NotePlayHandle.h"
 #include "RealtimeMemory.h"
+#include "PresetPreviewPlayHandle.h"
 #include "RealtimeScope.h"
 #include "ConfigManager.h"
 #include "SamplePlayHandle.h"
@@ -469,6 +470,11 @@ void AudioEngine::disposePlayHandle(PlayHandle* handle, bool realtime) noexcept
 	if (handle->handOverToOwner()) { return; }
 	if (handle->type() == PlayHandle::Type::NotePlayHandle)
 	{
+		// A preset preview does not own its note: this is where a note is destroyed and its
+		// storage returned to the pool, so the preview container stops naming it first - one
+		// compare-and-swap, no allocation, no lock, no log, safe on the render path (cluster
+		// new-p9-367).
+		PresetPreviewPlayHandle::forgetPreviewNote(static_cast<NotePlayHandle*>(handle));
 		NotePlayHandleManager::release(static_cast<NotePlayHandle*>(handle));
 	}
 	else { delete handle; }
