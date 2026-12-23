@@ -33,6 +33,8 @@
 #include <memory>
 #include <vector>
 
+#include <QTimer>
+
 #include "ComboBox.h"
 #include "Instrument.h"
 #include "InstrumentView.h"
@@ -242,11 +244,49 @@ private:
 	//! instrument's own limit and no other instrument can take its voices.
 	std::atomic<MalletsVoicePool*> m_voicePool{nullptr};
 
-	//! Every pool this instrument built: the current one and the pools of an
-	//! earlier sample rate that sustained notes still render through. Owning
-	//! them here keeps the pointed-to pool alive for as long as any note may
-	//! hold one of its voices. Control thread only.
+	//! Every pool this instrument built and has not retired yet: the current
+	//! one and the pools of an earlier sample rate that sustained notes still
+	//! render through. Owning them here keeps the pointed-to pool alive for
+	//! as long as any note may hold one of its voices. Retired pools whose
+	//! slots are all free again are dropped by pruneRetiredPools() on the
+	//! control thread, so this list does not grow without bound. Control
+	//! thread only.
 	std::vector<std::unique_ptr<MalletsVoicePool>> m_pools;
+
+	//! Drops retired pools with no slot in use (cluster new-p21-234);
+	//! control thread only: from the sample-rate-change slot and from the
+	//! instrument-owned reclaim timer, so a retired pool is freed as soon
+	//! as it goes idle, not only at the next rate change. A deferred prune
+	//! (a render reader is between loading the pool and claiming from it)
+	//! keeps m_prunePending set so a later timer tick retries.
+	void pruneRetiredPools();
+
+	//! Control-thread timer callback: prunes only when a note release asked
+	//! for it. The timer itself lives in this instrument's thread and dies
+	//! with the QObject.
+	void reclaimRetiredPoolsIfPending();
+
+	//! Set lock-free by deleteNotePluginData() when a note releases its
+	//! slot; the control-thread timer clears it on a completed prune. No
+	//! allocation, lock or queued invoke runs on the render owner.
+	std::atomic<bool> m_prunePending{false};
+
+	//! Instrument-owned control-thread timer that retries the prune after
+	//! note releases (the GranularPitchShifter reclaim pattern, cluster
+	//! new-p21-234). Parented to this QObject, control thread only.
+	QTimer* m_pruneTimer = nullptr;
+
+public:
+#ifdef LMMS_TESTING
+	//! Test seams (cluster new-p21-234): hold the render reader bracket open
+	//! so the test can prove a deferred prune retries on a later timer tick.
+	//! Invoked through the meta-object by the test, so a product build
+	//! without LMMS_TESTING carries neither symbol.
+	Q_INVOKABLE void holdMalletsVoicePoolReaderForTesting();
+	Q_INVOKABLE void releaseMalletsVoicePoolReaderForTesting();
+
+private:
+#endif // LMMS_TESTING
 
 	//! The one voice budget of the instrument. Every pool - the current one
 	//! and every retired one that still serves a sustained note - draws from
