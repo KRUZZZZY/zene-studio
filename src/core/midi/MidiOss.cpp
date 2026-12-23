@@ -174,10 +174,17 @@ MidiOss::MidiOss() :
 {
 	QString dev = probeDevice();
 
-	m_fd = ::open( dev.toLocal8Bit().constData(), O_RDWR );
+	// The descriptor is shared by the reader and the output writer and is opened
+	// non-blocking: the reader only reads after poll() reported input, so a
+	// blocking read could still park it there (a spurious POLLIN, or a byte
+	// landing between poll and read), where neither the quit flag nor the wake
+	// pipe can reach it. Non-blocking, that read answers EAGAIN at once and the
+	// loop re-checks the flag. The writer retries a write the device refuses
+	// with EAGAIN/EWOULDBLOCK instead of dropping it (see runWriter()).
+	m_fd = ::open( dev.toLocal8Bit().constData(), O_RDWR | O_NONBLOCK );
 	if( m_fd < 0 )
 	{
-		m_fd = ::open( dev.toLocal8Bit().constData(), O_RDONLY );
+		m_fd = ::open( dev.toLocal8Bit().constData(), O_RDONLY | O_NONBLOCK );
 	}
 	if( m_fd < 0 )
 	{
@@ -366,6 +373,17 @@ void MidiOss::runWriter( std::shared_ptr<OutputWriter> out )
 				{
 					continue;
 				}
+				if( errno == EAGAIN || errno == EWOULDBLOCK )
+				{
+					// The descriptor is non-blocking (so the reader's read cannot
+					// park shutdown): a full device buffer refuses this write for
+					// now. Retry the same bytes after a short pause instead of
+					// dropping them; a device that never drains leaves this thread
+					// in the retry, which teardown abandons exactly as it abandoned
+					// a writer blocked in a blocking write.
+					std::this_thread::sleep_for( std::chrono::milliseconds( 1 ) );
+					continue;
+				}
 				// The device never took the rest of this batch: count it as
 				// undelivered instead of discarding it silently.
 				out->dropped.fetch_add(
@@ -451,7 +469,7 @@ void MidiOss::run()
 		ssize_t n = ::read( m_fd, buf, sizeof( buf ) );
 		if( n < 0 )
 		{
-			if( errno == EINTR || errno == EAGAIN )
+			if( errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK )
 			{
 				continue;
 			}

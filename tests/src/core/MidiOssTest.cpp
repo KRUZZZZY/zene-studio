@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <thread>
 #include <type_traits>
@@ -18,6 +19,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #ifndef F_SETPIPE_SZ
@@ -44,17 +46,27 @@ QByteArray closedBytes;
 QSemaphore closed;
 int pipeInterruptionsLeft = 0;
 bool failDeviceWrites = false;
+//! Device writes the write seam refuses with EAGAIN before accepting bytes.
+int eagainWrites = 0;
 
 std::atomic<int> pollCalls{0};
 short pollReventsToReport = 0;
 int pollFailureErrno = 0;
 constexpr int pollSafetyLimit = 100;
+//! When set, the poll seam always reports POLLIN on the device with no data behind it,
+//! so the reader reaches its device read() on every round. On a blocking descriptor
+//! that read never returns; on a non-blocking one it answers EAGAIN.
+bool pollForcePolin = false;
+QSemaphore pollEntered;
 
 void resetDevice()
 {
 	pollCalls = 0;
 	pollReventsToReport = 0;
 	pollFailureErrno = 0;
+	pollForcePolin = false;
+	pollEntered.tryAcquire(pollEntered.available());
+	eagainWrites = 0;
 	ossWriteCalls = 0;
 	deviceBytes.clear();
 	writerThread = nullptr;
@@ -108,6 +120,12 @@ extern "C" ssize_t zeneOssDeviceWrite(int, const void* buf, size_t size)
 		errno = EIO;
 		return -1;
 	}
+	if (eagainWrites > 0)
+	{
+		--eagainWrites;
+		errno = EAGAIN;
+		return -1;
+	}
 	if (stallWrites > 0)
 	{
 		--stallWrites;
@@ -140,6 +158,14 @@ extern "C" ssize_t zeneOssPipeWrite(int fd, const void* buf, size_t size)
 //! hanging it - no timing involved.
 extern "C" int zeneOssDevicePoll(struct pollfd* fds, nfds_t count, int timeoutMs)
 {
+	if (pollForcePolin)
+	{
+		++pollCalls;
+		pollEntered.release();
+		fds[0].revents = POLLIN;
+		if (count > 1) { fds[1].revents = 0; }
+		return 1;
+	}
 	if (pollFailureErrno != 0)
 	{
 		++pollCalls;
@@ -174,6 +200,26 @@ class TestMidiOss final : public lmms::MidiOss
 public:
 	using lmms::MidiOss::sendByte;
 };
+
+//! Deletes the client on its own thread and reports whether the destructor finished.
+//! If it did not finish, `unblockIfStuck` releases whatever the reader is stuck in (a
+//! FIFO byte for a blocked device read) so the deleter can be joined and the test
+//! process can exit; the caller then fails on the returned false.
+bool deleteClient(TestMidiOss* midi, const std::function<void(TestMidiOss*)>& unblockIfStuck)
+{
+	QSemaphore destroyed;
+	std::thread deleter([midi, &destroyed] {
+		delete midi;
+		destroyed.release();
+	});
+	bool finished = destroyed.tryAcquire(1, 5000);
+	if (!finished)
+	{
+		unblockIfStuck(midi);
+	}
+	deleter.join();
+	return finished;
+}
 
 class MidiOssTest : public QObject
 {
@@ -401,6 +447,67 @@ private slots:
 			QVERIFY(midi.wait(5000));
 			QCOMPARE(pollCalls.load(), 1);
 		}
+		qunsetenv("MIDIDEV");
+	}
+
+	//! A write the device refuses with EAGAIN (a full buffer on the non-blocking
+	//! descriptor the reader shares) must be retried, not dropped.
+	void deviceWriteRetriesAfterEagain()
+	{
+		QTemporaryDir tempDir;
+		QVERIFY(tempDir.isValid());
+		const QString path = tempDir.filePath("oss-dev.bin");
+		{ QFile f(path); QVERIFY(f.open(QIODevice::WriteOnly)); f.close(); }
+		qputenv("MIDIDEV", QFile::encodeName(path));
+		resetDevice();
+		eagainWrites = 3;
+		bool delivered = false;
+		QByteArray seen;
+		int calls = 0;
+		{
+			TestMidiOss midi;
+			midi.sendByte(0x90);
+			delivered = bytesWritten.tryAcquire(1, 5000);
+			seen = deviceBytes;
+			calls = ossWriteCalls;
+		}
+		QVERIFY2(delivered, "a byte refused with EAGAIN was never delivered");
+		QCOMPARE(seen, QByteArray::fromHex("90"));
+		QCOMPARE(calls, 4); // three refusals, then the accepting write
+		qunsetenv("MIDIDEV");
+	}
+
+	//! Shutdown must join a reader that is in its device-read path, not only one
+	//! blocked in poll(). The poll seam always reports POLLIN with no data behind
+	//! it, so every round reaches the real read() on the FIFO: a blocking
+	//! descriptor stays there forever, a non-blocking one answers EAGAIN and the
+	//! reader cycles to its next poll, where the quit flag stops it. Two poll
+	//! entries prove the reader completed its first read and came round again
+	//! before the delete starts.
+	void shutdownJoinsAReaderInTheDeviceReadPath()
+	{
+		QTemporaryDir tempDir;
+		QVERIFY(tempDir.isValid());
+		const QString path = tempDir.filePath("oss-fifo-read");
+		const QByteArray encoded = QFile::encodeName(path);
+		QCOMPARE(::mkfifo(encoded.constData(), 0600), 0);
+		qputenv("MIDIDEV", encoded);
+		resetDevice();
+		pollForcePolin = true;
+		auto* midi = new TestMidiOss;
+		const bool enteredTwice = pollEntered.tryAcquire(2, 5000);
+		const auto unblockByFeedingFifo = [path](TestMidiOss*) {
+			const int fd = ::open(QFile::encodeName(path).constData(), O_RDWR);
+			if (fd >= 0)
+			{
+				const unsigned char byte = 0x90;
+				[[maybe_unused]] const ssize_t fed = ::write(fd, &byte, 1);
+				::close(fd);
+			}
+		};
+		const bool finished = deleteClient(midi, unblockByFeedingFifo);
+		QVERIFY2(enteredTwice, "reader never completed a device read and polled again");
+		QVERIFY2(finished, "the destructor did not finish while the reader was in the device read path");
 		qunsetenv("MIDIDEV");
 	}
 
