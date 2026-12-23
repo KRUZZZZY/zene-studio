@@ -80,6 +80,26 @@ public:
 		return m_previewNote.compare_exchange_strong(expectedVal, newVal);
 	}
 
+	/*! Drops the reference to @a note when it is the one held. The engine calls this
+	 *  immediately before it destroys the note, so the container never names released
+	 *  storage; one compare-and-swap, so the render path may call it (cluster
+	 *  new-p9-367). The pointer is enough here: two live notes cannot share an address. */
+	void forgetPreviewNote( NotePlayHandle * note ) noexcept
+	{
+		m_previewNote.compare_exchange_strong( note, nullptr );
+	}
+
+	/*! True when the container still holds @a note as the instance with @a generation.
+	 *  A released note's storage is handed out for the next note, so a stale pointer can
+	 *  equal a live one; the generation tells the two apart (cluster new-p9-367). Reads
+	 *  the held note's generation only when the container names that note, which the
+	 *  engine's forgetPreviewNote() call before every release keeps alive. */
+	bool holdsPreviewNote( const NotePlayHandle * note, std::uint64_t generation ) const noexcept
+	{
+		const NotePlayHandle * const held = m_previewNote.load( std::memory_order_acquire );
+		return held != nullptr && held == note && held->generation() == generation;
+	}
+
 	void lockData()
 	{
 		m_dataMutex.lock();
@@ -117,7 +137,8 @@ PreviewTrackContainer * PresetPreviewPlayHandle::s_previewTC;
 
 PresetPreviewPlayHandle::PresetPreviewPlayHandle( const QString & _preset_file, bool _load_by_plugin, DataFile *dataFile ) :
 	PlayHandle( Type::PresetPreviewHandle ),
-	m_previewNote(nullptr)
+	m_previewNote(nullptr),
+	m_previewNoteGeneration(0)
 {
 	setUsesBuffer( false );
 
@@ -179,6 +200,7 @@ PresetPreviewPlayHandle::PresetPreviewPlayHandle( const QString & _preset_file, 
 			s_previewTC->previewInstrumentTrack(), 0,
 			std::numeric_limits<f_cnt_t>::max() / 2,
 				Note( 0, 0, DefaultKey, 100 ) );
+	m_previewNoteGeneration = m_previewNote->generation();
 
 	setAudioBusHandle(s_previewTC->previewInstrumentTrack()->audioBusHandle());
 
@@ -197,8 +219,13 @@ PresetPreviewPlayHandle::PresetPreviewPlayHandle( const QString & _preset_file, 
 PresetPreviewPlayHandle::~PresetPreviewPlayHandle()
 {
 	Engine::audioEngine()->requestChangeInModel();
-	// not muted by other preset-preview-handle?
-	if (s_previewTC->testAndSetPreviewNote(m_previewNote, nullptr))
+	// Take back only the note this handle installed - a newer preset-preview-handle may own the
+	// container by now - and only as the instance it installed, because the manager rebuilds the
+	// next note in a released note's storage (cluster new-p9-367). The note the container names is
+	// alive: AudioEngine::disposePlayHandle drops the reference before it destroys one.
+	if (m_previewNote != nullptr
+		&& s_previewTC->holdsPreviewNote(m_previewNote, m_previewNoteGeneration)
+		&& s_previewTC->testAndSetPreviewNote(m_previewNote, nullptr))
 	{
 		m_previewNote->noteOff();
 	}
@@ -219,6 +246,17 @@ void PresetPreviewPlayHandle::play( std::span<SampleFrame> buffer )
 
 bool PresetPreviewPlayHandle::isFinished() const
 {
+	// The note belongs to the engine, not to this handle: AudioEngine::disposePlayHandle destroys
+	// it and returns its storage to the pool (forgetPreviewNote() runs first). So a container that
+	// no longer names this handle's note - or names another instance in the same storage - means
+	// this preview is over, and only a container that does name it may be dereferenced (cluster
+	// new-p9-367). This runs once per period on the render thread, where the note it reads cannot
+	// be disposed of underneath it: disposal happens in the same stage loop.
+	if (s_previewTC == nullptr
+		|| !s_previewTC->holdsPreviewNote(m_previewNote, m_previewNoteGeneration))
+	{
+		return true;
+	}
 	return m_previewNote->isMuted();
 }
 
@@ -260,12 +298,25 @@ const NotePlayHandle * PresetPreviewPlayHandle::previewNoteOfInstrumentTrack(
 	{
 		return nullptr;
 	}
+	// Live storage: AudioEngine::disposePlayHandle drops this reference before it destroys the
+	// note, so an arpeggio that asks on the render thread never gets a released note back.
 	const NotePlayHandle * previewNote = s_previewTC->previewNote();
 	if( previewNote != nullptr && previewNote->instrumentTrack() == _it )
 	{
 		return previewNote;
 	}
 	return nullptr;
+}
+
+
+
+
+void PresetPreviewPlayHandle::forgetPreviewNote( NotePlayHandle * _note ) noexcept
+{
+	if( s_previewTC != nullptr && _note != nullptr )
+	{
+		s_previewTC->forgetPreviewNote( _note );
+	}
 }
 
 

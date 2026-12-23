@@ -26,6 +26,8 @@
 #ifndef LMMS_PRESET_PREVIEW_PLAY_HANDLE_H
 #define LMMS_PRESET_PREVIEW_PLAY_HANDLE_H
 
+#include <cstdint>
+
 #include "NotePlayHandle.h"
 
 namespace lmms
@@ -60,13 +62,26 @@ public:
 	 *  heap allocation there. */
 	static const NotePlayHandle* previewNoteOfInstrumentTrack( const InstrumentTrack* instrumentTrack );
 
+	/*! Tells the preview container that @a note is being destroyed, so that it stops
+	 *  naming it. AudioEngine::disposePlayHandle calls this immediately before it
+	 *  releases a note to NotePlayHandleManager's pool - the one place a note is
+	 *  destroyed - which is what keeps every reader of the container's note (this
+	 *  class's isFinished(), previewNoteOfInstrumentTrack(), the destructor) on live
+	 *  storage. One compare-and-swap: no allocation, no lock, no log, so the render
+	 *  path may call it (cluster new-p9-367). */
+	static void forgetPreviewNote( NotePlayHandle* note ) noexcept;
+
 	static bool isPreviewing();
 
 
 private:
 	static PreviewTrackContainer* s_previewTC;
 
+	//! The note this handle installed, and the generation it had. The manager rebuilds
+	//! the next note in a released note's storage, so the address is not an identity: a
+	//! stale pointer can equal the live note that replaced it (cluster new-p9-367).
 	NotePlayHandle* m_previewNote;
+	std::uint64_t m_previewNoteGeneration;
 
 } ;
 
