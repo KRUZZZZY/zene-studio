@@ -66,7 +66,13 @@ auto HostedPlugin::prepare(double sampleRate, int maxBlockSize, QString* error) 
 
 	impl.sampleRate = sampleRate;
 	impl.maxFrames = maxBlockSize;
-	impl.steadyTime = 0;
+	// steadyTime is deliberately NOT reset here. It is this plug-in instance's sample counter,
+	// and CLAP requires a non-negative steady_time to increase by at least frames_count between
+	// process() calls (clap/process.h); the only backward jump the spec allows is after
+	// clap_plugin.reset(), which this host never calls. A reprepare - a restart the plug-in asked
+	// for, or a sample-rate/block-size change - deactivates and reactivates the SAME instance, so
+	// resetting it would make the time handed to the next process() go backwards. It starts at 0
+	// for a fresh instance and unload() resets it for the next one.
 
 	// Every buffer the audio thread touches is allocated here, once.
 	impl.inPtrs.assign(std::max<std::size_t>(impl.layout.inputs, 1), nullptr);

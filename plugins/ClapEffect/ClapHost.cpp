@@ -334,6 +334,10 @@ void HostedPlugin::unload()
 	impl.layout = {};
 	impl.info = {};
 	impl.paramSlots.reset();
+	// The next plug-in instance starts its steady_time at 0. prepare() preserves the counter
+	// across reprepares of one instance (the CLAP monotonicity rule); unload() is where the
+	// instance changes, so it is where the counter belongs back at zero.
+	impl.steadyTime = 0;
 	// Every request the old plug-in left pending goes with it: none is the next plug-in's.
 	impl.needsReprepare.store(false, std::memory_order_relaxed);
 	impl.latencyChangePending.store(false, std::memory_order_relaxed);

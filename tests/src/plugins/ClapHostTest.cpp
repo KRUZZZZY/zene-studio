@@ -103,11 +103,15 @@ struct PluginState
 	double framesProcessed;
 	//! params.flush() calls the host made outside process() - it answering a request_flush
 	std::uint32_t hostFlushes;
+	//! steady_time of the first/last process() since activate(), and how many calls (new-p10-556)
+	std::int64_t firstSteadyTime;
+	std::int64_t lastSteadyTime;
+	std::uint32_t steadyCalls;
 };
-static_assert(sizeof(PluginState) == 128, "the state layout in the fixture changed");
+static_assert(sizeof(PluginState) == 152, "the state layout in the fixture changed");
 
 constexpr std::uint32_t PluginStateMagic = 0x4C4D4741u; // "LMGA"
-constexpr std::uint32_t PluginStateVersion = 3u;
+constexpr std::uint32_t PluginStateVersion = 4u;
 
 //! The INSTRUMENT fixture's identity and state (feature row 79), mirroring
 //! tests/data/clap-test-plugin/clap-test-instrument.c: the same read-back trick
@@ -340,6 +344,7 @@ private slots:
 	void testBypass();
 	void testChannelPartition();
 	void testChunkedProcessing();
+	void testReprepareKeepsSteadyTimeMonotonic();
 	void testEffectRefusesNotes();
 	void testInstrumentNotePath();
 	void testInstrumentRejectsNonFiniteParamMods();
@@ -761,6 +766,74 @@ void ClapHostTest::testChunkedProcessing()
 		Frames, state.maxBlock, wideState.maxBlock);
 
 	m_plugin.setParamPlain(GainParamId, 1.0);
+}
+
+/*! cluster new-p10-556: clap_process.steady_time must not go backwards across a reprepare of the
+ *  same plug-in instance. The CLAP contract (clap/process.h) is that a non-negative steady_time
+ *  "must be increased by at least frames_count for the next call to process" - the only jump
+ *  backwards the spec allows is after clap_plugin.reset(), which this host never calls. The host
+ *  used to reset its counter to zero in every prepare(), so a plug-in that asked for a restart
+ *  (or a sample-rate/block-size re-prepare) saw time restart at 0. The fixture records the
+ *  steady_time of the first process() call of each activation (reset by activate()), so the
+ *  first call after a reprepare can be compared with the last one before it. */
+void ClapHostTest::testReprepareKeepsSteadyTimeMonotonic()
+{
+	HostedPlugin plugin;
+	QString error;
+	QVERIFY2(plugin.load(QStringLiteral(CLAP_TEST_PLUGIN_PATH), QString::fromLatin1(TestPluginId), &error),
+		qPrintable(error));
+	QVERIFY2(plugin.prepare(TestSampleRate, TestBlockSize, &error), qPrintable(error));
+	const auto& layout = plugin.busLayout();
+	std::vector<std::vector<float>> inputs(layout.inputs, std::vector<float>(TestFrames, 0.5f));
+	std::vector<std::vector<float>> outputs(layout.outputs, std::vector<float>(TestFrames, 0.0f));
+	plugin.setParamPlain(GainParamId, 1.0);
+
+	// First activation: one 256-frame chunk at steady_time 0.
+	process(plugin, inputs, outputs, TestFrames);
+	PluginState before{};
+	QVERIFY2(readPluginState(plugin, &before), "the fixture saved an unexpected state layout");
+	QCOMPARE(before.steadyCalls, std::uint32_t{1});
+	QCOMPARE(before.firstSteadyTime, std::int64_t{0});
+	QCOMPARE(before.lastSteadyTime, std::int64_t{0});
+
+	// Reprepare the SAME instance (the restart path): its next call continues at 256, not 0.
+	QVERIFY2(plugin.prepare(TestSampleRate, TestBlockSize, &error), qPrintable(error));
+	process(plugin, inputs, outputs, TestFrames);
+	PluginState afterReprepare{};
+	QVERIFY2(readPluginState(plugin, &afterReprepare), "the fixture saved an unexpected state layout");
+	QCOMPARE(afterReprepare.steadyCalls, std::uint32_t{1});
+	QCOMPARE(afterReprepare.firstSteadyTime, std::int64_t{TestFrames});
+	QCOMPARE(afterReprepare.lastSteadyTime, std::int64_t{TestFrames});
+
+	// Reprepare again with a 64-frame block: four chunks at 512, 576, 640 and 704.
+	QVERIFY2(plugin.prepare(TestSampleRate, 64, &error), qPrintable(error));
+	process(plugin, inputs, outputs, TestFrames);
+	PluginState afterChunks{};
+	QVERIFY2(readPluginState(plugin, &afterChunks), "the fixture saved an unexpected state layout");
+	QCOMPARE(afterChunks.steadyCalls, std::uint32_t{4});
+	QCOMPARE(afterChunks.firstSteadyTime, std::int64_t{2 * TestFrames});
+	QCOMPARE(afterChunks.lastSteadyTime, std::int64_t{2 * TestFrames + 3 * 64});
+
+	// A refused prepare (invalid sample rate) must not reset the counter either.
+	QVERIFY(!plugin.prepare(-1.0, TestBlockSize, &error));
+	QVERIFY2(plugin.prepare(TestSampleRate, TestBlockSize, &error), qPrintable(error));
+	process(plugin, inputs, outputs, TestFrames);
+	PluginState afterRefused{};
+	QVERIFY2(readPluginState(plugin, &afterRefused), "the fixture saved an unexpected state layout");
+	QCOMPARE(afterRefused.firstSteadyTime, std::int64_t{768});
+
+	// A NEW instance (load() unloads the old one) starts at 0 again: the counter is
+	// per-instance, and preserving it across reprepares must not leak it into the next plug-in.
+	QVERIFY2(plugin.load(QStringLiteral(CLAP_TEST_PLUGIN_PATH), QString::fromLatin1(TestPluginId), &error),
+		qPrintable(error));
+	QVERIFY2(plugin.prepare(TestSampleRate, TestBlockSize, &error), qPrintable(error));
+	plugin.setParamPlain(GainParamId, 1.0);
+	process(plugin, inputs, outputs, TestFrames);
+	PluginState fresh{};
+	QVERIFY2(readPluginState(plugin, &fresh), "the fixture saved an unexpected state layout");
+	QCOMPARE(fresh.steadyCalls, std::uint32_t{1});
+	QCOMPARE(fresh.firstSteadyTime, std::int64_t{0});
+	QCOMPARE(fresh.lastSteadyTime, std::int64_t{0});
 }
 
 //! A plug-in with no note input port takes no notes, and the refusal is

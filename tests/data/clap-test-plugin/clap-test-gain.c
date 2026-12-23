@@ -28,7 +28,7 @@
 #define TEST_PLUGIN_ID "org.lmms.test.clap-gain"
 #define TEST_PLUGIN_MAGIC 0x4C4D4741u /* "LMGA" */
 /* Bump when the state layout below changes; the host stores the bytes opaquely. */
-#define TEST_PLUGIN_STATE_VERSION 3u
+#define TEST_PLUGIN_STATE_VERSION 4u
 /* How many per-call block sizes the fixture records, for the chunking test
    (ClapHostTest::testChunkedProcessing). The recorded sequence is what the
    host actually asked the plug-in to process, so a test can assert the exact
@@ -60,6 +60,9 @@ typedef struct gain_state
 	double frames_processed;
 	uint32_t host_flushes; /* params.flush() calls that arrived outside process() - a host answering a
 	                          request_flush while the plug-in was active */
+	int64_t first_steady_time; /* steady_time of the first process() since activate() */
+	int64_t last_steady_time;  /* steady_time of the last process() since activate() */
+	uint32_t steady_calls;     /* process() calls since activate() */
 } gain_state_t;
 
 typedef struct gain_plugin
@@ -108,6 +111,12 @@ typedef struct gain_plugin
 	   CLAP_TEST_GAIN_RESTART_ON_ACTIVATE asks for the rescan and the restart ONCE per layout change
 	   and never on every activation (which no real plug-in does, and would loop a host that honours
 	   the request). */
+	/* cluster new-p10-556: the steady_time witnesses, reset by activate(), like blocks/recorded, so a
+	   test can compare the first steady_time of one activation with the last of the previous one and
+	   prove the host's counter did not go backwards across a reprepare. */
+	int64_t first_steady_time;
+	int64_t last_steady_time;
+	uint32_t steady_calls;
 	uint32_t announced_input_ports;
 	uint32_t announced_output_ports;
 } gain_plugin_t;
@@ -392,6 +401,9 @@ static bool gain_state_save(const clap_plugin_t* plugin, const clap_ostream_t* s
 	state.bypass = self->bypass;
 	state.frames_processed = self->frames_processed;
 	state.host_flushes = self->host_flushes;
+	state.first_steady_time = self->first_steady_time;
+	state.last_steady_time = self->last_steady_time;
+	state.steady_calls = self->steady_calls;
 	/* CLAP_TEST_GAIN_HUGE_STATE: the plug-in asks the host to write more bytes than any blob can hold
 	   (SIZE_MAX - 8) and then IGNORES the answer, reporting success anyway - exactly the plug-in the host
 	   must not believe. A host that casts the uint64 size to a signed qsizetype appends strlen() of the
@@ -416,6 +428,9 @@ static bool gain_state_load(const clap_plugin_t* plugin, const clap_istream_t* s
 	self->bypass = state.bypass;
 	self->frames_processed = state.frames_processed;
 	self->host_flushes = state.host_flushes;
+	self->first_steady_time = state.first_steady_time;
+	self->last_steady_time = state.last_steady_time;
+	self->steady_calls = state.steady_calls;
 	/* The counters are part of the saved state, so restoring a state restores
 	   what the fixture reports as well: two saves of one state round-trip
 	   byte-wise (ClapHostTest::testStateRoundTrip). */
@@ -708,6 +723,9 @@ static bool gain_activate(const clap_plugin_t* plugin, double sample_rate, uint3
 	self->oversized_calls = 0;
 	self->recorded_count = 0;
 	memset(self->recorded, 0, sizeof(self->recorded));
+	self->first_steady_time = 0;
+	self->last_steady_time = 0;
+	self->steady_calls = 0;
 	/* With CLAP_TEST_GAIN_MAIN_THREAD set, the plug-in asks for a main-thread call, the path the
 	   host services in HostedPlugin::serviceMainThread() (engine audit E8). */
 	self->host_flushes = 0;
@@ -756,6 +774,9 @@ static void gain_reset(const clap_plugin_t* plugin)
 	self->oversized_calls = 0;
 	self->recorded_count = 0;
 	memset(self->recorded, 0, sizeof(self->recorded));
+	self->first_steady_time = 0;
+	self->last_steady_time = 0;
+	self->steady_calls = 0;
 }
 
 /* The routing modes: the main input, at the index the plug-in calls its main, goes to the main output. */
@@ -781,6 +802,10 @@ static clap_process_status gain_process(const clap_plugin_t* plugin, const clap_
 {
 	gain_plugin_t* self = (gain_plugin_t*)plugin->plugin_data;
 	self->in_process = 1;
+	/* The steady_time witness: what the host handed this call, recorded before anything can fail. */
+	if (self->steady_calls == 0) { self->first_steady_time = process->steady_time; }
+	self->last_steady_time = process->steady_time;
+	self->steady_calls += 1;
 
 	/* The host delivers parameter changes through the event list. */
 	self->params->flush(plugin, process->in_events, process->out_events);
