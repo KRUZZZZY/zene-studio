@@ -60,6 +60,12 @@
  *       asserted on the loader's own source -- on a UTF-8 host the two encodings
  *       coincide for every path that can name a file, so no byte comparison alone
  *       could catch the regression there.
+ *   13. A macOS-style bundle directory loads its binary when the binary is
+ *       named after the bundle stem (`Foo.clap/Contents/MacOS/Foo`, without
+ *       the `.clap` suffix) -- on the instance path and the scan path alike --
+ *       and the legacy suffixed binary name still loads and keeps priority.
+ *   14. A bundle directory with no binary under Contents/MacOS is
+ *       LibraryUnavailable, not a crash or a half-loaded plug-in.
  *
  * The subjects are real modules built from tests/data/clap-test-plugin/
  * clap-test-broken.c, one per fault, so the faults are structural and a wrong
@@ -228,6 +234,9 @@ private slots:
 	void testUnopenableFileIsLibraryUnavailable();
 	void testJunkFileIsLibraryUnavailable();
 	void testBundleDirectoryLoadsItsContentsBinary();
+	void testBundleDirectoryPrefersLegacyBinary();
+	void testBundleDirectoryLoadsStemBinary();
+	void testBundleDirectoryWithoutBinaryIsLibraryUnavailable();
 	void testNoSymbolIsSymbolMissing();
 	void testOldVersionIsVersionUnsupported();
 	void testInitFailureIsEntryInitFailed();
@@ -342,6 +351,66 @@ void ClapLoaderErrorTest::testBundleDirectoryLoadsItsContentsBinary()
 	QString error;
 	QVERIFY2(plugin.load(bundle, QString::fromLatin1(GoodPluginId), &error), qPrintable(error));
 	QVERIFY(plugin.isLoaded());
+}
+
+void ClapLoaderErrorTest::testBundleDirectoryPrefersLegacyBinary()
+{
+	// Both executable names exist inside one bundle and they are distinguishable:
+	// the suffixed `Fixture.clap` is the good fixture, the stem `Fixture` is the
+	// no-symbol broken fixture. Loading succeeds only if the pre-existing
+	// suffixed candidate keeps its priority over the stem fallback.
+	QTemporaryDir dir;
+	QVERIFY(dir.isValid());
+	const QString bundle = dir.filePath(QStringLiteral("Fixture.clap"));
+	const QDir macOs{QDir(bundle).filePath(QStringLiteral("Contents/MacOS"))};
+	QVERIFY(QDir().mkpath(macOs.path()));
+	QVERIFY(QFile::copy(goodModule(), macOs.filePath(QStringLiteral("Fixture.clap"))));
+	QVERIFY(QFile::copy(QString::fromLatin1(NoSymbolModulePath), macOs.filePath(QStringLiteral("Fixture"))));
+	HostedPlugin plugin;
+	QString error;
+	QVERIFY2(plugin.load(bundle, QString::fromLatin1(GoodPluginId), &error), qPrintable(error));
+	QVERIFY(plugin.isLoaded());
+}
+
+void ClapLoaderErrorTest::testBundleDirectoryLoadsStemBinary()
+{
+	// The canonical macOS CLAP bundle: `Fixture.clap` is the bundle directory
+	// and the executable inside it is `Contents/MacOS/Fixture` -- the bundle
+	// basename WITHOUT the `.clap` suffix (the CFBundleExecutable name). The
+	// loader used to look for `Contents/MacOS/Fixture.clap`, found nothing,
+	// fell back to opening the directory itself, and the load failed.
+	QTemporaryDir dir;
+	QVERIFY(dir.isValid());
+	const QString bundle = dir.filePath(QStringLiteral("Fixture.clap"));
+	const QString binary = QDir(bundle).filePath(QStringLiteral("Contents/MacOS/Fixture"));
+	QVERIFY(QDir().mkpath(QFileInfo(binary).absolutePath()));
+	QVERIFY2(QFile::copy(goodModule(), binary), qPrintable(QStringLiteral("could not copy CLAP fixture to %1").arg(binary)));
+
+	HostedPlugin plugin;
+	QString error;
+	QVERIFY2(plugin.load(bundle, QString::fromLatin1(GoodPluginId), &error), qPrintable(error));
+	QVERIFY(plugin.isLoaded());
+
+	// The scan path resolves the same bundle the same way.
+	loader::Status status;
+	QString scanError;
+	const auto classes = listClasses(bundle, &status, &scanError);
+	QCOMPARE(classes.size(), std::size_t{1});
+	QVERIFY(!status.failed());
+}
+
+void ClapLoaderErrorTest::testBundleDirectoryWithoutBinaryIsLibraryUnavailable()
+{
+	QTemporaryDir dir;
+	QVERIFY(dir.isValid());
+	const QString bundle = dir.filePath(QStringLiteral("Fixture.clap"));
+	QVERIFY(QDir().mkpath(QDir(bundle).filePath(QStringLiteral("Contents/MacOS"))));
+
+	HostedPlugin plugin;
+	QString error;
+	QVERIFY(!plugin.load(bundle, QString::fromLatin1(GoodPluginId), &error));
+	verifyCode(plugin.lastLoadFailure(), loader::Code::LibraryUnavailable, "library-unavailable");
+	QVERIFY(!plugin.isLoaded());
 }
 
 void ClapLoaderErrorTest::testNoSymbolIsSymbolMissing()

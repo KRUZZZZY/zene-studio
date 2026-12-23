@@ -57,12 +57,22 @@ namespace
 {
 
 //! A CLAP bundle's module lives inside Contents/MacOS; ordinary file paths pass through unchanged.
+//!
+//! The canonical macOS CLAP bundle drops the `.clap` suffix from the
+//! executable name: `Foo.clap/Contents/MacOS/Foo` (the name CFBundleExecutable
+//! carries in Info.plist), NOT `Contents/MacOS/Foo.clap`. Preserve the existing
+//! full-name candidate's precedence, then try the stem so bundles that carry
+//! the suffix keep loading.
 QString moduleBinaryPath(const QString& path)
 {
 	const QFileInfo bundle{path};
 	if (!bundle.isDir()) { return path; }
-	const QString candidate = QDir{path}.filePath(QStringLiteral("Contents/MacOS/%1").arg(bundle.fileName()));
-	return QFileInfo{candidate}.isFile() ? candidate : path;
+	const QDir macOsDir{QDir{path}.filePath(QStringLiteral("Contents/MacOS"))};
+	const QString candidate = macOsDir.filePath(bundle.fileName());
+	if (QFileInfo{candidate}.isFile()) { return candidate; }
+	const QString stemCandidate = macOsDir.filePath(bundle.completeBaseName());
+	if (!bundle.completeBaseName().isEmpty() && QFileInfo{stemCandidate}.isFile()) { return stemCandidate; }
+	return path;
 }
 
 // --- the platform boundary ---------------------------------------------------
