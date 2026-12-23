@@ -4907,3 +4907,8 @@ tests/src/gui/MixerChannelColorUndoTest.cpp
 # (the agent's plugin.unload, the rack's own Remove, a cleared chain) - the precondition behind the finding
 # that the dialog's XY pad could read a freed FloatModel. Drives the real device, rack and dialog.
 tests/src/plugins/DelayControlsDialogTeardownTest.cpp
+
+# cluster new-p15-250-port (2026-12): the navigator strip's timer re-reads the song, and stops once Engine::destroy()
+# has taken it away - a companion test file beside ArrangerKeysNavigatorTest, which is at the file-length limit.
+tests/src/gui/ArrangerNavigatorLifetimeTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p15-250-port.md

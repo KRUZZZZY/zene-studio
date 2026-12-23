@@ -116,7 +116,9 @@ QColor inkOn(const QColor& fill)
  *  tooltip names the landmark under the pointer, and Alt-click or a double-click zooms the arranger to it (Bitwig's
  *  Alt-click on a cue marker). The wheel zooms around the tick under the pointer, as continuously as the arranger's;
  *  with the keyboard, Left/Right scroll an eighth of the view, Page Up/Down a whole view, Home/End go to the song's
- *  start/end and +/- zoom. A screen reader finds a slider: the arranger's start, in ticks, of the song's, settable. */
+ *  start/end and +/- zoom. A screen reader finds a slider: the arranger's start, in ticks, of the song's, settable.
+ *  It outlives the song: once Engine::destroy() has gone, every path here that reads the song (the timer, the
+ *  paint, the keys) finds none and does nothing, and the timer stops itself (cluster new-p15-250). */
 class Navigator : public QAbstractSlider
 {
 public:
@@ -131,11 +133,13 @@ public:
 		setAccessibleName(QObject::tr("Navigator"));
 		setToolTip(usageText());
 		setProperty("controlCommand", QStringLiteral("arrangement.scroll"));
+		// Before the signals: follow() stops this timer when the song is gone, so it must already exist when any
+		// of them can reach it.
+		m_timer = new QTimer(this);  // clips come and go without a signal this strip could follow
+		connect(m_timer, &QTimer::timeout, this, &Navigator::follow);
 		connect(editor->horizontalScroll(), &QScrollBar::valueChanged, this, &Navigator::follow);
 		connect(editor, &SongEditor::pixelsPerBarChanged, this, &Navigator::follow);
-		auto* timer = new QTimer(this);  // clips come and go without a signal this strip could follow
-		connect(timer, &QTimer::timeout, this, &Navigator::follow);
-		timer->start(500);
+		m_timer->start(500);
 		follow();
 	}
 
@@ -145,7 +149,7 @@ protected:
 		const tokens::Palette& pal = tokens::palette();
 		QPainter p(this);
 		p.fillRect(rect(), pal.panel);
-		if (m_editor.isNull()) { return; }
+		if (m_editor.isNull() || songNow() == nullptr) { return; }
 		m_perTick = width() / static_cast<double>(spanTicks());
 		p.setFont(tokens::font(tokens::TextRole::Caption));
 		paintSections(p);
@@ -216,6 +220,14 @@ private:
 	void follow()
 	{
 		if (m_editor.isNull()) { return; }
+		const Song* song = songNow();
+		if (song == nullptr)
+		{
+			// Engine::destroy() has taken the song: stop asking for it (cluster new-p15-250). The Qt signals that
+			// also call this still do, so a strip whose engine comes back follows again on the next scroll.
+			m_timer->stop();
+			return;
+		}
 		const tick_t view = arrangerzoom::visibleTicks(m_editor);
 		const tick_t start = m_editor->currentPosition().getTicks();
 		m_following = true;
@@ -227,7 +239,7 @@ private:
 		// The view's end is exclusive: the last bar named is the one the view ends INSIDE.
 		const tick_t lastTick = view > 0 ? start + view - 1 : start;
 		const QString text = QObject::tr("Showing bars %1 to %2 of %3").arg(start / TimePos::ticksPerBar() + 1)
-			.arg(lastTick / TimePos::ticksPerBar() + 1).arg(Engine::getSong()->length());
+			.arg(lastTick / TimePos::ticksPerBar() + 1).arg(song->length());
 		if (accessibleDescription() != text) { setAccessibleDescription(text); }
 		update();
 	}
@@ -257,8 +269,10 @@ private:
 
 	void paintClips(QPainter& p) const
 	{
+		const Song* song = songNow();
+		if (song == nullptr) { return; }
 		const tokens::Palette& pal = tokens::palette();
-		const TrackContainer::TrackList& tracks = Engine::getSong()->tracks();
+		const TrackContainer::TrackList& tracks = song->tracks();
 		const int count = std::max<int>(1, static_cast<int>(tracks.size()));
 		const int top = landmarkBand() + 1;
 		const int room = std::max(1, height() - top - LoopBand - 1);
@@ -295,7 +309,9 @@ private:
 
 	void paintLoop(QPainter& p) const
 	{
-		const Timeline& timeline = Engine::getSong()->getTimeline(Song::PlayMode::Song);
+		const Song* song = songNow();
+		if (song == nullptr) { return; }
+		const Timeline& timeline = song->getTimeline(Song::PlayMode::Song);
 		if (!timeline.loopEnabled()) { return; }
 		// A bracket: the bar along the bottom and a tick up at each end.
 		const int left = xOf(timeline.loopBegin().getTicks());
@@ -336,6 +352,8 @@ private:
 
 	bool keyScrolls(int key)
 	{
+		const Song* song = songNow();
+		if (m_editor.isNull() || song == nullptr) { return false; }
 		const tick_t view = arrangerzoom::visibleTicks(m_editor);
 		const tick_t start = m_editor->currentPosition().getTicks();
 		// The last position of the navigator's range, as follow() sets it: the same span its frame is drawn against.
@@ -366,9 +384,12 @@ private:
 	//! The song's length with a bar to spare, or the end of what the arranger shows when that is further.
 	tick_t spanTicks() const
 	{
-		const std::int64_t song = (static_cast<std::int64_t>(Engine::getSong()->length()) + 1) * TimePos::ticksPerBar();
+		// A destroyed engine takes the song with it: then only the view's end is left to show (cluster new-p15-250).
+		const Song* song = songNow();
+		const std::int64_t songEnd = song == nullptr ? 0
+			: (static_cast<std::int64_t>(song->length()) + 1) * TimePos::ticksPerBar();
 		const std::int64_t viewEnd = static_cast<std::int64_t>(m_editor->currentPosition().getTicks()) + arrangerzoom::visibleTicks(m_editor);
-		return static_cast<tick_t>(std::clamp(std::max(song, viewEnd), std::int64_t{0},
+		return static_cast<tick_t>(std::clamp(std::max(songEnd, viewEnd), std::int64_t{0},
 			static_cast<std::int64_t>(std::numeric_limits<tick_t>::max())));
 	}
 
@@ -389,7 +410,13 @@ private:
 			{{QStringLiteral("start"), static_cast<int>(here.start)}, {QStringLiteral("end"), static_cast<int>(here.end)}});
 	}
 
+	//! The song the strip shows, or nullptr once Engine::destroy() has taken it (cluster new-p15-250). The strip
+	//! outlives the engine - its timer keeps ticking and Qt still paints it - so nothing here may dereference
+	//! Engine::getSong() unchecked.
+	static const Song* songNow() { return Engine::getSong(); }
+
 	QPointer<SongEditor> m_editor;
+	QTimer* m_timer = nullptr;
 	double m_perTick = 1.0;
 	bool m_following = false;
 };
