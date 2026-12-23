@@ -201,7 +201,7 @@ void InstrumentLayers::adopt(InstrumentTrack* track, int index)
 	track->volumeModel()->linkToModel(m_owner->volumeModel());
 	track->panningModel()->linkToModel(m_owner->panningModel());
 	track->getMutedModel()->linkToModel(m_owner->getMutedModel());
-	track->baseNoteModel()->setValue(m_owner->baseNoteModel()->value());
+	track->baseNoteModel()->linkToModel(m_owner->baseNoteModel());
 	ChangeGuard guard;
 	for (int slot = MaxLayers - 1; slot >= index; --slot)
 	{
