@@ -2306,6 +2306,9 @@ src/core/ControlPathRulesTest.cpp
 	# index; deleting or moving a channel renumbers others, so the preference must follow the channel it
 	# names (and Mixer::clear() / an index beyond the project must leave it alone).
 	src/core/PreviewOutputTest.cpp
+	# cluster new-p10-183-port: a live note the track's own First/Last note refuses reaches no layer of
+	# its rack. Registered here, at the end of the list, so its ctest number is three digits.
+	src/core/InstrumentLayerLiveKeyRangeTest.cpp
 )
 
 # Ogg is optional; these regressions require the Ogg decoder and compile against the concrete Ogg writer.
@@ -5275,6 +5278,10 @@ set_tests_properties(RackMacrosTest RackZonesTest RackZoneRoutingTest Instrument
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # cluster new-p21-53: the add-chain undo test builds the same full Engine and Mixer.
 set_tests_properties(RackAddChainUndoTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# cluster new-p10-183-port: the live key-range regression builds a full Engine and drives the
+# track's live MIDI input path, so it needs the same headless Qt platform.
+set_tests_properties(InstrumentLayerLiveKeyRangeTest PROPERTIES
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # The #602 modulation layer's two tests build a full Engine, a real Mixer and a
 # rack chain, and drive the layer's own save/load, so they need the headless Qt
