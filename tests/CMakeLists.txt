@@ -1247,6 +1247,8 @@ src/core/ControlPathRulesTest.cpp
 	src/core/ClipGainEnvelopeTest.cpp
 	# 0.5.0 L07 ED-130: a MIDI clip's controller lanes as the file carries them.
 	src/core/MidiClipControllersLoadTest.cpp
+	# cluster new-p14-175: the beat clip's Add/Clone/Remove steps slots are one undo step each.
+	src/core/MidiClipStepUndoTest.cpp
 	# Q050-291.1: a CC lane converted to a device parameter's automation and back.
 	src/core/ControllerConversionTest.cpp
 	# 0.5.0 L04 ED-038: a clip's non-destructive transpose - command, file, played pitch.
@@ -1829,6 +1831,8 @@ src/core/ControlPathRulesTest.cpp
 	src/gui/ArrangerTakePunchTest.cpp
 	# 0.5.0 L04 (Q050-031): files dragged out of a plug-in editor become clips where they are dropped.
 	src/gui/ArrangerFileDropTest.cpp
+	# cluster new-p14-175: a Pattern Editor Add/Clone/Remove steps click is one undo step across its tracks.
+	src/gui/PatternEditorStepUndoTest.cpp
 	# 0.5.0 L05 (Q050-093): a dropped loop follows the project tempo and key, or keeps its own (Edit menu, Alt).
 	src/gui/LoopDropWarpTest.cpp
 	# 4218c1e30 rework: the arranger's trim of a linked MIDI clip keeps the notes of the clip and its peers.
@@ -5565,11 +5569,13 @@ set_tests_properties(ArrangerTimelineTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFOR
 set_tests_properties(ArrangerZoomBoundTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(ArrangerTakePunchTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(ArrangerFileDropTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(PatternEditorStepUndoTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(SampleClipWarpEditTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(SampleClipWarpRefusalTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(MidiClipLinkedEditTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(MidiClipLinkedTransposeTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(MidiClipStepMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(MidiClipStepUndoTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(XyPadPairTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(XyPadWindowShortcutTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(TrackFolderMenuTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
