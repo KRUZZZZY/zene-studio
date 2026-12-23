@@ -50,7 +50,11 @@ using RC = ReversibilityClass;
  *  the inverse command instead of pretending to have one - exactly the
  *  `reversible = false` contract ControlReversibilityTableSnapshot.cpp
  *  documents. The template FILES are outside the project entirely (the user
- *  config dir), the settings.set precedent.
+ *  config dir), the settings.set precedent - but the file is a bounded blob the
+ *  command reads before it writes, so controller.template_save and
+ *  controller.template_delete are `snapshot` with `reversible = true`: one
+ *  action step holds the file's previous bytes (the browser.collection_save
+ *  shape).
  *
  *  The exception is controller.soft_takeover: its flag and target are two
  *  scalars the command reads before the write, so its row is `snapshot` with
@@ -100,17 +104,18 @@ const ReversibilityRow kControllerRows[] = {
 		"controller.feedback with 'enabled': false (or 'true'), reading the "
 		"current value from controller.surface_state first: the flag and the "
 		"port mode are scalars outside every journal checkpoint"),
-	R("controller.template_save", RC::Snapshot, false,
+	R("controller.template_save", RC::Snapshot, true,
 		"writes a JSON file under the user config dir "
 		"(ControllerSurface::templateDirectory()), outside the project and "
 		"outside every journal checkpoint. An existing file of the same name "
-		"is overwritten and its previous revision is not kept",
-		"the file is the recorded state; the inverse is controller.template_"
-		"delete, which removes it, and controller.template_apply, which "
-		"re-binds the named set on another project",
-		"controller.template_delete with the same 'name' (or, to put an "
-		"earlier mapping set back, re-run controller.template_save from a "
-		"project that still has it): a file outside the project has no undo"),
+		"is overwritten, so the file's previous bytes are captured BEFORE the "
+		"write",
+		"action checkpoint: the recorded undo step writes the captured "
+		"previous bytes back, or removes the file when the save created it, "
+		"and the redo writes the saved bytes again; a save that changed no "
+		"byte records no step. controller.template_apply re-binds the named "
+		"set on another project",
+		""),
 	R("controller.template_apply", RC::Snapshot, false,
 		"creates a MidiController and a ControllerConnection per resolved "
 		"binding and installs each on its target model - project state. The "
@@ -123,15 +128,14 @@ const ReversibilityRow kControllerRows[] = {
 		"unbind each created target by re-applying the previous template, or "
 		"by loading a project saved before the apply: the connection list is "
 		"model-owned state outside the journal"),
-	R("controller.template_delete", RC::Snapshot, false,
-		"removes a template file from the user config dir. The file it "
-		"removes is not recoverable from the project - it is outside every "
-		"journal checkpoint",
-		"the deletion is bounded to one named file; no other template is "
-		"touched",
-		"re-create the template with controller.template_save from a project "
-		"that still has those bindings: a deleted file outside the project "
-		"has no undo"),
+	R("controller.template_delete", RC::Snapshot, true,
+		"removes a template file from the user config dir, outside every "
+		"journal checkpoint, so the file's bytes are captured BEFORE the "
+		"removal",
+		"action checkpoint: the recorded undo step writes the captured bytes "
+		"back and the redo removes the file again; deleting a name that did "
+		"not exist records no step",
+		""),
 };
 
 constexpr int kControllerRowCount =
