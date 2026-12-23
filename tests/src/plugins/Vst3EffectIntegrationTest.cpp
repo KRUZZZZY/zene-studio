@@ -79,6 +79,7 @@ private slots:
 	void testStateRoundTripThroughMmp();
 	void testParameterFallbackWithoutStateChunks();
 	void testAValueTheChunksDoNotCarryIsRestoredFromTheHost();
+	void testARefusedStateIsReportedOnProjectLoad();
 	void testLatencyChangeFromThePlugInThreadIsDeferredToTheControlThread();
 	void testRendersBeforeAfterWav();
 
@@ -703,6 +704,75 @@ void Vst3EffectIntegrationTest::testAValueTheChunksDoNotCarryIsRestoredFromTheHo
 	AudioBus bus{busData, 1, fpp};
 	QVERIFY(chain.processAudioBuffer(bus));
 	QVERIFY2(std::abs(storage[0][0] - 0.15f) < 1e-6f, qPrintable(QStringLiteral("processed %1").arg(storage[0][0])));
+}
+
+/*! cluster 4533: a plug-in that REFUSES the state the project saved must not load as if it had been
+ *  restored. The SDK's test effect refuses a component chunk it cannot parse - setState() reads a
+ *  uint32 count and returns kResultFalse when the stream does not carry one - so a truncated
+ *  <componentstate> is exactly the project-side failure the finding describes: HostedPlugin::loadState()
+ *  returns false, the host falls back to the saved parameter values, and nothing tells the user that
+ *  everything the chunk carried outside those parameters was lost. The project's load report
+ *  (Song::collectError, the channel the LV2 and convolution-reverb load paths report through) must name
+ *  the plug-in. A project that saved no chunk loses nothing and must stay quiet.
+ *
+ *  The chunk is truncated in the document, never by timing: one byte where the plug-in reads a count. */
+void Vst3EffectIntegrationTest::testARefusedStateIsReportedOnProjectLoad()
+{
+	constexpr f_cnt_t fpp = 48;
+	BufferManager::init(fpp);
+
+	EffectChain chain{nullptr};
+	const auto key = makeKey();
+	auto* effect = new Vst3Effect{&chain, &key};
+	chain.appendEffect(effect);
+	QVERIFY(!effect->isCorrupted());
+	auto* controls = dynamic_cast<Vst3EffectControls*>(effect->controls());
+	QVERIFY(controls != nullptr);
+	auto* gain = controls->modelForParam(1);  // id 1 is "Gain"
+	QVERIFY(gain != nullptr);
+	gain->setValue(0.3f);
+
+	// The project's element: the plug-in's own chunks plus the host's saved parameter values.
+	QDomDocument doc;
+	QDomElement element = doc.createElement(QStringLiteral("effect"));
+	effect->saveSettings(doc, element);
+	auto stateElement = element.firstChildElement(QStringLiteral("vst3"));
+	QVERIFY2(!stateElement.isNull(), "the effect wrote no <vst3> state element");
+	const auto componentState = stateElement.firstChildElement(QStringLiteral("componentstate"));
+	QVERIFY2(!componentState.isNull(), "the effect wrote no component state chunk");
+
+	// The chunk the plug-in refuses: shorter than the uint32 its setState() reads first.
+	QDomElement truncated = doc.createElement(QStringLiteral("componentstate"));
+	truncated.appendChild(doc.createTextNode(
+		QString::fromLatin1(QByteArray(1, '\x2a').toBase64())));
+	stateElement.replaceChild(truncated, componentState);
+
+	auto* song = Engine::getSong();
+	QVERIFY2(song != nullptr, "no Song: the load report cannot be read");
+	song->clearErrors();
+
+	gain->setValue(0.9f);
+	effect->loadSettings(element);
+
+	// The refusal reaches the project's load report, naming the plug-in.
+	QVERIFY2(song->hasErrors(), "a state the plug-in refused loaded with no report to the user (cluster 4533)");
+	QVERIFY2(song->errorSummary().contains(QStringLiteral("AGain Sample Accurate")),
+		qPrintable(song->errorSummary()));
+	// ...and the parameter fallback this load already applied is unchanged by the report.
+	QVERIFY2(std::abs(gain->value() - 0.3f) < 1e-6f,
+		qPrintable(QStringLiteral("gain %1 after a refused state").arg(gain->value())));
+
+	// A project that saved no chunk loses nothing, so it is not reported.
+	QDomDocument emptyDoc;
+	QDomElement noChunks = emptyDoc.createElement(QStringLiteral("effect"));
+	effect->saveSettings(emptyDoc, noChunks);
+	auto noChunkState = noChunks.firstChildElement(QStringLiteral("vst3"));
+	QVERIFY2(!noChunkState.isNull(), "the effect wrote no <vst3> state element");
+	noChunkState.removeChild(noChunkState.firstChildElement(QStringLiteral("componentstate")));
+	noChunkState.removeChild(noChunkState.firstChildElement(QStringLiteral("controllerstate")));
+	song->clearErrors();
+	effect->loadSettings(noChunks);
+	QVERIFY2(!song->hasErrors(), qPrintable(song->errorSummary()));
 }
 
 /*! cluster new-p14-363: kLatencyChanged may reach the host on the plug-in's own thread - the audio
