@@ -119,6 +119,7 @@ public:
 	int value(int row, int column) const override
 	{
 		const Note* n = note(row);
+		if (n == nullptr) { return 0; }
 		switch (column)
 		{
 			case 0: return static_cast<int>(n->pos().getTicks());
@@ -192,8 +193,11 @@ private:
 	//! The note on @a row: the rows are the clip's notes in the keyboard's order (NoteKeyNav.h). The order is kept as
 	//! indices into the clip's list, sorted again after every change - never as note pointers, which a change made
 	//! between two re-reads could free (BUGS 11.27's lesson); a stale index only names another note until then.
+	//! A row the list does not have (past the end, negative, or no clip at all) answers nullptr instead of throwing:
+	//! a stale row survives a clip change more easily than a stale note pointer does (new-p23-131).
 	const Note* note(int row) const
 	{
+		if (clip() == nullptr || row < 0) { return nullptr; }
 		const NoteVector& notes = clip()->notes();
 		if (m_dirty || m_order.size() != notes.size())
 		{
@@ -202,13 +206,17 @@ private:
 			std::sort(m_order.begin(), m_order.end(), [&notes](std::size_t a, std::size_t b) { return notekeys::before(notes[a], notes[b]); });
 			m_dirty = false;
 		}
+		if (static_cast<std::size_t>(row) >= m_order.size()) { return nullptr; }
 		return notes[m_order.at(static_cast<std::size_t>(row))];
 	}
 
 	QJsonArray idsOf(const QList<int>& rows) const
 	{
 		QJsonArray ids;
-		for (const int row : rows) { ids.append(rowId(row)); }
+		for (const int row : rows)
+		{
+			if (const QString id = rowId(row); !id.isEmpty()) { ids.append(id); }
+		}
 		return ids;
 	}
 
