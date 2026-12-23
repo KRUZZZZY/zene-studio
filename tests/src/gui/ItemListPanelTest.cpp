@@ -32,7 +32,10 @@
 
 #include <QtTest>
 
+#include <QApplication>
+#include <QFileInfo>
 #include <QJsonArray>
+#include <QKeyEvent>
 #include <QPushButton>
 #include <QTableView>
 #include <QTemporaryDir>
@@ -698,6 +701,118 @@ private slots:
 		QVERIFY(!notes->setValue(-1, 1, 62));
 		QVERIFY(!notes->setValue(-1, 0, 12));
 		QCOMPARE(m_clip->notes().size(), std::size_t{3});
+	}
+
+	// new-p23-131: value()/rowId() on a row the list does not have must not throw. A stale row (a note deleted
+	// elsewhere between the panel's re-read and a cell's read) or a caller passing past the end reaches note(),
+	// whose m_order.at() threw std::out_of_range, and with no clip it dereferenced null. The source answers its
+	// empty record instead (empty id, 0), as clips/automation sources answer a missing row.
+	void outOfRangeNoteRowsAnswerEmptyNotThrow()
+	{
+		QObject owner;
+		ItemListSource* notes = itemlists::notes(m_editor, &owner);
+		QCOMPARE(notes->rowCount(), 3);
+		bool threw = false;
+		int atEnd = -1;
+		try { atEnd = notes->value(notes->rowCount(), 1); } catch (const std::out_of_range&) { threw = true; }
+		QVERIFY(!threw);
+		QCOMPARE(atEnd, 0);
+		threw = false;
+		int negative = -1;
+		try { negative = notes->value(-1, 1); } catch (const std::out_of_range&) { threw = true; }
+		QVERIFY(!threw);
+		QCOMPARE(negative, 0);
+		threw = false;
+		QString id(QStringLiteral("unset"));
+		try { id = notes->rowId(notes->rowCount()); } catch (const std::out_of_range&) { threw = true; }
+		QVERIFY(!threw);
+		QVERIFY(id.isEmpty());
+		QCOMPARE(m_clip->notes().size(), std::size_t{3});
+		QCOMPARE(notes->value(0, 1), 60);  // a real row still reads its note
+	}
+
+	void aNoteRowWithNoClipAnswerEmptyNotThrow()
+	{
+		QObject owner;
+		ItemListSource* notes = itemlists::notes(nullptr, &owner);
+		QCOMPARE(notes->rowCount(), 0);
+		bool threw = false;
+		int v = -1;
+		QString id(QStringLiteral("unset"));
+		try { v = notes->value(0, 1); id = notes->rowId(0); }
+		catch (const std::out_of_range&) { threw = true; }
+		QVERIFY(!threw);
+		QCOMPARE(v, 0);
+		QVERIFY(id.isEmpty());
+	}
+
+	// new-p23-131 (round 3): the stale row is driven through the open panel itself during the queued-reload
+	// window. Row 2 is made current, the last note is removed by the real note.remove_many command (which starts
+	// the panel's zero-delay reload timer but, with no event-loop turn, leaves the table's current index on row
+	// 2 while the source now has two notes), then Key_Plus is sent synchronously to the table so it enters
+	// ItemListPanel::eventFilter -> stepCurrent -> source->value(2, ...). The guard must answer empty (0)
+	// instead of throwing std::out_of_range; the stale step must be refused with "Not done:" and the reload it
+	// triggers must leave the two surviving notes with the panel still open. The panel is captured with the
+	// product's window.screenshot where possible, else its own grab() renders it with the fallback logged.
+	void aStaleRowIsRefusedThroughThePanelReloadWindow()
+	{
+		QTableView* table = m_panel->table();
+		const QModelIndex stale = table->model()->index(2, 0);
+		table->selectionModel()->setCurrentIndex(stale, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+		QCOMPARE(table->currentIndex().row(), 2);
+		const QString lastNoteId = m_panel->source()->rowId(2);
+		QVERIFY(!lastNoteId.isEmpty());
+
+		// The real command removes the last note and only queues the panel's zero-delay reload.
+		QVERIFY(invoke(QStringLiteral("note.remove_many"),
+			{{QStringLiteral("clip"), m_editor->clipId()}, {QStringLiteral("notes"), QJsonArray{lastNoteId}}}).ok);
+		QCOMPARE(m_clip->notes().size(), std::size_t{2});
+		QCOMPARE(m_panel->source()->rowCount(), 2);
+		// No event loop turn yet: the table still holds the stale current row 2 (the model has not reset).
+		QCOMPARE(table->currentIndex().row(), 2);
+
+		QKeyEvent plus(QEvent::KeyPress, Qt::Key_Plus, Qt::NoModifier);
+		bool delivered = false;
+		bool threw = false;
+		try { delivered = QCoreApplication::sendEvent(table, &plus); }
+		catch (const std::out_of_range&) { threw = true; }
+		QVERIFY2(!threw, "the stale Key_Plus threw std::out_of_range through ItemListPanel");
+		QVERIFY(delivered);
+		QVERIFY2(m_panel->statusText().startsWith(QStringLiteral("Not done:")),
+			qPrintable(QStringLiteral("status was: '%1'").arg(m_panel->statusText())));
+		QVERIFY(m_panel->isVisible());
+		QCOMPARE(m_panel->source()->rowCount(), 2);
+		QCOMPARE(cell(m_panel, 0, 1), NoteGrid::keyName(60));
+		QCOMPARE(cell(m_panel, 1, 1), NoteGrid::keyName(64));
+
+		// Capture the refusal state as a person sees it: the "Not done:" status over the two surviving notes.
+		// Prefer the product's window.screenshot; this test process has no shell main window, so log the
+		// fallback and render with the panel's own grab(). Nothing is written unless the path is absolute.
+		const QString path = qEnvironmentVariable("ZENE_ITEMLIST_STALE_SHOT");
+		if (!path.isEmpty() && QFileInfo(path).isAbsolute())
+		{
+			m_panel->raise();
+			m_panel->activateWindow();
+			QCoreApplication::processEvents();
+			const ControlResult taken = invoke(QStringLiteral("window.screenshot"),
+				{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("active")}});
+			if (taken.ok && QApplication::activeWindow() == m_panel)
+			{
+				qInfo().noquote() << "captured the refused stale row with window.screenshot window=active:" << path;
+			}
+			else
+			{
+				qInfo().noquote() << "window.screenshot did not render the panel ("
+					<< (taken.ok ? QStringLiteral("no active window") : taken.errorMessage) << "); grabbing it instead:" << path;
+				QVERIFY(m_panel->grab().save(path, "PNG"));
+			}
+		}
+
+		// Leave the fixture as it was found: the command removal was one undo step.
+		QVERIFY(undo());
+		QCOMPARE(m_clip->notes().size(), std::size_t{3});
+		m_panel->reload();
+		QCOMPARE(m_panel->table()->model()->rowCount(), 3);
 	}
 
 	void theCommandOpensAndClosesTheList()
