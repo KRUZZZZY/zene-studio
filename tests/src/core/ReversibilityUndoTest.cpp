@@ -42,6 +42,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QVector>
 
@@ -60,6 +61,7 @@
 #include "Plugin.h"
 #include "ProjectJournal.h"
 #include "ReversibilityTestSupport.h"
+#include "Song.h"
 
 using namespace lmms;
 using namespace revtest;
@@ -255,6 +257,35 @@ private slots:
 			QStringLiteral("true_inverse"));
 		REV_UNDO_OR_FAIL();
 		QVERIFY(!clipMuted(clipId));
+	}
+
+
+	//! Luna new-p14-61: transport.set_tempo's checkpoint must capture the tempo
+	//! it claims to restore. A Song checkpoint captures only
+	//! TrackContainer::saveSettings (the tracks), so undoing a tempo change
+	//! through it also remakes every track; the tempo model's own checkpoint
+	//! captures the BPM and leaves the tracks alone. One undo, one step. A Song
+	//! (track-container) restore announces itself by clearing the tracks first
+	//! (TrackContainer::loadSettings, journal restore); a tempo-model restore
+	//! does not.
+	void setTempoUndoRestoresTempoWithoutRemakingTracks()
+	{
+		QVERIFY2(!addTrack().isEmpty(), "track.add refused");
+		const int tempoBefore = Engine::getSong()->getTempo();
+		const int wanted = tempoBefore < MaxTempo ? tempoBefore + 1 : tempoBefore - 1;
+		const int depthBefore = run(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt();
+		QVERIFY2(run(QStringLiteral("transport.set_tempo"), {{QStringLiteral("bpm"), wanted}}).ok, "transport.set_tempo refused");
+		QCOMPARE(Engine::getSong()->getTempo(), wanted);
+		QCOMPARE(run(QStringLiteral("control.undo_depth")).result.value(QStringLiteral("depth")).toInt(), depthBefore + 1);
+		const QString mechanism = stateOf(QStringLiteral("transport.set_tempo")).value(QStringLiteral("mechanism")).toString();
+		QSignalSpy containerCleared(Engine::getSong(), &TrackContainer::aboutToClearTracks);
+		REV_UNDO_OR_FAIL();
+		QCOMPARE(Engine::getSong()->getTempo(), tempoBefore);
+		QVERIFY2(containerCleared.isEmpty(), "undoing a tempo change restored the track container");
+		QVERIFY2(run(QStringLiteral("control.redo")).ok, "control.redo refused");
+		QCOMPARE(Engine::getSong()->getTempo(), wanted);
+		QVERIFY2(mechanism.contains(QStringLiteral("tempo model")) && !mechanism.contains(QStringLiteral("Song checkpoint")),
+			qPrintable(mechanism));
 	}
 
 
