@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <limits>
 #include <stdexcept>
@@ -248,17 +249,21 @@ void LocklessAllocator::releaseBlock( size_t index )
 
 bool LocklessAllocator::blockIndex( const void * ptr, size_t & index ) const
 {
-	ptrdiff_t diff = (const char *)ptr - m_pool;
-	if( diff < 0 || diff % (ptrdiff_t)m_elementSize )
+	// Validate the candidate as an integer address before computing any
+	// offset: nullptr and foreign pointers do not belong to m_pool's array,
+	// so subtracting m_pool from them would be undefined behaviour. The
+	// constructor rejects dimensions whose pool byte count would overflow
+	// size_t or outgrow ptrdiff_t addressing, so poolSize and the unsigned
+	// differences below cannot wrap for a pool this allocator actually built.
+	const auto address = reinterpret_cast<std::uintptr_t>( ptr );
+	const auto poolAddress = reinterpret_cast<std::uintptr_t>( m_pool );
+	const size_t poolSize = m_capacity * m_elementSize;
+	if( address < poolAddress || address - poolAddress >= poolSize
+		|| ( address - poolAddress ) % m_elementSize )
 	{
 		return false;
 	}
-	size_t offset = (size_t)diff / m_elementSize;
-	if( offset >= m_capacity )
-	{
-		return false;
-	}
-	index = offset;
+	index = ( address - poolAddress ) / m_elementSize;
 	return true;
 }
 

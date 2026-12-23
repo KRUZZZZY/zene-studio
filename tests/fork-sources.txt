@@ -4914,3 +4914,6 @@ tests/src/gui/ArrangerNavigatorLifetimeTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p15-250-port.md
 # cluster new-p20-32: template save/delete undo coverage (fork-NEW regression test).
 tests/src/core/ControllerSurfaceTemplateUndoTest.cpp
+# cluster new-p16-101: LocklessAllocator blockIndex validates integer address ranges before computing an offset (fork-NEW regression).
+tests/src/core/LocklessAllocatorPointerTest.cpp
+docs/qwen-fixes-2026-10/cluster-new-p16-101-port.md

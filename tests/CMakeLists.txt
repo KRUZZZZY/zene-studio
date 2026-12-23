@@ -4841,6 +4841,45 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 		ENVIRONMENT "QT_QPA_PLATFORM=offscreen;UBSAN_OPTIONS=halt_on_error=1")
 endif()
 
+# cluster new-p16-101: LocklessAllocator::free must reject pointers that do not
+# name a pool block (nullptr, a foreign allocation, a stack address, an address
+# before/after the pool or a misaligned interior address) without first
+# subtracting pointers from different objects, which is undefined behaviour.
+# This is a standalone target, not an LMMS_TESTS entry: the loop links the
+# lmmsobjs OBJECT library, which already contains LocklessAllocator.cpp.o, so
+# compiling that TU into a loop test would be a duplicate definition. Here the
+# one real TU is compiled into the test and lmmsobjs is not linked at all,
+# the shape ReverbScAllocationTest and SaSpectrumViewTest use for the TUs
+# they compile in. On Linux GCC/Clang the TU is built under ASan's
+# pointer-subtract check: in an ordinary build the old (char *)ptr - m_pool
+# subtraction happens to round-trip on a flat address space and the invalid
+# pointer is still rejected, so only the instrumentation makes the undefined
+# cross-object subtraction fail deterministically -
+# detect_invalid_pointer_pairs=2 reports a subtraction whose operands do not
+# come from the same allocation (nullptr included), exactly the operands
+# blockIndex() must reject. Elsewhere the same test pins the rejection
+# behaviour functionally against the same TU.
+add_executable(LocklessAllocatorPointerTest
+	src/core/LocklessAllocatorPointerTest.cpp
+	${CMAKE_SOURCE_DIR}/src/core/LocklessAllocator.cpp)
+add_test(NAME LocklessAllocatorPointerTest COMMAND LocklessAllocatorPointerTest)
+target_include_directories(LocklessAllocatorPointerTest PRIVATE
+	$<TARGET_PROPERTY:lmmsobjs,INCLUDE_DIRECTORIES>)
+target_link_libraries(LocklessAllocatorPointerTest PRIVATE
+	${QT_LIBRARIES}
+	${QT_QTTEST_LIBRARY}
+)
+target_compile_features(LocklessAllocatorPointerTest PRIVATE cxx_std_20)
+set_tests_properties(LocklessAllocatorPointerTest PROPERTIES
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+	target_compile_options(LocklessAllocatorPointerTest PRIVATE
+		-fsanitize=address,pointer-subtract -fno-omit-frame-pointer)
+	target_link_options(LocklessAllocatorPointerTest PRIVATE -fsanitize=address)
+	set_tests_properties(LocklessAllocatorPointerTest PROPERTIES
+		ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ASAN_OPTIONS=detect_leaks=0:halt_on_error=1:detect_invalid_pointer_pairs=2:use_sigaltstack=0")
+endif()
+
 # Q050-486: the waveform-loader tests run under AddressSanitizer where it and LeakSanitizer are
 # supported (Linux, GCC/Clang). The plug-in modules and lmmsobjs stay uninstrumented, but ASan's
 # allocator and memcpy/memmove interceptors cover them, so a read past a decoded buffer aborts
