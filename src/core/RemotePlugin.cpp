@@ -994,15 +994,24 @@ void RemotePlugin::pumpBeforeBuffer()
 		unlock();
 		return;
 	}
-	const auto now = std::chrono::steady_clock::now();
 	// A client that floods messages is read a bounded number per tick, so the main thread never stays in here.
 	constexpr int MaxMessagesPerTick = 64;
 	for (int taken = 0; taken < MaxMessagesPerTick; ++taken)
 	{
-		// Only a complete message is taken: a frame still arriving is left for the next tick, not given up on.
-		if (!completeMessageWaiting()) { break; }
+		// A whole message is taken at once. A frame that has only started is finished rather than left for the next
+		// tick: a client sending more than the socket buffer holds is blocked in that write until the host reads
+		// it, so declining would stall the handshake for good (neither end could ever make progress). The frame's
+		// bound and validation are the main thread's started-frame ones; with no byte waiting, nothing is waited for.
 		RemotePluginBase::message m;
-		if (receiveFrameBefore(now, m) != ReceiveResult::Got) { break; }
+		const auto received = receiveStartedFrameIfAny(m);
+		if (received == ReceiveResult::Lost)
+		{
+			// The receive ended the connection, which wakes a peer blocked in write(). Report the handshake failure
+			// on the main thread the same way a lost period is reported: the deferred half below fails the plugin.
+			m_connectionLost = true;
+			m_deferredWork = true;
+		}
+		if (received != ReceiveResult::Got) { break; }
 		processMessage(m);
 		if (m.id == IdInitDone && !m_failed)
 		{
