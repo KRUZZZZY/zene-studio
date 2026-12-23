@@ -2204,6 +2204,134 @@ private slots:
 		QVERIFY2(error.contains(QStringLiteral("channel")), qPrintable(error));
 	}
 
+	//! Luna cluster new-p14-90: a bare mixer <Channel> may carry <Pan>. parseChannel
+	//! reads it into ChannelValues, but the mixer-channel model has no pan field, so
+	//! parseMixerChannel dropped it without the loss report saying so. It is counted
+	//! now - the STRIP's only, because a track channel's pan is applied (parseTrack
+	//! copies it onto the track), which is the sibling this guards.
+	void offCentreMixerStripPanIsReportedAsLoss()
+	{
+		const QByteArray xml =
+			"<Project version=\"1.0\">"
+			"<Application name=\"Probe\" version=\"1\"/>"
+			"<Transport><Tempo value=\"120\"/></Transport>"
+			"<Structure>"
+			"<Channel id=\"m0\" role=\"master\"/>"
+			"<Channel id=\"m1\" role=\"regular\">"
+			"<Pan unit=\"normalized\" min=\"0\" max=\"1\" value=\"0.2\"/></Channel>"
+			"<Track id=\"t1\" name=\"T\" contentType=\"notes\">"
+			"<Channel id=\"c1\">"
+			"<Pan unit=\"normalized\" min=\"0\" max=\"1\" value=\"0.9\"/></Channel></Track>"
+			"</Structure></Project>";
+
+		DawProjectModel model;
+		DawProjectReadReport report;
+		QString error;
+		QVERIFY2(dawProjectModelFromXml(xml, &model, &report, &error), qPrintable(error));
+		QCOMPARE(model.tracks.size(), 1);
+		QCOMPARE(model.tracks[0].hasPan, true);
+		QCOMPARE(model.tracks[0].pan, 0.9);
+		QCOMPARE(report.loss.panNotWritten, 1);
+		QVERIFY2(!report.loss.clean(), "a discarded mixer-strip pan left the loss report clean");
+		QCOMPARE(report.loss.toJson().value(QStringLiteral("pan_not_written")).toInt(), 1);
+	}
+
+	//! The other half of the same rule: 0.5 is the format's centre and the strip's
+	//! own default (MixerChannel::m_panModel starts at 0), so a centred <Pan>
+	//! declares what the strip already is - nothing is lost, nothing is counted.
+	void centredMixerStripPanIsNotReportedAsLost()
+	{
+		const QByteArray xml =
+			"<Project version=\"1.0\">"
+			"<Application name=\"Probe\" version=\"1\"/>"
+			"<Transport><Tempo value=\"120\"/></Transport>"
+			"<Structure><Channel id=\"m0\" role=\"master\">"
+			"<Pan unit=\"normalized\" min=\"0\" max=\"1\" value=\"0.5\"/>"
+			"</Channel></Structure></Project>";
+
+		DawProjectModel model;
+		DawProjectReadReport report;
+		QString error;
+		QVERIFY2(dawProjectModelFromXml(xml, &model, &report, &error), qPrintable(error));
+		QCOMPARE(model.mixerChannels.size(), 1);
+		QCOMPARE(report.loss.panNotWritten, 0);
+		QVERIFY2(report.loss.clean(), "a centred mixer-strip pan was reported as a loss");
+	}
+
+	//! Round 2: an explicit centred <Pan> is a STATEMENT about the strip, not the
+	//! absence of one. Carrying it and applying it brings a strip the previous
+	//! session left off centre back to the centre, and the report stays clean
+	//! because a centre is the strip's own default (MixerChannel::m_panModel).
+	void centredStripPanResetsAnOffCentreMixerStrip()
+	{
+		Mixer* mixer = Engine::mixer();
+		mixer->clear();
+		mixer->createChannel();
+		mixer->createChannel();
+		mixer->mixerChannel(1)->m_panModel.setValue(1.f);   // what the previous session left
+
+		const QByteArray xml =
+			"<Project version=\"1.0\">"
+			"<Application name=\"Probe\" version=\"1\"/>"
+			"<Transport><Tempo value=\"120\"/></Transport>"
+			"<Structure>"
+			"<Channel id=\"m0\" role=\"master\"/>"
+			"<Channel id=\"m1\" role=\"regular\" name=\"Sub\">"
+			"<Pan unit=\"normalized\" min=\"0\" max=\"1\" value=\"0.5\"/></Channel>"
+			"</Structure></Project>";
+
+		DawProjectModel model;
+		DawProjectReadReport report;
+		QString error;
+		QVERIFY2(dawProjectModelFromXml(xml, &model, &report, &error), qPrintable(error));
+		QCOMPARE(report.loss.panNotWritten, 0);
+		QVERIFY2(report.loss.clean(), "an explicit centre was reported as a pan loss");
+		QVERIFY2(applyDawProjectModel(Engine::getSong(), model, &error), qPrintable(error));
+		QCOMPARE(static_cast<int>(mixer->numChannels()), 2);
+		QCOMPARE(mixer->mixerChannel(1)->m_panModel.value(), 0.f);
+	}
+
+	//! The same rule through the command the finding names - import calls
+	//! applyDawProjectModel - and the undo step it records: an import that moves a
+	//! strip's pan must be undone exactly, or one `control.undo` leaves half of it
+	//! behind.
+	void importCommandAppliesACentredStripPanAndUndoRestoresIt()
+	{
+		Mixer* mixer = Engine::mixer();
+		mixer->clear();
+		mixer->createChannel();
+		mixer->createChannel();
+		mixer->mixerChannel(1)->m_name = QStringLiteral("Before");
+		mixer->mixerChannel(1)->m_panModel.setValue(0.75f);
+
+		const QString file = path(m_directory, QStringLiteral("centred-strip-pan.dawproject"));
+		const QByteArray projectXml =
+			"<Project version=\"1.0\">"
+			"<Application name=\"Probe\" version=\"1\"/>"
+			"<Transport><Tempo value=\"120\"/></Transport>"
+			"<Structure>"
+			"<Channel id=\"m0\" role=\"master\"/>"
+			"<Channel id=\"m1\" role=\"regular\" name=\"After\">"
+			"<Pan unit=\"normalized\" min=\"0\" max=\"1\" value=\"0.5\"/></Channel>"
+			"</Structure></Project>";
+		const std::vector<DawProjectEntry> entries = {
+			{QStringLiteral("project.xml"), projectXml}};
+		QString writeError;
+		QVERIFY2(dawProjectZipWrite(file, entries, &writeError), qPrintable(writeError));
+
+		const ControlResult imported = run(QStringLiteral("dawproject.import"),
+			{{QStringLiteral("path"), file}});
+		QVERIFY2(imported.ok, qPrintable(imported.errorMessage));
+		QCOMPARE(imported.result.value(QStringLiteral("loss")).toObject()
+			.value(QStringLiteral("pan_not_written")).toInt(), 0);
+		QCOMPARE(Engine::mixer()->mixerChannel(1)->m_name, QStringLiteral("After"));
+		QCOMPARE(Engine::mixer()->mixerChannel(1)->m_panModel.value(), 0.f);
+
+		const ControlResult undone = run(QStringLiteral("control.undo"));
+		QVERIFY2(undone.ok, qPrintable(undone.errorMessage));
+		QCOMPARE(Engine::mixer()->mixerChannel(1)->m_panModel.value(), 0.75f);
+	}
+
 	//! Luna cluster new-p11-88: a folder has no mixer channel by design, so it
 	//! must not be reported as sharing the instrument track's mixer strip.
 	void aFolderDoesNotCountAsMixerSharing()

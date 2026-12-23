@@ -177,6 +177,9 @@ QJsonObject channelState(MixerChannel* channel)
 	entry.insert(QStringLiteral("volume"), static_cast<double>(channel->m_volumeModel.value()));
 	entry.insert(QStringLiteral("mute"), channel->m_muteModel.value());
 	entry.insert(QStringLiteral("solo"), channel->m_soloModel.value());
+	// The pan is captured too: an import applies a declared centre to the strip, so
+	// an undo that left the imported pan behind would restore half a session.
+	entry.insert(QStringLiteral("pan"), static_cast<double>(channel->m_panModel.value()));
 	return entry;
 }
 
@@ -235,6 +238,8 @@ void restoreSession(Song* song, const SessionSnapshot& snapshot)
 			static_cast<float>(entry.value(QStringLiteral("volume")).toDouble()));
 		channel->m_muteModel.setValue(entry.value(QStringLiteral("mute")).toBool());
 		channel->m_soloModel.setValue(entry.value(QStringLiteral("solo")).toBool());
+		channel->m_panModel.setValue(
+			static_cast<float>(entry.value(QStringLiteral("pan")).toDouble()));
 	}
 	// The strips the import created ABOVE the captured ones are not part of the
 	// session being put back: an undo that leaves them behind restores a mixer
