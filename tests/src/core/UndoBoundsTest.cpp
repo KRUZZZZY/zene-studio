@@ -666,7 +666,7 @@ private slots:
 		tempo(90);
 		QCOMPARE(depth(), before + 1);
 		const qint64 oneStep = retainedBytes() - bytesBefore;
-		QVERIFY2(oneStep > 0, "a Song checkpoint measured as zero bytes");
+		QVERIFY2(oneStep > 0, "a tempo checkpoint measured as zero bytes");
 
 		// A budget that holds about three of them.
 		setCap(QStringLiteral("bytes"), static_cast<double>(oneStep * 3));
