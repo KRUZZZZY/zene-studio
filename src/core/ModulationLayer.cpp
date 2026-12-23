@@ -169,7 +169,9 @@ ModulatorSource readSource(const QDomElement& element)
 	modulationShapeFromName(element.attribute(QStringLiteral("shape"), QStringLiteral("sine")),
 		&source.shape);
 	source.rateHz = static_cast<float>(element.attribute(QStringLiteral("rate")).toDouble());
-	const QStringList values = element.attribute(QStringLiteral("steps")).split(QLatin1Char(','), Qt::SkipEmptyParts);
+	// Empty tokens keep their slot (read as 0 through boundedValue); an empty attribute still means no steps.
+	const QString stepsText = element.attribute(QStringLiteral("steps"));
+	const QStringList values = stepsText.isEmpty() ? QStringList{} : stepsText.split(QLatin1Char(','), Qt::KeepEmptyParts);
 	source.stepCount = static_cast<int>(std::min<qsizetype>(values.size(), ModulatorSource::MaxSteps));
 	for (int i = 0; i < source.stepCount; ++i) { source.steps[static_cast<std::size_t>(i)] = boundedValue(values[i], -1.f, 0.f); }
 	return source;

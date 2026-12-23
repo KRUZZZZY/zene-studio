@@ -960,6 +960,73 @@ private slots:
 	}
 
 
+	//! Cluster new-p20-87-port: an empty token in a steps value is a step of
+	//! its own (zero), not something to drop. Skipping it pulled every later
+	//! step one slot earlier, so "0.25,,0.5" played 0.25, 0.5, 0.5 instead of
+	//! 0.25, 0, 0.5. An empty attribute still means no steps, and the token
+	//! count stays capped at MaxSteps.
+	void emptyStepTokensKeepTheirSlots()
+	{
+		struct Case
+		{
+			QString steps;
+			QList<float> expected;
+		};
+		const QList<Case> cases = {
+			{QStringLiteral("0.25,0.5"), {0.25f, 0.5f}},
+			{QStringLiteral("0.25,,0.5"), {0.25f, 0.0f, 0.5f}},
+			{QStringLiteral(",0.5"), {0.0f, 0.5f}},
+			{QStringLiteral("0.5,"), {0.5f, 0.0f}},
+			{QStringLiteral(""), {}},
+			{QString(), {}},
+		};
+		for (const Case& one : cases)
+		{
+			QDomDocument doc;
+			QDomElement root = doc.createElement(QStringLiteral("modulation-layer"));
+			doc.appendChild(root);
+			QDomElement modulator = doc.createElement(QStringLiteral("modulator"));
+			modulator.setAttribute(QStringLiteral("name"), QStringLiteral("Stairs"));
+			modulator.setAttribute(QStringLiteral("shape"), QStringLiteral("steps"));
+			modulator.setAttribute(QStringLiteral("rate"), QStringLiteral("1"));
+			if (!one.steps.isNull()) { modulator.setAttribute(QStringLiteral("steps"), one.steps); }
+			root.appendChild(modulator);
+			ModulationLayer layer;
+			QVERIFY(layer.loadSettings(root));
+			QCOMPARE(layer.modulatorCount(), 1);
+			const ModulatorSource& source = layer.modulator(0)->source;
+			QVERIFY2(source.stepCount == one.expected.size(), qPrintable(QStringLiteral("steps '%1' loaded %2 steps, expected %3")
+				.arg(one.steps).arg(source.stepCount).arg(one.expected.size())));
+			for (int i = 0; i < source.stepCount; ++i)
+			{
+				QCOMPARE(source.steps[static_cast<std::size_t>(i)], one.expected.at(i));
+			}
+		}
+
+		// More tokens than MaxSteps, with an empty one among them: the empty
+		// token keeps its slot and the excess is still dropped at the bound.
+		QStringList tokens;
+		for (int i = 0; i < ModulatorSource::MaxSteps + 1; ++i) { tokens << (i == 1 ? QString() : QStringLiteral("0.5")); }
+		QDomDocument doc;
+		QDomElement root = doc.createElement(QStringLiteral("modulation-layer"));
+		doc.appendChild(root);
+		QDomElement modulator = doc.createElement(QStringLiteral("modulator"));
+		modulator.setAttribute(QStringLiteral("name"), QStringLiteral("Overflow"));
+		modulator.setAttribute(QStringLiteral("shape"), QStringLiteral("steps"));
+		modulator.setAttribute(QStringLiteral("rate"), QStringLiteral("1"));
+		modulator.setAttribute(QStringLiteral("steps"), tokens.join(QLatin1Char(',')));
+		root.appendChild(modulator);
+		ModulationLayer layer;
+		QVERIFY(layer.loadSettings(root));
+		QCOMPARE(layer.modulatorCount(), 1);
+		const ModulatorSource& source = layer.modulator(0)->source;
+		QCOMPARE(source.stepCount, ModulatorSource::MaxSteps);
+		QCOMPARE(source.steps[0], 0.5f);
+		QCOMPARE(source.steps[1], 0.0f);
+		QCOMPARE(source.steps[2], 0.5f);
+		QCOMPARE(source.steps[ModulatorSource::MaxSteps - 1], 0.5f);
+	}
+
 	//! A shape change during playback must render a defined random value even
 	//! when the current block does not cross phase zero.
 	void randomLfoIsDefinedWhenSelectedAtANonzeroPhase()
