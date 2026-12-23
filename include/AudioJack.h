@@ -80,7 +80,10 @@ public:
 	// the jack callback is handled here, we call the midi client so that it can read
 	// it's midi data during the callback
 	AudioJack* addMidiClient(MidiJack* midiClient);
-	void removeMidiClient() { m_midiClient = nullptr; }
+	/*! Cluster new-p9-570: clears the slot and waits until the process callback that already took
+	 *  the client has finished its body, so the caller - MidiJack's destructor - may free it. Call
+	 *  it on the control thread only; the callback itself never waits here. */
+	void removeMidiClient();
 	jack_client_t* jackClient() { return m_client; };
 
 #ifdef LMMS_TESTING

@@ -209,19 +209,24 @@ protected:
 		AudioDevice& m_device;
 	};
 
-	/*! Called on every iteration while stopProcessing() waits for an open CallbackScope. Empty,
-	 *  except in tests, which use it to see the wait begin without a clock. */
+	/*! Called on every iteration while a wait for an open CallbackScope runs - stopProcessing()'s,
+	 *  or a backend's own removal wait (AudioJack::removeMidiClient). Empty, except in tests, which
+	 *  use it to see the wait begin without a clock. */
 	virtual void onStopWait() {}
 
 protected:
 	bool m_supportsCapture;
 
+	/*! Waits until no CallbackScope is open. stopProcessing() calls it after clearing m_running
+	 *  (cluster new-p14-402). A backend that hands its callback a pointer to an object it is about
+	 *  to free calls it after it stopped new callbacks from taking that pointer - AudioJack::
+	 *  removeMidiClient (cluster new-p9-570) clears the MIDI slot, then waits here. The audio
+	 *  thread never waits; both callers run on the control thread. */
+	void waitForOpenCallbacks();
+
 private:
 	virtual void startProcessingImpl() = 0;
 	virtual void stopProcessingImpl() = 0;
-
-	//! Waits until every CallbackScope that began before m_running was cleared has ended.
-	void waitForOpenCallbacks();
 
 	sample_rate_t m_sampleRate;
 	ch_cnt_t m_channels;

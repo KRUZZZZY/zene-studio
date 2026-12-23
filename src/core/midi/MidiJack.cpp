@@ -291,9 +291,31 @@ QString MidiJack::probeDevice()
 	return jid;
 }
 
+#ifdef LMMS_TESTING
+namespace
+{
+
+//! The hold setReadHoldForTesting() installs; null unless a test holds a read (cluster new-p9-570).
+std::atomic<void (*)()> t_readHold{nullptr};
+
+} // namespace
+
+
+void MidiJack::setReadHoldForTesting(void (*hold)()) noexcept
+{
+	t_readHold.store(hold, std::memory_order_relaxed);
+}
+#endif
+
 // we read data from jack
 void MidiJack::JackMidiRead(jack_nframes_t nframes)
 {
+#ifdef LMMS_TESTING
+	// Cluster new-p9-570: the hold runs at the very start of this client's read, before the input
+	// gate and the missing-port return, so a test can keep the process callback inside the object
+	// it took. Nothing is set in a normal run: one relaxed null load.
+	if (auto* const hold = t_readHold.load(std::memory_order_relaxed)) { hold(); }
+#endif
 	const MidiInputGate::Scope dispatch(m_inputGate);
 	if (!dispatch) { return; }
 	// cluster new-p9-275: never hand JACK a port we do not have. AudioJack's process callback
