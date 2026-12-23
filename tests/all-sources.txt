@@ -3515,6 +3515,7 @@ tests/src/core/SessionRefusedCellsTest.cpp
 tests/src/core/SessionSceneFollowTest.cpp
 tests/src/core/SessionSchedulerRenderTest.cpp
 tests/src/core/SessionSchedulerTest.cpp
+tests/src/core/SessionSchedulerTestParts.h
 tests/src/core/SessionSubSceneTest.cpp
 tests/src/core/SessionTransitionsTest.cpp
 tests/src/core/SessionTuningPublicationTest.cpp

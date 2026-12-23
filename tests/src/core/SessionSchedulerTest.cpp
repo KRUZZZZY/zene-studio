@@ -489,6 +489,10 @@ private slots:
 		QVERIFY( !scheduler.trackIsSessionActive( 0 ) );
 	}
 
+	void gateReleaseUsesThePressModeNotTheChangedTriggerRelease();
+	void triggerReleaseUsesThePressModeNotTheChangedGateRelease();
+	void gateReleaseUsesThePressQuantisationNotTheChangedBarRelease();
+
 	//! The session clock is its own domain (SPEC A2): with the transport
 	//! stopped it free-runs, so a launch can still reach its grid line.
 	void sessionClockFreeRunsWhileTheTransportIsStopped()
@@ -710,6 +714,8 @@ private slots:
 				.arg( allocations ) ) );
 	}
 };
+
+#include "SessionSchedulerTestParts.h"
 
 QTEST_GUILESS_MAIN( SessionSchedulerTest )
 #include "SessionSchedulerTest.moc"

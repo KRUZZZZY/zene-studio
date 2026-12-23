@@ -49,6 +49,7 @@
 #include "Engine.h"
 #include "LaunchBindings.h"
 #include "MidiEvent.h"
+#include "SessionScheduler.h"
 #include "Song.h"
 #include "Track.h"
 
@@ -435,6 +436,7 @@ private slots:
 
 	void identicalEarlierLauncherBindingDoesNotReorderOrAddUndo();
 	void identicalEarlierCommandBindingDoesNotReorderOrAddUndo();
+	void aGateReleaseStopsEvenAfterTheSlotBecomesTrigger();
 
 	//! Criterion 2: the launcher's bindings still work, unchanged - written, read, dispatched and
 	//! undone by the commands that always did it - and a command binding on the same note takes the
