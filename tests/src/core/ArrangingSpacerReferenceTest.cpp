@@ -68,6 +68,11 @@ using namespace lmms;
 namespace
 {
 
+//! A clip position as a file another tool wrote (or a hand edit) can state it: a tick_t is an int32, so the
+//! largest tick is 2,147,483,647. A position this app writes stays inside MaxSongLength (1,919,808); the
+//! reference reader takes the position the document states, so the copy's shift has to survive this one.
+const int FarClipPosition = 2146000000;
+
 ControlResult run(const QString& id, const QJsonObject& args = {})
 {
 	return ControlRegistry::instance()->invoke(id, args);
@@ -276,6 +281,48 @@ private slots:
 			{QStringLiteral("to"), control::trackIdOf(target)}}).errorKind, ControlErrorKind::NotFound);
 	}
 
+	/*! reference.copy_clips keeps the group's spacing by moving every clip by the shift that puts the first one
+	 * at 'position'. A position and a shift are each a tick, but their sum need not be: a group whose later clip
+	 * sits near the largest tick, placed near MaxSongLength, used to be summed in 32-bit int, wrap into the
+	 * negative and land at 0. Such a copy is refused before anything is copied, so the track is left as it was
+	 * and no undo step is taken.
+	 */
+	void aCopyThatWouldReachPastTheLargestTickIsRefused()
+	{
+		const QString source = writeFarApartReference();
+		QVERIFY(!source.isEmpty());
+		QVERIFY(run(QStringLiteral("project.new")).ok);
+		const ControlResult opened = run(QStringLiteral("reference.open"), {{QStringLiteral("path"), source}});
+		QVERIFY2(opened.ok, qPrintable(opened.errorMessage));
+		const int vox = indexOfReferenceTrack(QStringLiteral("Vox"));
+		QVERIFY(vox >= 0);
+		Track* target = Track::create(Track::Type::Sample, Engine::getSong());
+		const QString to = control::trackIdOf(target);
+
+		// The first clip alone still lands exactly where 'position' asks: nothing over-refuses.
+		const ControlResult first = run(QStringLiteral("reference.copy_clips"), {{QStringLiteral("track"), vox},
+			{QStringLiteral("clips"), QJsonArray{0}}, {QStringLiteral("to"), to},
+			{QStringLiteral("position"), MaxSongLength}});
+		QVERIFY2(first.ok, qPrintable(first.errorMessage));
+		QCOMPARE(target->getClips().size(), std::size_t{1});
+		QCOMPARE(target->getClips().front()->startPosition().getTicks(), MaxSongLength);
+
+		// The whole group does not fit: its second clip is FarClipPosition, so the shift carries it past the
+		// largest tick. It must not be placed at 0 (the wrap) and nothing must be copied at all.
+		const ControlResult copied = run(QStringLiteral("reference.copy_clips"), {{QStringLiteral("track"), vox},
+			{QStringLiteral("to"), to}, {QStringLiteral("position"), MaxSongLength}});
+		QCOMPARE(target->getClips().size(), std::size_t{1});
+		QVERIFY(!copied.ok);
+		QCOMPARE(copied.errorKind, ControlErrorKind::Refused);
+		QVERIFY2(copied.errorMessage.contains(QStringLiteral("largest tick")), qPrintable(copied.errorMessage));
+
+		// A refusal is not an undo step: one undo takes back the copy that succeeded, and only that one.
+		QVERIFY(run(QStringLiteral("control.undo")).ok);
+		QCOMPARE(target->getClips().size(), std::size_t{0});
+		ReferenceProject::instance().close();
+		QVERIFY(run(QStringLiteral("project.new")).ok);
+	}
+
 	//! cluster new-p22-59: a fractional index is not a clip index. QJsonValue::toInt answers its default -1 for a
 	//! non-integral double, so chosen() refuses [1.5] before anything is copied: 1.5 must never land on clip 1.
 	void aFractionalClipIndexCopiesNothing()
@@ -476,6 +523,31 @@ private:
 		}
 		const QString path = QDir(m_dir.path()).filePath(QStringLiteral("two-clips.mmp"));
 		Engine::getSong()->saveProjectFile(path);
+		return path;
+	}
+
+	//! A project file holding a sample track "Vox" with two clips far apart: one at tick 0 and one at
+	//! FarClipPosition, the second a position only a file another tool wrote (or a hand edit) states. Written
+	//! as text rather than saved, because no model call this app offers puts a clip past MaxSongLength and the
+	//! reference reader takes the position the document gives it.
+	QString writeFarApartReference()
+	{
+		const QString xml = QStringLiteral(
+			"<?xml version=\"1.0\"?>\n<!DOCTYPE lmms-project>\n"
+			"<lmms-project type=\"song\" version=\"1.0\" creator=\"Zene Studio\">\n"
+			"  <head timesig_denominator=\"4\" bpm=\"140\" masterpitch=\"0\" mastervol=\"100\" timesig_numerator=\"4\"/>\n"
+			"  <song>\n    <trackcontainer type=\"song\">\n"
+			"      <track type=\"2\" name=\"Vox\" muted=\"0\" frozen=\"0\">\n"
+			"        <sampletrack vol=\"100\" pan=\"0\" mixch=\"0\"><fxchain numofeffects=\"0\" enabled=\"0\"/></sampletrack>\n"
+			"        <sampleclip pos=\"0\" len=\"192\" muted=\"0\" src=\"%1\" off=\"0\" autoresize=\"1\" sample_rate=\"48000\"/>\n"
+			"        <sampleclip pos=\"%2\" len=\"192\" muted=\"0\" src=\"%1\" off=\"0\" autoresize=\"1\" sample_rate=\"48000\"/>\n"
+			"      </track>\n    </trackcontainer>\n  </song>\n</lmms-project>\n").arg(m_tone).arg(FarClipPosition);
+		const QString path = QDir(m_dir.path()).filePath(QStringLiteral("far-apart.mmp"));
+		QFile file(path);
+		if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) { return QString(); }
+		const QByteArray bytes = xml.toUtf8();
+		if (file.write(bytes) != bytes.size()) { return QString(); }
+		file.close();
 		return path;
 	}
 
