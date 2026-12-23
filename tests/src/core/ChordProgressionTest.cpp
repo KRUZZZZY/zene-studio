@@ -89,6 +89,33 @@ QString keysOf(const std::vector<NoteSpec>& notes)
 	return parts.join(QStringLiteral(" "));
 }
 
+//! A short room at the last representable tick leaves exactly its first note.
+void verifyOneNoteAt(const std::vector<NoteSpec>& notes, tick_t start, Pattern pattern)
+{
+	QVERIFY2(notes.size() == 1u,
+		qPrintable(QStringLiteral("%1: %2").arg(patternName(pattern)).arg(keysOf(notes))));
+	QCOMPARE(notes.front().pos, start);
+	QCOMPARE(notes.front().length, 1);
+}
+
+//! A larger room at the last tick must still drop voices whose start would
+//! pass the last tick rather than wrapping them to an earlier position.
+void verifyNearMaxRoomDoesNotWrap(const std::vector<int>& keys, tick_t start, Pattern pattern)
+{
+	std::vector<NoteSpec> notes;
+	layOutChord(keys, start, 1000, pattern, 100, &notes);
+	QVERIFY2(!notes.empty(), qPrintable(patternName(pattern)));
+	QCOMPARE(notes.front().pos, start);
+	for (const NoteSpec& note : notes)
+	{
+		QVERIFY2(note.pos >= start && note.pos <= std::numeric_limits<tick_t>::max(),
+			qPrintable(QStringLiteral("%1: %2").arg(patternName(pattern)).arg(keysOf(notes))));
+		QVERIFY2(static_cast<qint64>(note.pos) + note.length
+				<= static_cast<qint64>(std::numeric_limits<tick_t>::max()),
+			qPrintable(QStringLiteral("%1: %2").arg(patternName(pattern)).arg(keysOf(notes))));
+	}
+}
+
 /*! One place the seed's promise is stated as the CURRENT account, with the two
  *  sentences the seed-contract regression reads there: @a forbidden is the
  *  uniqueness promise that has to be gone (the draws' space is finite, so 32-bit
@@ -315,6 +342,38 @@ private slots:
 		QCOMPARE(notes.size(), 1u);
 		QCOMPARE(notes.front().pos, request.start);
 		QCOMPARE(notes.front().length, 1);
+	}
+
+	//! The one-tick-at-the-last-tick rule for every pattern that steps
+	//! through a chord's tones: later voices have no room, so they are
+	//! dropped before their offset is added to a position at INT32_MAX-1.
+	void aShortRoomAtTheLastTickDropsLaterVoices()
+	{
+		const std::vector<int> keys{60, 64, 67};
+		const tick_t start = std::numeric_limits<tick_t>::max() - 1;
+		const Pattern patterns[] = { Pattern::ArpeggioUp, Pattern::ArpeggioDown,
+			Pattern::Broken };
+		for (const Pattern pattern : patterns)
+		{
+			std::vector<NoteSpec> notes;
+			layOutChord(keys, start, 1, pattern, 100, &notes);
+			verifyOneNoteAt(notes, start, pattern);
+			verifyNearMaxRoomDoesNotWrap(keys, start, pattern);
+		}
+
+		for (const Pattern pattern : patterns)
+		{
+			Request request;
+			request.progression = QStringLiteral("ii-V-I");
+			request.steps = 1;
+			request.stepTicks = 1;
+			request.start = start;
+			request.pattern = pattern;
+			std::vector<NoteSpec> notes;
+			QString error;
+			QVERIFY2(generateNotes(request, &notes, &error), qPrintable(error));
+			verifyOneNoteAt(notes, start, pattern);
+		}
 	}
 
 	//! The tick the walk starts at: a chord track holds no event before tick 0
