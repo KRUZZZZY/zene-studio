@@ -46,6 +46,10 @@ void InstrumentPlayHandle::play(std::span<SampleFrame> buffer)
 {
 	InstrumentTrack * instrumentTrack = m_instrument->instrumentTrack();
 
+	// Q050-359: the track is swapping instruments and keeps another one's stream; this one waits (silent) for
+	// the swap's outcome, so the track's effect chain is never processed by two streams at once.
+	if (instrumentTrack->suspendsStreamOf(m_instrument)) { return; }
+
 	// ensure that all our nph's have been processed first
 	// cluster new-p12-95: walk the engine's play handles in place instead of
 	// collecting this track's into a QList. Collecting allocated (and freed)
@@ -97,7 +101,8 @@ bool InstrumentPlayHandle::isFromTrack(const Track* track) const
 {
 	// By the recorded track, not through m_instrument: the instrument may be gone
 	// before its track (PluginPortsMigrationTest deletes it first).
-	return m_instrumentTrack == track;
+	// Q050-359: except for the stream a loading track retains - it is compared by address, never dereferenced.
+	return m_instrumentTrack == track && !m_instrumentTrack->retainsStreamOf(m_instrument);
 }
 
 

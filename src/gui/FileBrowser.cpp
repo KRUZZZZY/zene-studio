@@ -1037,7 +1037,11 @@ void FileBrowserTreeWidget::handleFile(FileItem * f, InstrumentTrack * it)
 			{
 				PluginFactory::PluginInfoAndKey piakn =
 					getPluginFactory()->pluginSupportingExtension(e);
-				i = it->loadInstrument(piakn.info.name(), &piakn.key);
+				bool refused = false;
+				i = it->loadInstrument(piakn.info.name(), &piakn.key, false, &refused);
+				// Q050-359: a refused load keeps the track's instrument, which was chosen because it does not
+				// open this file; nothing may be loaded into it on the file's behalf.
+				if( refused ) { break; }
 			}
 			i->loadFile( f->fullName() );
 			break;

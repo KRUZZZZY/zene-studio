@@ -603,10 +603,14 @@ void InstrumentTrackWindow::dropEvent( QDropEvent* event )
 		{
 			PluginFactory::PluginInfoAndKey piakn =
 				getPluginFactory()->pluginSupportingExtension(ext);
-			i = m_track->loadInstrument(piakn.info.name(), &piakn.key);
+			bool refused = false;
+			i = m_track->loadInstrument(piakn.info.name(), &piakn.key, false, &refused);
+			// Q050-359: a refused load keeps the track's instrument, which does not open this file; nothing may
+			// be loaded into it on the file's behalf.
+			if( refused ) { i = nullptr; }
 		}
 
-		i->loadFile( value );
+		if( i != nullptr ) { i->loadFile( value ); }
 
 		event->accept();
 		setFocus();

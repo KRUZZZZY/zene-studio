@@ -617,8 +617,9 @@ void TrackContainerView::dropEvent( QDropEvent * _de )
 		auto it = dynamic_cast<InstrumentTrack*>(Track::create(Track::Type::Instrument, m_tc));
 		PluginFactory::PluginInfoAndKey piakn =
 			getPluginFactory()->pluginSupportingExtension(FileItem::extension(value));
-		Instrument * i = it->loadInstrument(piakn.info.name(), &piakn.key);
-		i->loadFile( value );
+		bool refused = false;
+		Instrument * i = it->loadInstrument(piakn.info.name(), &piakn.key, false, &refused);
+		if (!refused) { i->loadFile( value ); }  // Q050-359: a refused load answers a placeholder that opens nothing
 		control::assignNewTrackChannel(it);  // after the load: the channel takes the name the file gave the track
 		//it->toggledInstrumentTrackButton( true );
 		_de->accept();

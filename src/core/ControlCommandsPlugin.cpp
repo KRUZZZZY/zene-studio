@@ -210,6 +210,23 @@ ControlResult loadEffect(const ControlTarget& target, const ControlDeviceEntry& 
 	return ControlResult::success(result);
 }
 
+//! Q050-359: the answer of a refused load is the instrument the track kept, which can be of the very module that was
+//! asked for (two CLAP devices share one name), so the outcome is read from `refused`, not from the name alone.
+bool loadWasRefused(bool refused, const Instrument* instrument, const QString& pluginName)
+{
+	return refused || instrument == nullptr || QString::fromUtf8(instrument->descriptor()->name) != pluginName;
+}
+
+//! The refusal reply; Q050-491: the host module's own reason (an Audio Unit's typed instantiation error) follows, as
+//! controlInstantiateDevice() does for an effect.
+ControlResult instrumentRefusal(const QString& pluginName)
+{
+	const QString reason = pluginload::takeInstantiationFailure();
+	const QString refusal = QStringLiteral("the engine could not load instrument '%1'").arg(pluginName);
+	return ControlResult::failure(ControlErrorKind::Refused,
+		reason.isEmpty() ? refusal : QStringLiteral("%1: %2").arg(refusal, reason));
+}
+
 //! Replaces the instrument of an instrument track.
 ControlResult loadInstrument(const ControlTarget& target, const ControlDeviceEntry& entry,
 	int deviceIndex)
@@ -232,18 +249,10 @@ ControlResult loadInstrument(const ControlTarget& target, const ControlDeviceEnt
 	if (!controlDeviceModule(entry, &pluginName, &key, &useKey, &error)) { return error; }
 	if (!controlPluginIsInstantiable(pluginName, &error)) { return error; }
 	pluginload::takeInstantiationFailure();  // a reason an earlier load left is not this load's
+	bool refused = false;
 	Instrument* instrument = target.instrumentTrack->loadInstrument(pluginName,
-		useKey ? &key : nullptr);
-	if (instrument == nullptr ||
-		QString::fromUtf8(instrument->descriptor()->name) != pluginName)
-	{
-		// Q050-491: the host module's own reason (an Audio Unit's typed instantiation error) follows, as
-		// controlInstantiateDevice() does for an effect.
-		const QString reason = pluginload::takeInstantiationFailure();
-		const QString refusal = QStringLiteral("the engine could not load instrument '%1'").arg(pluginName);
-		return ControlResult::failure(ControlErrorKind::Refused,
-			reason.isEmpty() ? refusal : QStringLiteral("%1: %2").arg(refusal, reason));
-	}
+		useKey ? &key : nullptr, false, &refused);
+	if (loadWasRefused(refused, instrument, pluginName)) { return instrumentRefusal(pluginName); }
 
 	QJsonObject result;
 	result.insert(QStringLiteral("target"), target.id);

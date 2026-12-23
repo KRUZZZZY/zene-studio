@@ -3737,6 +3737,7 @@ tests/src/gui/HybridTrackRoleGuiTest.cpp
 tests/src/gui/InputChannelMetersTest.cpp
 tests/src/gui/InspectorAddInsertCaptureTest.cpp
 tests/src/gui/InspectorChannelRoutingTest.cpp
+tests/src/gui/InstrumentLoadRefusalGuiTest.cpp
 tests/src/gui/InstrumentSetupUiTest.cpp
 tests/src/gui/ItemListButtonsTest.cpp
 tests/src/gui/ItemListPanelTest.cpp
@@ -3999,6 +4000,7 @@ tests/src/plugins/PluginExportBranchTest.cpp
 tests/src/plugins/PluginPortsHarness.h
 tests/src/plugins/PluginPortsMigrationReference.cpp
 tests/src/plugins/PluginPortsMigrationTest.cpp
+tests/src/plugins/Q359RefuserTestInstrument.cpp
 tests/src/plugins/ReverbSCBaseTest.cpp
 tests/src/plugins/ReverbSCCreateTest.cpp
 tests/src/plugins/ReverbSCCreateTestAllocator.c
@@ -4066,6 +4068,7 @@ tests/src/plugins/ZynNoteOffTest.cpp
 tests/src/plugins/ZynSeparateProcessTest.cpp
 tests/src/tracks/AutomationTrackTest.cpp
 tests/src/tracks/HeadlessGuiGuardTest.cpp
+tests/src/tracks/InstrumentLoadRefusalTest.cpp
 tests/src/tracks/InstrumentPlayHandleTest.cpp
 tests/src/tracks/InstrumentTrackRenderPathTest.cpp
 tests/src/tracks/PatternTrackPatternIndexTest.cpp
