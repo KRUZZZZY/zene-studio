@@ -112,10 +112,11 @@ void notePresetName(const QString& targetId, const QString& pluginId, const QStr
 }
 
 //! The preset's absolute path: the user directory first, then the factory one, then (read only) the old
-//! shared folder's files that belong to this device. Empty when there is none.
-QString findPreset(const ControlDeviceHandle& handle, const QString& fileName)
+//! shared folder's files that belong to this device. Empty when there is none, or when an unsafe folder
+//! set *error (InvalidArgs).
+QString findPreset(const ControlDeviceHandle& handle, const QString& fileName, ControlResult* error)
 {
-	return controlFindDevicePreset(handle, fileName).path;
+	return controlFindDevicePreset(handle, fileName, error).path;
 }
 
 void registerPresetList(ControlRegistry& registry)
@@ -149,7 +150,8 @@ void registerPresetList(ControlRegistry& registry)
 		ControlResult error;
 		if (!resolveDeviceArg(args, &target, &handle, &error)) { return error; }
 
-		const QJsonArray presets = controlListDevicePresets(handle);
+		const QJsonArray presets = controlListDevicePresets(handle, &error);
+		if (!error.ok) { return error; }
 
 		QJsonObject result;
 		result.insert(QStringLiteral("presets"), presets);
@@ -194,9 +196,10 @@ void registerPresetSave(ControlRegistry& registry)
 		if (!resolveDeviceArg(args, &target, &handle, &error)) { return error; }
 		const QString name = args.value(QStringLiteral("name")).toString();
 		if (!controlSafePresetName(name, &error)) { return error; }
+		if (!controlCheckDevicePresetFolders(handle, &error)) { return error; }
 
 		const QString dir = controlUserPresetDir(handle);
-		if (!QDir().mkpath(dir))
+		if (dir.isEmpty() || !QDir().mkpath(dir))
 		{
 			return ControlResult::failure(ControlErrorKind::Refused,
 				QStringLiteral("cannot create the preset directory %1").arg(dir));
@@ -266,7 +269,8 @@ void registerPresetLoad(ControlRegistry& registry)
 		const QString name = args.value(QStringLiteral("name")).toString();
 		if (!controlSafePresetName(name, &error)) { return error; }
 
-		const QString path = findPreset(handle, controlPresetFileName(name));
+		const QString path = findPreset(handle, controlPresetFileName(name), &error);
+		if (!error.ok) { return error; }
 		if (path.isEmpty())
 		{
 			return ControlResult::failure(ControlErrorKind::NotFound,
@@ -330,8 +334,11 @@ bool userPreset(const QJsonObject& args, QString* path, QString* userDir, Contro
 	if (!resolveDeviceArg(args, &target, &handle, error)) { return false; }
 	const QString name = args.value(QStringLiteral("name")).toString();
 	if (!controlSafePresetName(name, error)) { return false; }
+	if (!controlCheckDevicePresetFolders(handle, error)) { return false; }
 	*userDir = controlUserPresetDir(handle);
-	const ControlPresetLocation found = controlFindDevicePreset(handle, controlPresetFileName(name));
+	const ControlPresetLocation found =
+		controlFindDevicePreset(handle, controlPresetFileName(name), error);
+	if (!error->ok) { return false; }
 	if (!found.path.isEmpty() && !found.factory)
 	{
 		*path = found.path;
