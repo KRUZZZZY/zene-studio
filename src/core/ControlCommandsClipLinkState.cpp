@@ -62,7 +62,7 @@ namespace
 {
 
 
-void checkpointPresentationChanges(Clip* source, const QVector<Clip*>& members)
+bool checkpointPresentationChanges(Clip* source, const QVector<Clip*>& members)
 {
 	QVector<JournallingObject*> targets;
 	for (Clip* member : members)
@@ -72,10 +72,13 @@ void checkpointPresentationChanges(Clip* source, const QVector<Clip*>& members)
 			targets.append(member);
 		}
 	}
+	bool checkpointed = false;
 	if (ProjectJournal* journal = Engine::projectJournal(); journal != nullptr && !targets.isEmpty())
 	{
 		journal->addJournalCheckPoint(targets);
+		checkpointed = true;
 	}
+	return checkpointed;
 }
 
 
@@ -199,7 +202,7 @@ void registerClipLinkSync(ControlRegistry& registry)
 				before.append(cliplink::clipIdOf(member));
 			}
 		}
-		checkpointPresentationChanges(ref.clip, group);
+		const bool presentationChanged = checkpointPresentationChanges(ref.clip, group);
 
 		const ClipLinks::MirrorReport mirror = ClipLinks::mirrorContent(ref.clip);
 		ClipLinks::mirrorPresentation(ref.clip);
@@ -211,12 +214,17 @@ void registerClipLinkSync(ControlRegistry& registry)
 		result.insert(QStringLiteral("divergent_before"), before);
 		result.insert(QStringLiteral("written_count"), mirror.written);
 		result.insert(QStringLiteral("content"), QStringLiteral("notes"));
-		// The recorded inverse is control.undo, not clip.link_sync: re-issuing the
-		// sync is a no-op that cannot give a divergent member back the notes it
-		// just overwrote; the checkpoint can (cluster 2761).
+		// When the sync wrote a member (content or presentation), its recorded
+		// inverse is control.undo replaying the checkpoint (cluster 2761); a
+		// no-op sync took no checkpoint, so it records the replayable no-op
+		// clip.link_sync itself instead (cluster 2760).
+		const bool changed = presentationChanged || mirror.written > 0;
+		const QString inverse = changed ? QStringLiteral("control.undo") : QStringLiteral("clip.link_sync");
+		const QJsonObject inverseArgs = changed ? QJsonObject()
+			: QJsonObject{{QStringLiteral("clip"), cliplink::clipIdOf(ref.clip)}};
 		result.insert(QStringLiteral("__transaction"),
-			transactionPayload(cliplink::membershipState(ref.clip), QStringLiteral("control.undo"),
-				QJsonObject(), true, cliplink::ClauseClipLinkJournalled));
+			transactionPayload(cliplink::membershipState(ref.clip), inverse, inverseArgs, true,
+				cliplink::ClauseClipLinkJournalled));
 		return ControlResult::success(result);
 	};
 	registry.registerCommand(cmd);
