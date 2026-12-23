@@ -54,6 +54,26 @@ bool comped(const SampleClip& clip)
 
 std::int64_t framesAt(double ticks, double framesPerTick) { return static_cast<std::int64_t>(std::llround(ticks * framesPerTick)); }
 
+//! Ticks spanned by @a frames at @a framesPerTick, saturated to the int tick range the
+//! pre-fade settings are stored in. The wide count is clamped BEFORE the narrowing cast:
+//! a hidden lead/tail past INT_MAX ticks (a low source rate at a high tempo, whatever the
+//! frame count) otherwise converts out of range - undefined behaviour that in practice
+//! reads as INT_MIN and erases the pre-fade. Saturating keeps the authored (int) pre-fade.
+int ticksForFrames(double frames, double framesPerTick)
+{
+	const double ticks = std::floor(frames / framesPerTick);
+	if (!(ticks > 0.0)) { return 0; }
+	if (ticks >= static_cast<double>(std::numeric_limits<int>::max())) { return std::numeric_limits<int>::max(); }
+	return static_cast<int>(ticks);
+}
+
+//! A source frame for Sample's int start/end setters, saturated to their range instead of
+//! wrapping a wide window index to a negative frame.
+int sampleFrame(f_cnt_t frame)
+{
+	return static_cast<int>(std::min(frame, static_cast<f_cnt_t>(std::numeric_limits<int>::max())));
+}
+
 //! The tick the clip's source frame 0 sits at, widened: start + offset of a malformed project can pass the tick range.
 std::int64_t originOf(const SampleClip& clip)
 {
@@ -81,8 +101,8 @@ int tailTicks(const SampleClip& clip)
 	if (framesPerTick <= 0.0) { return 0; }
 	const std::int64_t atEnd = endFrame(clip, framesPerTick);
 	if (atEnd > static_cast<std::int64_t>(clip.sampleWindow().sourceOut)) { return 0; }
-	const auto hidden = static_cast<double>(static_cast<std::int64_t>(sampleOf(clip).sampleSize()) - atEnd);
-	return std::clamp(clip.clipEdits().preFadeOutTicks, 0, std::max(0, static_cast<int>(std::floor(hidden / framesPerTick))));
+	const auto hidden = static_cast<double>(sampleOf(clip).sampleSize()) - static_cast<double>(atEnd);
+	return std::clamp(clip.clipEdits().preFadeOutTicks, 0, ticksForFrames(hidden, framesPerTick));
 }
 
 } // namespace
@@ -101,7 +121,7 @@ int leadTicks(const SampleClip& clip)
 {
 	const double framesPerTick = clip.clipFramesPerTick();
 	if (framesPerTick <= 0.0) { return 0; }
-	const auto available = static_cast<int>(std::floor(static_cast<double>(clip.sampleWindow().sourceIn) / framesPerTick));
+	const int available = ticksForFrames(static_cast<double>(clip.sampleWindow().sourceIn), framesPerTick);
 	return std::clamp(clip.clipEdits().preFadeInTicks, 0, available);
 }
 
@@ -146,8 +166,8 @@ void SamplePlayHandle::snapshotPreFades(const SampleClip* clip, const SampleWind
 	m_preRollFrames = window.sourceIn < own.sourceIn ? framesAt(static_cast<double>(own.sourceIn - window.sourceIn), ratio) : 0;
 	// A copy of the clip's Sample (the same shared buffer: no allocation) whose window reaches past the clip's own.
 	m_preFadeSample.emplace(*m_sample);
-	m_preFadeSample->setStartFrame(static_cast<int>(window.sourceIn));
-	m_preFadeSample->setEndFrame(static_cast<int>(window.sourceOut));
+	m_preFadeSample->setStartFrame(sampleFrame(window.sourceIn));
+	m_preFadeSample->setEndFrame(sampleFrame(window.sourceOut));
 	m_sample = &*m_preFadeSample;
 	m_preFaded = true;
 }
