@@ -316,8 +316,11 @@ void UndoHistoryPanel::refresh()
 		const QJsonObject tx = transactions.at(i).toObject();
 		auto* item = new QListWidgetItem(transactionText(tx), m_list);
 		item->setToolTip(transactionTip(tx));
-		// WHICH journal step this row names, so a jump to it counts journal steps, not rows.
-		item->setData(Qt::UserRole, static_cast<qlonglong>(tx.value(QStringLiteral("step")).toDouble()));
+		// WHICH journal step this row names (0 when the record's inverse is a command, not a step),
+		// parsed from the exact decimal text: a serial is a 64-bit counter and a JSON number is a
+		// double, exact only below 2^53, so the number alone would round a high serial - and a value
+		// past qlonglong's maximum is not a defined conversion at all (new-p15-224).
+		item->setData(Qt::UserRole, tx.value(QStringLiteral("step_text")).toString().toULongLong());
 	}
 }
 
