@@ -4931,3 +4931,7 @@ docs/qwen-fixes-2026-10/cluster-new-p16-101-port.md
 # rebuilds the next note in a released note storage. Regression test + verification report.
 tests/src/core/PresetPreviewNoteLifetimeTest.cpp
 docs/qwen-fixes-2026-10/cluster-new-p9-367-port.md
+tests/src/core/MidiClipStepUndoTest.cpp
+tests/src/gui/PatternEditorStepUndoTest.cpp
+include/UndoStepScope.h
+docs/qwen-fixes-2026-10/cluster-new-p14-175-port.md
