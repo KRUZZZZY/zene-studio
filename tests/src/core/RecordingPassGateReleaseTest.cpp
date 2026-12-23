@@ -62,6 +62,35 @@ ControlResult run(const QString& id, const QJsonObject& args = {})
 
 } // namespace
 
+namespace
+{
+
+int s_commandCount = 0;
+
+//! A no-argument command a note can bind: it only counts its dispatches.
+void installCommandCounter()
+{
+	ControlRegistry* registry = ControlRegistry::instance();
+	if (registry->hasCommand(QStringLiteral("recordingpassgate.count"))) { return; }
+	ControlCommand command;
+	command.id = QStringLiteral("recordingpassgate.count");
+	command.group = QStringLiteral("recordingpassgate");
+	command.verb = QStringLiteral("count");
+	command.description = QStringLiteral("Counts dispatches; takes no arguments, so a MIDI note can bind it.");
+	command.argsSchema = QJsonObject{{QStringLiteral("type"), QStringLiteral("object")},
+		{QStringLiteral("properties"), QJsonObject{}}, {QStringLiteral("required"), QJsonArray{}}};
+	command.resultSchema = QJsonObject{{QStringLiteral("type"), QStringLiteral("object")}};
+	command.mutating = false;
+	command.requiresEngine = false;
+	command.handler = [](const QJsonObject&) {
+		++s_commandCount;
+		return ControlResult::success({{QStringLiteral("count"), s_commandCount}});
+	};
+	registry->registerCommand(command);
+}
+
+} // namespace
+
 class RecordingPassGateReleaseTest : public QObject
 {
 	Q_OBJECT
@@ -96,6 +125,7 @@ private slots:
 	{
 		Engine::init(true);
 		ControlRegistry::setReady(true);
+		installCommandCounter();
 	}
 
 	void cleanupTestCase()
@@ -112,6 +142,7 @@ private slots:
 		LaunchBindings::disconnect();
 		LaunchBindings::setBindings({});
 		LaunchBindings::setCommandBindings({});
+		s_commandCount = 0;
 	}
 
 	//! new-p16-96 BUG 10: a learned note whose note-off is lost must not eat the release of the
@@ -175,6 +206,116 @@ private slots:
 		LaunchBindings::disconnect();
 		LaunchBindings::setBindings({});
 		LaunchBindings::setCommandBindings({});
+	}
+
+	//! new-p17-74: repeated note-ons for one key are separate held presses - the first note-off
+	//! must not release the Gate cell the other press still holds; the final note-off does.
+	void repeatedNoteOnsDoNotReleaseAGateCellEarly()
+	{
+		QVERIFY2(setUpGateCell(), "the Gate cell could not be set up");
+		Song* song = Engine::getSong();
+		SessionScheduler& scheduler = song->sessionScheduler();
+		const SessionClockContext clock = gateClock();
+		LaunchBindings::setBindings(QJsonArray{QJsonObject{{QStringLiteral("key"), 60}, {QStringLiteral("channel"), 0},
+			{QStringLiteral("action"), QStringLiteral("slot")}, {QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0}}});
+		LaunchBindings::setCommandBindings({});
+		LaunchBindings* bindings = LaunchBindings::connect(QString(), QString());
+		QVERIFY(bindings != nullptr);
+
+		bindings->applyNote(LaunchNote{0, 60, true});
+		scheduler.processAudio(clock, 16);
+		QCOMPARE(scheduler.slotPhase(0, 0), SlotPhase::Playing);
+		bindings->applyNote(LaunchNote{0, 60, true});  // a second press of the same key
+		scheduler.processAudio(clock, 16);
+		QCOMPARE(scheduler.slotPhase(0, 0), SlotPhase::Playing);
+		bindings->applyNote(LaunchNote{0, 60, false});  // one release: the second press is still held
+		scheduler.processAudio(clock, 16);
+		QCOMPARE(scheduler.slotPhase(0, 0), SlotPhase::Playing);
+		bindings->applyNote(LaunchNote{0, 60, false});  // the final matching release
+		scheduler.processAudio(clock, 16);
+		QCOMPARE(scheduler.slotPhase(0, 0), SlotPhase::Idle);
+
+		bindings->applyNote(LaunchNote{0, 60, true});  // rearmed: a fresh press launches again
+		scheduler.processAudio(clock, 16);
+		QCOMPARE(scheduler.slotPhase(0, 0), SlotPhase::Playing);
+		bindings->applyNote(LaunchNote{0, 60, false});
+		scheduler.processAudio(clock, 16);
+		QCOMPARE(scheduler.slotPhase(0, 0), SlotPhase::Idle);
+		LaunchBindings::disconnect();
+		LaunchBindings::setBindings({});
+	}
+
+	//! new-p17-74 sibling: two presses of a command-bound note run the command twice, and neither
+	//! release may fall through to the launcher binding and release a playing Gate cell.
+	void repeatedCommandNoteOnsDoNotReleaseAPlayingGateCell()
+	{
+		QVERIFY2(setUpGateCell(), "the Gate cell could not be set up");
+		Song* song = Engine::getSong();
+		SessionScheduler& scheduler = song->sessionScheduler();
+		const SessionClockContext clock = gateClock();
+		QVERIFY(run(QStringLiteral("session.bind_command"), {{QStringLiteral("trigger"), QStringLiteral("note")},
+			{QStringLiteral("key"), 60}, {QStringLiteral("channel"), 0},
+			{QStringLiteral("command"), QStringLiteral("recordingpassgate.count")}}).ok);
+		QVERIFY(run(QStringLiteral("session.bind"), {{QStringLiteral("key"), 60}, {QStringLiteral("channel"), 0},
+			{QStringLiteral("action"), QStringLiteral("slot")}, {QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0}}).ok);
+		LaunchBindings* bindings = LaunchBindings::connect(QString(), QString());
+		QVERIFY(bindings != nullptr);
+		QVERIFY(run(QStringLiteral("session.launch_slot"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0}}).ok);
+		scheduler.processAudio(clock, 16);
+		QCOMPARE(scheduler.slotPhase(0, 0), SlotPhase::Playing);
+		s_commandCount = 0;
+
+		bindings->applyTrigger(LaunchTrigger{LaunchTrigger::Kind::Note, 0, 60, 0, true});
+		QCOMPARE(s_commandCount, 1);
+		bindings->applyTrigger(LaunchTrigger{LaunchTrigger::Kind::Note, 0, 60, 0, true});
+		QCOMPARE(s_commandCount, 2);
+		bindings->applyTrigger(LaunchTrigger{LaunchTrigger::Kind::Note, 0, 60, 0, false});
+		scheduler.processAudio(clock, 16);
+		QCOMPARE(scheduler.slotPhase(0, 0), SlotPhase::Playing);
+		bindings->applyTrigger(LaunchTrigger{LaunchTrigger::Kind::Note, 0, 60, 0, false});
+		scheduler.processAudio(clock, 16);
+		QCOMPARE(scheduler.slotPhase(0, 0), SlotPhase::Playing);
+		bindings->applyTrigger(LaunchTrigger{LaunchTrigger::Kind::Note, 0, 60, 0, true});
+		QCOMPARE(s_commandCount, 3);
+		bindings->applyTrigger(LaunchTrigger{LaunchTrigger::Kind::Note, 0, 60, 0, false});
+		QCOMPARE(s_commandCount, 3);
+		LaunchBindings::disconnect();
+		LaunchBindings::setBindings({});
+		LaunchBindings::setCommandBindings({});
+	}
+
+	//! new-p17-74 sibling: two learn-consumed presses are counted, so neither matching release
+	//! falls through to the launcher and releases a Gate cell that was already playing.
+	void repeatedLearnedNoteOnsDoNotReleaseAPlayingGateCell()
+	{
+		QVERIFY2(setUpGateCell(), "the Gate cell could not be set up");
+		Song* song = Engine::getSong();
+		SessionScheduler& scheduler = song->sessionScheduler();
+		const SessionClockContext clock = gateClock();
+		LaunchBindings::setBindings({});
+		LaunchBindings::setCommandBindings({});
+		LaunchBindings* bindings = LaunchBindings::connect(QString(), QString());
+		QVERIFY(bindings != nullptr);
+		QVERIFY(run(QStringLiteral("session.launch_slot"), {{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0}}).ok);
+		scheduler.processAudio(clock, 16);
+		QCOMPARE(scheduler.slotPhase(0, 0), SlotPhase::Playing);
+
+		QVERIFY(run(QStringLiteral("session.bind_learn"), {{QStringLiteral("action"), QStringLiteral("slot")},
+			{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0}}).ok);
+		bindings->applyNote(LaunchNote{0, 60, true});
+		QVERIFY(bindings->learning().isEmpty());
+		QVERIFY(run(QStringLiteral("session.bind_learn"), {{QStringLiteral("action"), QStringLiteral("slot")},
+			{QStringLiteral("track"), 0}, {QStringLiteral("scene"), 0}}).ok);
+		bindings->applyNote(LaunchNote{0, 60, true});
+		QVERIFY(bindings->learning().isEmpty());
+		bindings->applyNote(LaunchNote{0, 60, false});
+		scheduler.processAudio(clock, 16);
+		QCOMPARE(scheduler.slotPhase(0, 0), SlotPhase::Playing);
+		bindings->applyNote(LaunchNote{0, 60, false});
+		scheduler.processAudio(clock, 16);
+		QCOMPARE(scheduler.slotPhase(0, 0), SlotPhase::Playing);
+		LaunchBindings::disconnect();
+		LaunchBindings::setBindings({});
 	}
 
 };

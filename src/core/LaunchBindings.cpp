@@ -159,6 +159,20 @@ void dispatchTarget(const QJsonObject& binding)
 	ControlRegistry::instance()->invoke(target, QJsonObject{});
 }
 
+/*! Consume one outstanding press of @a key from a press count: -1 when nothing was held, 0 when this
+ *  was the final press (the entry is gone), or the count still held after it. */
+int consumePress(QHash<int, int>& counts, int key)
+{
+	auto it = counts.find(key);
+	if (it == counts.end()) { return -1; }
+	if (--it.value() == 0)
+	{
+		counts.erase(it);
+		return 0;
+	}
+	return it.value();
+}
+
 //! Command bindings win ties, but a note's exact-channel launcher takes precedence over an any-channel one.
 //! (A workflow binding is one of these: both target kinds share the store and its specificity rule.)
 bool noteCommandWins(const LaunchTrigger& trigger, int commandRank)
@@ -328,14 +342,10 @@ void LaunchBindings::applyTrigger(const LaunchTrigger& trigger)
 	}
 	if (trigger.on)
 	{
-		// A fresh press supersedes any stale release marker left by a press whose note-off was
-		// lost; otherwise that marker would swallow THIS press's release (new-p16-96: a Gate cell
-		// stuck playing because its note-off was consumed as the lost command/learning release).
-		m_commandNotesHeld.remove(latch);
 		// An armed learn takes the next note whatever it was bound to (the launcher's own rule).
 		if (dispatchNoteCommand(trigger, latch)) { return; }
 	}
-	else if (m_commandNotesHeld.remove(latch)) { return; }  // the press ran a command; nothing to release
+	else if (consumePress(m_commandNotesHeld, latch) >= 0) { return; }  // the press ran a command; nothing to release (until the last held press)
 	applyNote(LaunchNote{trigger.channel, trigger.key, trigger.on});
 }
 
@@ -345,40 +355,67 @@ bool LaunchBindings::dispatchNoteCommand(const LaunchTrigger& trigger, int latch
 	int rank = 2;
 	const QJsonObject binding = bindingForTrigger(trigger, &rank);
 	if (binding.isEmpty() || !noteCommandWins(trigger, rank)) { return false; }
-	// The command binding takes the note: its release must not release a launcher cell.
-	m_commandNotesHeld.insert(latch);
+	// The command binding takes the note: its release must not release a launcher cell. A repeated
+	// note-on is another press still held, so its release is consumed too, not passed to the launcher.
+	++m_commandNotesHeld[latch];
 	dispatchTarget(binding);
+	return true;
+}
+
+bool LaunchBindings::releaseHeldNote(int held)
+{
+	const auto it = m_held.find(held);
+	if (it == m_held.end()) { return false; }
+	if (--it->presses > 0) { return true; }  // a repeated press still holds the cell
+	const QJsonObject binding = it->binding;
+	m_held.erase(it);
+	if (binding.value(QStringLiteral("action")).toString() == QLatin1String("slot")) { release(binding); }
 	return true;
 }
 
 void LaunchBindings::applyNote(const LaunchNote& note)
 {
 	const int held = note.channel * 128 + note.key;
+	if (!m_learning.isEmpty() && note.on)
+	{
+		// A press consumed by learning is counted as held: a repeated note-on is another press,
+		// not a lost release marker to drop (new-p17-74).
+		learnNote(m_learning, note);
+		m_learning = {};
+		++m_learnedNotesAwaitingRelease[held];
+		return;
+	}
 	if (note.on)
 	{
-		// A fresh press supersedes a stale learned-release marker whose note-off was lost
-		// (new-p16-96): the key is down again, so the marker that would swallow this press's
-		// release as the consumed learning release is gone. A learning press re-inserts it
-		// below, so the normal learn-then-release path is unchanged.
+		// A fresh press supersedes any stale learned/command release marker left by a press whose
+		// note-off was lost; otherwise that marker would swallow THIS press's release (new-p16-96: a Gate cell
+		// stuck playing because its note-off was consumed as the lost command/learning release).
 		m_learnedNotesAwaitingRelease.remove(held);
 		m_commandNotesHeld.remove(held);
 	}
-	if (!m_learning.isEmpty() && note.on)
+	if (!note.on && consumePress(m_learnedNotesAwaitingRelease, held) >= 0) { return; }
+	// A release goes to the binding its press launched, even when the bindings changed while the key was held;
+	// with several presses outstanding only the final matching release reaches it.
+	if (!note.on && releaseHeldNote(held)) { return; }
+	if (note.on) { pressNote(held, note); return; }
+	const QJsonObject binding = bindingFor(note);
+	if (binding.value(QStringLiteral("action")).toString() == QLatin1String("slot")) { release(binding); }
+}
+
+void LaunchBindings::pressNote(int held, const LaunchNote& note)
+{
+	const QJsonObject binding = bindingFor(note);
+	const auto it = m_held.find(held);
+	if (it == m_held.end())
 	{
-		learnNote(m_learning, note);
-		m_learning = {};
-		m_learnedNotesAwaitingRelease.insert(held);
-		return;
+		m_held.insert(held, HeldBinding{binding, 1});
 	}
-	if (!note.on && m_learnedNotesAwaitingRelease.remove(held)) { return; }
-	// A release goes to the binding its press launched, even when the bindings changed while the key was held.
-	const QJsonObject binding = !note.on && m_held.contains(held) ? m_held.take(held) : bindingFor(note);
-	if (note.on)
+	else
 	{
-		m_held.insert(held, binding);
-		launch(binding);
+		++it->presses;
+		it->binding = binding;  // the latest press's launch is the one the final release ends
 	}
-	else if (binding.value(QStringLiteral("action")).toString() == QLatin1String("slot")) { release(binding); }
+	launch(binding);
 }
 
 } // namespace lmms
