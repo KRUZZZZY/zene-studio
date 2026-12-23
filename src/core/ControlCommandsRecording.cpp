@@ -226,6 +226,17 @@ ControlResult journalBegin(const QJsonObject& args)
 // ---------------------------------------------------------------------------
 // record.journal_update
 // ---------------------------------------------------------------------------
+//! An undo / redo step's journal write. The step callbacks are void, so a side
+//! file that cannot be written is reported through recordActionRestoreFailure
+//! and control.undo answers a typed Refused instead of "undone" - the same shape
+//! record.recovery_restore records for the same side file.
+void rewriteJournalOrReport(const QString& journalPath, const TakeJournal& journal)
+{
+	if (write(journalPath, journal)) { return; }
+	recordActionRestoreFailure(QStringLiteral("record.journal_update: could not rewrite the recording "
+		"journal %1").arg(journalPath));
+}
+
 ControlResult journalUpdate(const QJsonObject& args)
 {
 	TakeJournal journal;
@@ -259,21 +270,34 @@ ControlResult journalUpdate(const QJsonObject& args)
 	}
 
 	const QJsonObject before = takeJson(journal);
+	// The journal EXACTLY as this call read it: what the undo step writes back.
+	const TakeJournal previous = journal;
 	journal.framesOnDisk = frames;
-	if (!write(journalPathFor(journal.takePath), journal))
+	const QString journalPath = journalPathFor(journal.takePath);
+	if (!write(journalPath, journal))
 	{
 		return ControlResult::failure(ControlErrorKind::Refused,
-			QStringLiteral("could not rewrite the recording journal %1")
-				.arg(journalPathFor(journal.takePath)));
+			QStringLiteral("could not rewrite the recording journal %1").arg(journalPath));
 	}
 
+	// ONE action step. The paired command this used to record - this same command with the previous,
+	// SMALLER frames_on_disk - is refused by the monotonicity rule above, so the inverse of an update
+	// that advances the count could not be replayed at all. The step rewrites the whole journal as it
+	// was read (state, frame count, project, track, start position), the shape
+	// record.recovery_restore records for the same side file. The forward rule is untouched: a plain
+	// backwards update is still refused.
+	addUndoStep(
+		[previous, journalPath]() { rewriteJournalOrReport(journalPath, previous); },
+		[updated = journal, journalPath]() { rewriteJournalOrReport(journalPath, updated); });
+
 	QJsonObject result = takeJson(journal);
-	QJsonObject inverseArgs;
-	inverseArgs.insert(QStringLiteral("take"), journal.takePath);
-	inverseArgs.insert(QStringLiteral("frames_on_disk"),
-		static_cast<qint64>(before.value(QStringLiteral("frames_journalled")).toDouble()));
 	result.insert(QStringLiteral("__transaction"),
-		commandTransaction(before, QStringLiteral("record.journal_update"), inverseArgs));
+		transactionPayload(before, QStringLiteral("control.undo"), QJsonObject(), true,
+			QStringLiteral("action checkpoint: the recorded undo step rewrites the take's journal exactly as "
+				"it was before the update - state, frame count, project, track and start position - and "
+				"redo writes the advanced count again. The side file is not project state, so the "
+				"project journal holds nothing for it, and the paired command cannot carry the inverse: "
+				"record.journal_update refuses every count that moves BACKWARDS")));
 	return ControlResult::success(result);
 }
 
@@ -352,7 +376,9 @@ void registerJournalUpdate(ControlRegistry& registry)
 		"guaranteed. It must not move backwards: the journal only ever records that MORE of "
 		"the take reached disk. The recorder's own disk-writer does this every tenth of a second of "
 		"audio (recordingjournal::updateIntervalFrames), which is the whole of the lag bound. "
-		"Reversible (paired command).");
+		"Reversible: the recorded undo step rewrites the journal exactly as it was before the update, so "
+		"one control.undo puts the previous frame count back (the count itself only ever moves forward, "
+		"so a plain backwards update is refused).");
 	cmd.argsSchema = objectSchema({
 		{QStringLiteral("take"), stringProperty()},
 		{QStringLiteral("frames_on_disk"), integerProperty()},

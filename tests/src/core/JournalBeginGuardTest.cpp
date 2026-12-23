@@ -86,6 +86,10 @@ namespace
 constexpr int kRate = 44100;
 //! A tenth of a second of audio at kRate: the interval the disk-writer commits at.
 constexpr int kFrames = kRate / 10;
+//! The two counts cluster 4893's undo steps between: an update that ADVANCES the
+//! journal from the first to the second, and the count one undo has to put back.
+constexpr int kFirstFrames = 100;
+constexpr int kSecondFrames = 200;
 
 //! A mono 16-bit WAV of \a frames frames, which is what framesInFile() measures.
 bool writeWav(const QString& path, int frames)
@@ -386,6 +390,82 @@ private slots:
 		QVERIFY2(redone.ok, qPrintable(redone.errorMessage));
 		QCOMPARE(journalState(sidecar), QStringLiteral("restored"));
 		QVERIFY(offerFor(take).isEmpty());
+	}
+
+	//! Cluster 4893, THE BUG: an update that ADVANCES the frame count has to be one
+	//! honest undo step. Its recorded inverse used to be the paired command
+	//! record.journal_update carrying the previous, SMALLER count - and that same
+	//! handler refuses every count below the journal's own as a BACKWARDS move, so
+	//! one control.undo answered a typed refusal and the journal kept the newer
+	//! count. The forward rule is untouched: a plain backwards update is still
+	//! refused (tests/control-recording-recovery.py).
+	void undoOfAnUpdatePutsThePreviousFrameCountBack()
+	{
+		const QString take = QDir(m_world.path()).filePath(QStringLiteral("take-advanced.wav"));
+		const QString sidecar = journalPathFor(take);
+		QVERIFY(writeWav(take, kFrames));
+		QJsonObject begin = beginArgs(take);
+		// `track` proves the whole journal comes back, not only the frame count.
+		begin.insert(QStringLiteral("track"), QStringLiteral("Lead vocal"));
+		QVERIFY2(run(QStringLiteral("record.journal_begin"), begin).ok, "the capture could not be journalled");
+		QVERIFY2(run(QStringLiteral("record.journal_update"),
+			{{QStringLiteral("take"), take}, {QStringLiteral("frames_on_disk"), kFirstFrames}}).ok,
+			"the first update was refused");
+		QCOMPARE(offerFor(take).value(QStringLiteral("frames_journalled")).toInt(), kFirstFrames);
+
+		const ControlResult advanced = run(QStringLiteral("record.journal_update"),
+			{{QStringLiteral("take"), take}, {QStringLiteral("frames_on_disk"), kSecondFrames}});
+		QVERIFY2(advanced.ok, qPrintable(advanced.errorMessage));
+		QCOMPARE(advanced.result.value(QStringLiteral("frames_journalled")).toInt(), kSecondFrames);
+		const QJsonArray transactions = run(QStringLiteral("control.transactions"))
+			.result.value(QStringLiteral("transactions")).toArray();
+		QVERIFY(!transactions.isEmpty());
+		const QJsonObject transaction = transactions.last().toObject();
+
+		// ONE undo, and it is the update's own step: 200 frames back to 100.
+		const ControlResult undone = run(QStringLiteral("control.undo"));
+		QVERIFY2(undone.ok, qPrintable(undone.errorMessage));
+		QVERIFY(undone.result.value(QStringLiteral("undone")).toBool());
+		QCOMPARE(undone.result.value(QStringLiteral("undone_commands")).toInt(), 1);
+		QCOMPARE(offerFor(take).value(QStringLiteral("frames_journalled")).toInt(), kFirstFrames);
+		QCOMPARE(offerFor(take).value(QStringLiteral("frames_recoverable")).toInt(), kFirstFrames);
+		QCOMPARE(offerFor(take).value(QStringLiteral("track")).toString(), QStringLiteral("Lead vocal"));
+		QCOMPARE(journalState(sidecar), QStringLiteral("in_progress"));
+
+		// The reported inverse is the executable command that performs the undo.
+		QCOMPARE(transaction.value(QStringLiteral("command")).toString(), QStringLiteral("record.journal_update"));
+		QCOMPARE(transaction.value(QStringLiteral("inverse")).toObject().value(QStringLiteral("op")).toString(),
+			QStringLiteral("control.undo"));
+
+		// Redo is the reverse, so the recorded pair is faithful in both directions.
+		const ControlResult redone = run(QStringLiteral("control.redo"));
+		QVERIFY2(redone.ok, qPrintable(redone.errorMessage));
+		QCOMPARE(offerFor(take).value(QStringLiteral("frames_journalled")).toInt(), kSecondFrames);
+		QCOMPARE(journalState(sidecar), QStringLiteral("in_progress"));
+	}
+
+	//! The failure path of the same step: an undo whose journal write cannot land
+	//! must answer a typed Refused, never "undone". A DIRECTORY at the journal's
+	//! path is a write no supported platform lets QSaveFile open, so the seam needs
+	//! no clock, no thread and no permission dance.
+	void aFailedJournalWriteDuringUndoIsRefusedNotSilent()
+	{
+		const QString take = QDir(m_world.path()).filePath(QStringLiteral("take-undo-write-fails.wav"));
+		const QString sidecar = journalPathFor(take);
+		QVERIFY(writeWav(take, kFrames));
+		QVERIFY2(run(QStringLiteral("record.journal_begin"), beginArgs(take)).ok, "the capture could not be journalled");
+		QVERIFY(run(QStringLiteral("record.journal_update"),
+			{{QStringLiteral("take"), take}, {QStringLiteral("frames_on_disk"), kFirstFrames}}).ok);
+		QVERIFY(run(QStringLiteral("record.journal_update"),
+			{{QStringLiteral("take"), take}, {QStringLiteral("frames_on_disk"), kSecondFrames}}).ok);
+		QVERIFY(QFile::remove(sidecar));
+		QVERIFY(QDir().mkpath(sidecar));
+
+		const ControlResult undone = run(QStringLiteral("control.undo"));
+		QVERIFY2(!undone.ok, "an undo whose journal write failed answered success");
+		QCOMPARE(undone.errorKind, ControlErrorKind::Refused);
+		QVERIFY2(undone.errorMessage.contains(sidecar), qPrintable(undone.errorMessage));
+		QVERIFY2(undone.errorMessage.contains(QStringLiteral("NOT restored")), qPrintable(undone.errorMessage));
 	}
 
 	//! The recorded inverse is the paired command record.recovery_discard, so one

@@ -282,12 +282,16 @@ const ReversibilityRow kSnapshotRows[] = {
 	// =====================================================================
 	// the take journal and its recovery offers (0.3.0, the recording
 	// crash-recovery item). The journal is a side file beside a take and the
-	// project journal holds nothing for it, so each row's inverse is the PAIRED
-	// COMMAND (`applies: command`), which control.undo dispatches through the
-	// registry - except the one begin that writes OVER an existing side file,
-	// whose inverse has to carry that file's contents back and is therefore a
-	// recorded ACTION step. See include/RecordingJournal.h for the bound each
-	// offer states.
+	// project journal holds nothing for it, so a row's inverse is either the
+	// PAIRED COMMAND (`applies: command`), which control.undo dispatches through
+	// the registry, or a recorded ACTION step that rewrites the side file as it
+	// was: three rows are action steps because the forward command cannot carry
+	// its own inverse - record.journal_begin writing OVER an existing journal
+	// (the paired discard would delete a side file that was already there),
+	// record.journal_update (a smaller frames_on_disk is REFUSED by its forward
+	// monotonicity rule) and record.recovery_restore (the paired begin cannot
+	// carry the recovered frame count and metadata). See
+	// include/RecordingJournal.h for the bound each offer states.
 	// =====================================================================
 	R("record.journal_begin", RC::Snapshot, true,
 		"the journal is a side file in the take's own directory: it is not "
@@ -312,10 +316,13 @@ const ReversibilityRow kSnapshotRows[] = {
 	R("record.journal_update", RC::Snapshot, true,
 		"the frame count is one number in the same side file; the project journal "
 		"holds nothing for it",
-		"the recorded inverse is record.journal_update with the previous "
-		"frames_on_disk (`applies: command`), and before.frames_journalled holds "
-		"it, so one control.undo puts the count back. The count is monotonic, so "
-		"the inverse is the only way it can move down",
+		"the recorded inverse is an action checkpoint holding the journal exactly as "
+		"it was before the update (state, frame count, project, track, start "
+		"position), which one control.undo writes back so the count returns to its "
+		"previous value, and one control.redo writes the advanced count again. The "
+		"count is monotonic on the forward path, so a caller replaying this command "
+		"with a smaller number is REFUSED; the undo path is the only way it moves "
+		"down, which is why it is a step and not the paired command",
 		""),
 	R("record.journal_finish", RC::Snapshot, true,
 		"a clean stop REMOVES the journal; the file that is gone is the state, and "
