@@ -39,6 +39,7 @@
 namespace lmms
 {
 
+class RackZones;
 class SampleBuffer;
 
 /*! One note as a rack zone sees it (RackZoneFeed reads it off a NotePlayHandle after the note rendered this
@@ -59,6 +60,11 @@ struct RackZoneNote
 	 *  without one (a hand-built note in a test). The pool reads it and appends to it; the memory is the
 	 *  note's, so a held note never keeps a voice it cannot play. */
 	RackZoneMarks* marks = nullptr;
+	//! new-p20-104: the handle finished this period (NotePlayHandle::isFinished): the engine removes it
+	bool finished = false;
+	//! frames of this period before a released note's release begins (NotePlayHandle::releaseFrameThisPeriod):
+	//! the voice fades from there, so a mid-period note-off keeps what played before it; frames() or more: later
+	f_cnt_t releaseOffset = 0;
 };
 
 /*! One voice of a zone's sample: plays the decoded file from its start, linearly interpolated at the note's
@@ -75,12 +81,26 @@ struct RackZoneVoice
 	f_cnt_t lastFramesPlayed = 0;             //!< kept so the prior framesPlayed heuristic still compiles if reverted
 	float fade = 1.0f;
 	bool ended = false;
+	// What the voice last played, kept so it can finish its fade after its note's handle is gone (a TAIL).
+	const SampleBuffer* sample = nullptr;     //!< the sample it last played
+	double step = 0.0;                        //!< source frames per output frame of its last block
+	float gain = 1.0f;                        //!< the note's gain of its last block
+	int chain = -1;                           //!< the chain it plays on (-1: not told)
+	const void* source = nullptr;             //!< the feed source (a bus's PlayHandleList) it plays for
 
 	void restart();
+	//! A tail is a voice whose note finished while its fade was under way: its owner is the voice's own address,
+	//! which no note play handle can equal (handles are pooled and reused at one address, so keeping the note's id
+	//! would let the next note on that handle take over the fade).
+	auto isTail() const -> bool { return owner.load(std::memory_order_acquire) == static_cast<const void*>(this); }
+	//! A tail of @a feedSource that has not played in @a period yet.
+	auto isTailOf(const void* feedSource, unsigned period) const -> bool;
 	//! Adds @a frames of @a sample into @a dst at @a step source frames per frame and @a gain; false once ended.
 	//! @a step is a finite positive number of the sample's own frames per output frame (playVoice voices no
 	//! note whose step is anything else, and a zero step would hold one source frame for the whole note).
-	bool render(const SampleBuffer& sample, SampleFrame* dst, f_cnt_t frames, double step, float gain, bool released);
+	//! When @a released, the fade begins at frame @a releaseFrom of @a dst (none this block when it is @a frames or more).
+	bool render(const SampleBuffer& sample, SampleFrame* dst, f_cnt_t frames, double step, float gain, bool released,
+		f_cnt_t releaseFrom = 0);
 };
 
 /**
@@ -104,6 +124,12 @@ struct RackZoneVoice
  * The mark is keyed by (rack, note instance): a held note whose track is moved to another mixer channel is a
  * different playback there, so the destination rack plays its own sample to its end while the rack that
  * finished the note's sample keeps it silent, and a note that comes back to it stays silent too.
+ *
+ * A zone sample fades over RackZoneVoice::FadeFrames after its note is released, which can outlast the note's own
+ * handle (the engine removes a finished handle after its period): that voice then plays on as a TAIL, found by its
+ * feed source and chain instead of by a handle (tailChains/playTails). Several bus workers share the voices: a
+ * tail's fields are written before the release store of its owner marker and stay fixed while it is a tail, only
+ * the worker of its source renders it, and endPeriod runs on the rack's worker after the bus stage.
  */
 class LMMS_EXPORT RackZoneInputs
 {
@@ -139,7 +165,16 @@ public:
 	//! the note's pitch gives no finite positive step over the sample's rate (a note that cannot advance
 	//! its voice is silence: it is not voiced and holds no voice), or when this pool is already one of the
 	//! racks the note marks as having played its sample out (@see RackZoneMark - the note is silence here).
-	auto playVoice(const RackZoneNote& note, const SampleBuffer& sample, SampleFrame* dst) -> bool;
+	//! @a chain and @a source (the feed's PlayHandleList) say where the voice plays: a note that finishes while its
+	//! sample fades leaves the voice as a tail for playTails() to finish (without a @a source it is cut off).
+	auto playVoice(const RackZoneNote& note, const SampleBuffer& sample, SampleFrame* dst, int chain = -1,
+		const void* source = nullptr) -> bool;
+	//! One bit per chain (0..63) @a source has a tail on that has not played this period.
+	auto tailChains(const void* source) const -> std::uint64_t;
+	//! Adds the tails of @a source on @a chain into @a dst (frames() frames): each voice finishes its fade after its
+	//! note's handle finished. A tail whose sample no zone of @a zones holds any more is dropped, not played. False
+	//! when no tail played.
+	auto playTails(int chain, const void* source, SampleFrame* dst, const RackZones& zones) -> bool;
 
 	// --- audio: the worker that renders the rack ---
 
@@ -162,6 +197,9 @@ private:
 	};
 
 	auto voiceFor(const RackZoneNote& note) -> RackZoneVoice*;
+	//! Makes @a voice a tail when its note finished and its fade is still under way.
+	void leaveTail(RackZoneVoice& voice, const RackZoneNote& note, const SampleBuffer& sample, double step, int chain,
+		const void* source);
 	//! Whether this pool is one of the racks @a note marks as having played its sample out (silence here).
 	auto playedOut(const RackZoneNote& note) const -> bool;
 	//! Appends this pool to @a note's marks - the period its sample ran out here.

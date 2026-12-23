@@ -100,6 +100,8 @@ auto RackZoneFeed::noteOf(PlayHandle* handle, f_cnt_t framesPerPeriod) -> RackZo
 	note.pitch = nph->frequency() / DefaultBaseFreq;
 	note.gain = static_cast<float>(nph->getVolume()) / static_cast<float>(DefaultVolume);
 	note.released = nph->isReleased();
+	note.finished = nph->isFinished();
+	note.releaseOffset = nph->releaseFrameThisPeriod();
 	// A note that has not started yet (its offset fell into a later period) does not sound this period either.
 	note.sounding = !nph->isMasterNote() && !nph->isMuted() && note.framesPlayed > 0;
 	return note;
@@ -117,12 +119,12 @@ auto RackZoneFeed::chainsUsed(const PlayHandleList& handles, std::size_t frames)
 }
 
 auto RackZoneFeed::addNote(PlayHandle* handle, const RackZoneNote& note, const RackZone& zone,
-	std::span<SampleFrame> scratch) -> bool
+	std::span<SampleFrame> scratch, int chain, const void* source) -> bool
 {
 	if (zone.loaded != nullptr)
 	{
 		// E38: the zone's sample is the note's sound on this chain (the instrument's own buffer is dropped).
-		return note.sounding && m_rack->zoneInputs().playVoice(note, *zone.loaded, scratch.data());
+		return note.sounding && m_rack->zoneInputs().playVoice(note, *zone.loaded, scratch.data(), chain, source);
 	}
 	// A muted, master or not-yet-started note sounds nothing: its buffer (possibly stale) is not summed either.
 	if (!note.sounding) { return false; }
@@ -141,9 +143,21 @@ auto RackZoneFeed::renderChain(int chain, const PlayHandleList& handles, std::sp
 		const RackZoneNote note = noteOf(handle, static_cast<f_cnt_t>(scratch.size()));
 		const RackZone* zone = nullptr;
 		if (chainFor(note, &zone) != chain) { continue; }
-		rendered = addNote(handle, note, *zone, scratch) || rendered;
+		rendered = addNote(handle, note, *zone, scratch, chain, &handles) || rendered;
 	}
-	return rendered;
+	return playTails(chain, handles, scratch) || rendered;
+}
+
+auto RackZoneFeed::tailChains(const PlayHandleList& handles, std::size_t frames) const -> std::uint64_t
+{
+	if (static_cast<f_cnt_t>(frames) != m_rack->zoneInputs().frames()) { return 0; }
+	return m_rack->zoneInputs().tailChains(&handles);
+}
+
+auto RackZoneFeed::playTails(int chain, const PlayHandleList& handles, std::span<SampleFrame> scratch) -> bool
+{
+	if (static_cast<f_cnt_t>(scratch.size()) != m_rack->zoneInputs().frames()) { return false; }
+	return m_rack->zoneInputs().playTails(chain, &handles, scratch.data(), m_rack->zones());
 }
 
 void RackZoneFeed::deliver(int chain, std::span<const SampleFrame> block)

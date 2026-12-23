@@ -194,6 +194,16 @@ public:
 		return m_framesBeforeRelease;
 	}
 
+	/*! The frame of the period the note last played (counted from the period's start) at which its release
+	    began: the period's start (the note's first frame in its first period) when it was already releasing,
+	    framesPerPeriod when it did not begin by that period's end. The note-off's frame is period-relative, so
+	    a note released in the period it started in reports that frame even when it lies past the frames the
+	    note plays that period. */
+	f_cnt_t releaseFrameThisPeriod() const
+	{
+		return m_releaseFrameThisPeriod;
+	}
+
 	/*! Returns how many frames were played since release */
 	f_cnt_t releaseFramesDone() const
 	{
@@ -488,6 +498,9 @@ private:
 	} ;
 
 	void updateFrequency();
+	//! Where this period's release begins, counted down by m_releaseCountdown (see releaseFrameThisPeriod()); called
+	//! once per played period, before play() counts the release.
+	f_cnt_t advanceReleaseFrame( f_cnt_t framesThisPeriod );
 
 	InstrumentTrack* m_instrumentTrack;		// needed for calling
 											// InstrumentTrack::playNote
@@ -545,6 +558,8 @@ private:
 	ArticulationEvents m_articulation;		// Q050-015: sent ahead of the note-on
 	bool m_keyswitchDown = false;			// the articulation's keyswitch is pressed and not yet let go
 	alignas(std::max_align_t) std::byte m_pluginDataStorage[PluginDataStorageSize];
+	f_cnt_t m_releaseFrameThisPeriod = 0;	// new-p20-104: see releaseFrameThisPeriod()
+	f_cnt_t m_releaseCountdown = 0;	// new-p20-104: period-relative frames until the release, for releaseFrameThisPeriod()
 
 	static std::atomic<std::uint64_t> s_generationCounter;  // source of generation()
 } ;

@@ -3405,6 +3405,7 @@ tests/src/core/RackMacrosTestParts2.h
 tests/src/core/RackTest.cpp
 tests/src/core/RackTestSupport.h
 tests/src/core/RackZoneFeedRunTest.cpp
+tests/src/core/RackZoneReleaseTest.cpp
 tests/src/core/RackZoneRoutingTest.cpp
 tests/src/core/RackZonesTest.cpp
 tests/src/core/RackZonesTestSupport.h

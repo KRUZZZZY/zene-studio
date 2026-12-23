@@ -83,12 +83,14 @@ public:
 	/*! Routes the claimed notes of @a handles one chain at a time: renders them into @a scratch, calls
 	 *  @a gain() (the handle's volume and pan, applied to @a scratch in place), delivers @a scratch to the
 	 *  chain. The claimed notes' buffers are released, so the handle's own pass skips them. True when any
-	 *  note was claimed: @a scratch then holds the last chain's block, for the caller to silence. */
+	 *  note was claimed - or a zone sample is still fading after its note's handle finished (the engine removes the
+	 *  handle; @a handles is the bus's list, the same object each period, which finds the sample's voice again):
+	 *  @a scratch then holds the last chain's block, for the caller to silence. */
 	template <typename Gain>
 	bool run(const PlayHandleList& handles, std::span<SampleFrame> scratch, Gain&& gain)
 	{
 		if (!active()) { return false; }
-		const std::uint64_t chains = chainsUsed(handles, scratch.size());
+		const std::uint64_t chains = chainsUsed(handles, scratch.size()) | tailChains(handles, scratch.size());
 		for (int chain = 0; chain < 64 && chains >> chain != 0; ++chain)
 		{
 			if ((chains >> chain & 1) == 0) { continue; }
@@ -107,8 +109,13 @@ private:
 	auto renderChain(int chain, const PlayHandleList& handles, std::span<SampleFrame> scratch) -> bool;
 	//! Adds one claimed note: its zone's sample, or its own buffer; a note that is not sounding adds nothing.
 	//! True when something was added.
-	auto addNote(PlayHandle* handle, const RackZoneNote& note, const RackZone& zone, std::span<SampleFrame> scratch)
-		-> bool;
+	auto addNote(PlayHandle* handle, const RackZoneNote& note, const RackZone& zone, std::span<SampleFrame> scratch,
+		int chain, const void* source) -> bool;
+	//! One bit per chain a zone sample still fades out on after its note's handle finished: the voices are found by
+	//! @a handles (the bus's list, the same object every period), not by a handle. 0 for a scratch block of another size.
+	auto tailChains(const PlayHandleList& handles, std::size_t frames) const -> std::uint64_t;
+	//! Adds @a chain's tails into @a scratch; true when one played.
+	auto playTails(int chain, const PlayHandleList& handles, std::span<SampleFrame> scratch) -> bool;
 	void deliver(int chain, std::span<const SampleFrame> block);
 	void releaseClaimed(const PlayHandleList& handles, std::size_t frames);
 
