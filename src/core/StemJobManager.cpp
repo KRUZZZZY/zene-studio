@@ -534,12 +534,38 @@ void StemJobManager::workerLoop(const std::shared_ptr<SharedState>& state)
 
 void StemJobManager::failJob(const std::shared_ptr<SharedState>& state, const std::shared_ptr<Job>& job, const QString& error)
 {
+	bool cancelled = false;
 	{
 		QMutexLocker locker(&state->mutex);
-		job->error = error;
-		job->state.store(State::Failed);
+		cancelled = job->cancelRequested.load();
+		if (cancelled) { job->state.store(State::Cancelled); }
+		else { job->error = error; job->state.store(State::Failed); }
 	}
+	if (cancelled) { emitJobCancelled(state, job->id); return; }
 	emitJobFailed(state, job->id, error);
+}
+
+
+
+
+void StemJobManager::commitSuccessfulResult(const std::shared_ptr<SharedState>& state,
+	const std::shared_ptr<Job>& job, const StemSet& stems)
+{
+	// A cancel that arrived after the backend's last progress callback (e.g.
+	// during output conversion) wins over Success: the flag is read and the
+	// terminal state stored under the same lock cancel() sets the flag under.
+	bool cancelled = false, alreadyEmittedCompletion = false;
+	{
+		QMutexLocker locker(&state->mutex);
+		job->stems = stems;
+		cancelled = job->cancelRequested.load();
+		if (cancelled) { job->state.store(State::Cancelled); }
+		else { job->progress.store(1.0f); job->state.store(State::Completed); alreadyEmittedCompletion = job->lastEmittedProgress >= 1.0f; }
+		pruneStemResults(state->jobs, job->id);
+	}
+	if (cancelled) { emitJobCancelled(state, job->id); return; }
+	if (!alreadyEmittedCompletion) { emitJobProgress(state, job->id, 1.0f); }
+	emitJobFinished(state, job->id, job->elapsedSeconds);
 }
 
 
@@ -662,31 +688,10 @@ void StemJobManager::runJob(const std::shared_ptr<SharedState>& state, const std
 	job->elapsedSeconds = std::chrono::duration<double>(
 		std::chrono::steady_clock::now() - startTime).count();
 
-	bool alreadyEmittedCompletion = false;
 	switch (status)
 	{
 	case StemSeparator::Status::Success:
-		{
-			QMutexLocker locker(&state->mutex);
-			job->stems = stems;
-			job->progress.store(1.0f);
-			job->state.store(State::Completed);
-			// Luna cluster 5399: a result nobody has collected must not be kept for ever,
-			// so the sweep gives back the buffers of older finished jobs that no longer fit
-			// the budget. Under the same lock as the store above, and before the signals
-			// below, so a listener that sees this job finish never sees a half sweep.
-			pruneStemResults(state->jobs, job->id);
-			// A backend that reported its own 1.0 (the common case: its last
-			// step is step/steps) has already published it through the progress
-			// callback, so publishing it here again would tell every listener
-			// the job completed twice.
-			alreadyEmittedCompletion = job->lastEmittedProgress >= 1.0f;
-		}
-		if (!alreadyEmittedCompletion)
-		{
-			emitJobProgress(state, job->id, 1.0f);
-		}
-		emitJobFinished(state, job->id, job->elapsedSeconds);
+		commitSuccessfulResult(state, job, stems);
 		break;
 	case StemSeparator::Status::Cancelled:
 		// Partial stems are kept when the backend produced them.
@@ -701,12 +706,8 @@ void StemJobManager::runJob(const std::shared_ptr<SharedState>& state, const std
 		break;
 	case StemSeparator::Status::Failed:
 	default:
-		{
-			QMutexLocker locker(&state->mutex);
-			job->error = error;
-			job->state.store(State::Failed);
-		}
-		emitJobFailed(state, job->id, error);
+		// A cancel that landed during conversion wins over the failure too.
+		failJob(state, job, error);
 		break;
 	}
 }

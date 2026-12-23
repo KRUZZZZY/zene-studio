@@ -218,6 +218,9 @@ private:
 	//! 0.5.0 theme 24: the job signals reported to the task area (TaskCenter.h).
 	void reportToTaskArea();
 	static void runJob(const std::shared_ptr<SharedState>& state, const std::shared_ptr<Job>& job);
+	//! Commit a backend Success result, or Cancelled when a cancel arrived during its conversion.
+	static void commitSuccessfulResult(const std::shared_ptr<SharedState>& state,
+		const std::shared_ptr<Job>& job, const StemSet& stems);
 	//! The provisioner step of runJob: false when it ended the job (the
 	//! terminal state and its signal are already published).
 	static bool provisionModel(const std::shared_ptr<SharedState>& state, const std::shared_ptr<Job>& job);
