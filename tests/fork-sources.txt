@@ -3628,6 +3628,7 @@ tests/src/gui/LivecodePanelTest.cpp
 tests/src/gui/LmmsStyleTest.cpp
 tests/src/gui/PianoRollRecordTest.cpp
 tests/src/gui/PianoRollUndoKeyTest.cpp
+tests/src/gui/PianoRollSlideChordTest.cpp
 tests/src/gui/FollowActionEditorTest.cpp
 tests/src/gui/MixerSelectionIdentityTest.cpp
 tests/src/gui/MixerZonesTest.cpp

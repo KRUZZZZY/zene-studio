@@ -3817,6 +3817,7 @@ tests/src/gui/PatternTrackViewTeardownTest.cpp
 tests/src/gui/PerformViewTest.cpp
 tests/src/gui/PianoRollBenchmarkTest.cpp
 tests/src/gui/PianoRollRecordTest.cpp
+tests/src/gui/PianoRollSlideChordTest.cpp
 tests/src/gui/PianoRollUndoKeyTest.cpp
 tests/src/gui/PianoViewFocusTest.cpp
 tests/src/gui/PinConnectorTest.cpp
