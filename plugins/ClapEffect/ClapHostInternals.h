@@ -195,6 +195,9 @@ struct HostedPlugin::Impl
 	bool prepared = false;
 	double sampleRate = 0.0;
 	int maxFrames = 0;
+	//! Sample counter handed to the plug-in as clap_process.steady_time. Advanced by runChunk()
+	//! on the audio thread; preserved across prepare()/release() reprepares of this instance so
+	//! it never goes backwards, and reset only by unload(), for the next instance.
 	std::int64_t steadyTime = 0;
 
 	// --- real-time state (all buffers sized in prepare()) -----------------
