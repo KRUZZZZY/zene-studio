@@ -104,6 +104,135 @@ bool controlReadBoundedFile(QFile& file, const QString& path, QByteArray* bytes,
 	return true;
 }
 
+//! True when @a path is @a base itself or one of its descendants.
+bool equalsOrInside(const QString& path, const QString& base)
+{
+	return path == base || path.startsWith(base.endsWith(QLatin1Char('/')) ? base : base + QLatin1Char('/'));
+}
+
+
+//! A backslash is a path separator on Windows and an ordinary filename
+//! character elsewhere, so separator handling follows the host.
+bool isPresetSeparator(const QChar ch)
+{
+#ifdef Q_OS_WIN32
+	return ch == QLatin1Char('/') || ch == QLatin1Char('\\');
+#else
+	return ch == QLatin1Char('/');
+#endif
+}
+
+QStringList presetPathComponents(const QString& path)
+{
+	QStringList components; QString current;
+	for (const QChar ch : path) {
+		if (!isPresetSeparator(ch)) { current.append(ch); continue; }
+		if (!current.isEmpty()) { components.append(current); }
+		current.clear();
+	}
+	if (!current.isEmpty()) { components.append(current); }
+	return components;
+}
+
+//! Makes @a path absolute WITHOUT cleaning it: QDir::cleanPath resolves ".."
+//! lexically, which is not how the filesystem traverses a path through a
+//! symlink ("link/.." pops the link target's parent).
+QString absolutePresetPath(const QString& path)
+{ return QFileInfo(path).isAbsolute() ? path : QDir::currentPath() + QLatin1Char('/') + path; }
+
+QString joinPresetPath(const QString& resolved, const QString& component)
+{
+	return resolved.endsWith(QLatin1Char('/')) ? resolved + component : resolved + QLatin1Char('/') + component;
+}
+
+//! The root prefix of an absolute path ("/", "C:/" or "//server/share") and
+//! the index of its first walked component in @a components.
+QString presetPathPrefix(const QString& absolutePath, const QStringList& components, int* first)
+{
+	if (absolutePath.size() > 2 && absolutePath.at(1) == QLatin1Char(':')) {
+		*first = 1;
+		return absolutePath.left(2) + QLatin1Char('/');
+	}
+	if (absolutePath.size() > 1 && absolutePath.at(0) == QLatin1Char('/') && absolutePath.at(1) == QLatin1Char('/')) {
+		*first = qMin(components.size(), 2);
+		QString prefix(2, QLatin1Char('/'));
+		for (int i = 0; i < *first; ++i) { prefix = joinPresetPath(prefix, components.at(i)); }
+		return prefix;
+	}
+	*first = 0; return QStringLiteral("/");
+}
+
+/*! Resolves @a absolutePath as filesystem operations traverse it: component
+ *  by component, replacing a symlink with its canonical target BEFORE any
+ *  following ".." is applied. False when a symlink on the way has no
+ *  canonical path (dangling or looping). Non-existing components are plain
+ *  names by definition. */
+bool walkPresetPath(const QString& absolutePath, QString* resolvedOut)
+{
+	const QStringList components = presetPathComponents(absolutePath);
+	int first = 0; const QString prefix = presetPathPrefix(absolutePath, components, &first);
+	QString resolved = prefix;
+	for (int i = first; i < components.size(); ++i) {
+		const QString& component = components.at(i);
+		if (component == QLatin1String(".")) { continue; }
+		if (component == QLatin1String("..")) {
+			if (resolved != prefix) { resolved = QDir::cleanPath(resolved + QStringLiteral("/..")); }
+			continue;
+		}
+		const QString candidate = joinPresetPath(resolved, component);
+		if (QFileInfo(candidate).isSymLink()) {
+			const QString canonical = QFileInfo(candidate).canonicalFilePath();
+			if (canonical.isEmpty()) { return false; }
+			resolved = QDir::cleanPath(canonical);
+			continue;
+		}
+		resolved = candidate;
+	}
+	*resolvedOut = QDir::cleanPath(resolved); return true;
+}
+
+/*! The real filesystem roots @a baseDir names. A search-path alias
+ *  ("data:/presets/") expands to one root per registered search path:
+ *  containment must hold under every root, because QFile/QDir pick the first
+ *  root where the named file/directory exists. ":/" has no traversal; a
+ *  drive letter is not an alias. */
+QStringList presetBaseRoots(const QString& baseDir, bool* resourceOnly)
+{
+	*resourceOnly = false;
+	const int colon = baseDir.indexOf(QLatin1Char(':')), slash = baseDir.indexOf(QLatin1Char('/'));
+	if (colon < 0 || colon == 1 || (slash >= 0 && colon > slash)) { return {baseDir}; }
+	if (colon == 0) { *resourceOnly = true; return {baseDir}; }
+	const QStringList paths = QDir::searchPaths(baseDir.left(colon));
+	if (paths.isEmpty()) { return {baseDir}; }
+	QStringList roots;
+	for (const QString& path : paths) { roots.append(path + baseDir.mid(colon + 1)); }
+	return roots;
+}
+
+/*! @a baseDir + @a folder + '/', or empty when that directory would not stay
+ *  inside @a baseDir under traversal-faithful resolution for the real base
+ *  and every search-path root it expands to. The returned string is the
+ *  unaltered concatenation for every folder that stays inside, so presets
+ *  already saved under such a folder are found exactly where they were. */
+QString containedPresetDir(const QString& baseDir, const QString& folder)
+{
+	bool resourceOnly = false;
+	const QStringList roots = presetBaseRoots(baseDir, &resourceOnly);
+	if (resourceOnly) {
+		const QString cleanBase = QDir::cleanPath(baseDir);
+		const QString cleaned = QDir::cleanPath(baseDir + folder + QLatin1Char('/'));
+		return equalsOrInside(cleaned, cleanBase) ? baseDir + folder + QLatin1Char('/') : QString();
+	}
+	for (const QString& root : roots) {
+		const QString rootWithSlash = root.endsWith(QLatin1Char('/')) ? root : root + QLatin1Char('/');
+		QString resolvedRoot, resolvedCandidate;
+		if (!walkPresetPath(absolutePresetPath(rootWithSlash), &resolvedRoot)
+			|| !walkPresetPath(absolutePresetPath(rootWithSlash + folder), &resolvedCandidate)
+			|| !equalsOrInside(resolvedCandidate, resolvedRoot)) { return QString(); }
+	}
+	return baseDir + folder + QLatin1Char('/');
+}
+
 //! A directory name for @a identity that keeps it distinct: percent-encoding is
 //! injective, so two identities never share a folder, and it removes every
 //! path separator and a leading "..". A name too long for a file system is cut
@@ -268,23 +397,39 @@ ControlResult controlRestoreCapturedState(const QString& targetId, const QString
 
 QString controlUserPresetDir(const ControlDeviceHandle& handle)
 {
-	return ConfigManager::inst()->userPresetsDir() + handle.folder + QLatin1Char('/');
+	return containedPresetDir(ConfigManager::inst()->userPresetsDir(), handle.folder);
 }
 
 QString controlFactoryPresetDir(const ControlDeviceHandle& handle)
 {
-	return ConfigManager::inst()->factoryPresetsDir() + handle.folder + QLatin1Char('/');
+	return containedPresetDir(ConfigManager::inst()->factoryPresetsDir(), handle.folder);
 }
 
 namespace
 {
 
-//! The old shared folder's user or factory directory (trailing slash included).
+//! The old shared folder's user or factory directory (trailing slash included);
+//! empty when the legacy folder has traversal components or a symlink escapes.
 QString legacyPresetDir(const ControlDeviceHandle& handle, bool factory)
 {
+	if (handle.legacyFolder.isEmpty()) { return QString(); }
 	const QString root = factory ? ConfigManager::inst()->factoryPresetsDir()
 								 : ConfigManager::inst()->userPresetsDir();
-	return root + handle.legacyFolder + QLatin1Char('/');
+	return containedPresetDir(root, handle.legacyFolder);
+}
+
+//! True with *error set to InvalidArgs when an own or legacy folder of @a handle
+//! would escape its preset directory (one empty directory).
+bool presetFolderEscape(const ControlDeviceHandle& handle, ControlResult* error)
+{
+	const bool own = controlUserPresetDir(handle).isEmpty() || controlFactoryPresetDir(handle).isEmpty();
+	const bool legacy = !handle.legacyFolder.isEmpty()
+		&& (legacyPresetDir(handle, false).isEmpty() || legacyPresetDir(handle, true).isEmpty());
+	if (!own && !legacy) { return false; }
+	if (error != nullptr) { *error = ControlResult::failure(ControlErrorKind::InvalidArgs,
+		QStringLiteral("'%1' is not a preset folder: it would escape the preset directory")
+			.arg(legacy ? handle.legacyFolder : handle.folder)); }
+	return true;
 }
 
 //! Cluster 4984: whether the preset file at @a path in the old shared folder was written for @a handle's
@@ -313,6 +458,7 @@ bool legacyPresetBelongs(const ControlDeviceHandle& handle, const QString& path)
 
 QFileInfoList presetFiles(const QString& dir)
 {
+	if (dir.isEmpty()) { return {}; }
 	return QDir(dir).entryInfoList({QStringLiteral("*.xpf")}, QDir::Files, QDir::Name);
 }
 
@@ -342,7 +488,9 @@ void appendOwnPresets(QJsonArray* presets, QSet<QString>* taken, const QString& 
 void appendLegacyPresets(QJsonArray* presets, const ControlDeviceHandle& handle, bool factory,
 	const QSet<QString>& taken)
 {
-	for (const QFileInfo& entry : presetFiles(legacyPresetDir(handle, factory)))
+	const QString dir = legacyPresetDir(handle, factory);
+	if (dir.isEmpty()) { return; }
+	for (const QFileInfo& entry : presetFiles(dir))
 	{
 		if (taken.contains(entry.fileName()) || !legacyPresetBelongs(handle, entry.absoluteFilePath())) { continue; }
 		presets->append(presetEntry(entry, factory, true));
@@ -354,7 +502,9 @@ ControlPresetLocation legacyPresetLocation(const ControlDeviceHandle& handle, co
 	if (handle.legacyFolder.isEmpty()) { return ControlPresetLocation(); }
 	for (const bool factory : {false, true})
 	{
-		const QString path = legacyPresetDir(handle, factory) + fileName;
+		const QString dir = legacyPresetDir(handle, factory);
+		if (dir.isEmpty()) { continue; }
+		const QString path = dir + fileName;
 		if (QFileInfo::exists(path) && legacyPresetBelongs(handle, path))
 		{
 			return ControlPresetLocation{path, factory, true};
@@ -365,24 +515,35 @@ ControlPresetLocation legacyPresetLocation(const ControlDeviceHandle& handle, co
 
 } // namespace
 
-QJsonArray controlListDevicePresets(const ControlDeviceHandle& handle)
+bool controlCheckDevicePresetFolders(const ControlDeviceHandle& handle, ControlResult* error)
 {
+	return !presetFolderEscape(handle, error);
+}
+
+QJsonArray controlListDevicePresets(const ControlDeviceHandle& handle, ControlResult* error)
+{
+	if (!controlCheckDevicePresetFolders(handle, error)) { return QJsonArray(); }
 	QJsonArray presets;
 	QSet<QString> taken;
 	appendOwnPresets(&presets, &taken, controlUserPresetDir(handle), false);
 	appendOwnPresets(&presets, &taken, controlFactoryPresetDir(handle), true);
-	if (handle.legacyFolder.isEmpty()) { return presets; }
-	appendLegacyPresets(&presets, handle, false, taken);
-	appendLegacyPresets(&presets, handle, true, taken);
+	if (!handle.legacyFolder.isEmpty()) {
+		appendLegacyPresets(&presets, handle, false, taken);
+		appendLegacyPresets(&presets, handle, true, taken);
+	}
 	return presets;
 }
 
-ControlPresetLocation controlFindDevicePreset(const ControlDeviceHandle& handle, const QString& fileName)
+ControlPresetLocation controlFindDevicePreset(const ControlDeviceHandle& handle, const QString& fileName,
+	ControlResult* error)
 {
-	const QString user = controlUserPresetDir(handle) + fileName;
-	if (QFileInfo::exists(user)) { return ControlPresetLocation{user, false, false}; }
-	const QString factory = controlFactoryPresetDir(handle) + fileName;
-	if (QFileInfo::exists(factory)) { return ControlPresetLocation{factory, true, false}; }
+	if (!controlCheckDevicePresetFolders(handle, error)) { return ControlPresetLocation(); }
+	const QString userDir = controlUserPresetDir(handle);
+	if (!userDir.isEmpty() && QFileInfo::exists(userDir + fileName))
+		{ return ControlPresetLocation{userDir + fileName, false, false}; }
+	const QString factoryDir = controlFactoryPresetDir(handle);
+	if (!factoryDir.isEmpty() && QFileInfo::exists(factoryDir + fileName))
+		{ return ControlPresetLocation{factoryDir + fileName, true, false}; }
 	return legacyPresetLocation(handle, fileName);
 }
 

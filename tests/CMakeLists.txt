@@ -328,6 +328,11 @@ set(LMMS_TESTS
 	# file-length ratchet, so it is its own binary now - same registry read,
 	# same picker comparison, same built-in amplifier naming Zene Studio.
 	src/core/ControlDeviceVendorTest.cpp
+	# cluster new-p11-60: a device preset folder derived from the device
+	# itself (a LADSPA label, a hosted identity, an instrument display name,
+	# or the legacy shared folder) must not escape the preset directory
+	# plugin.preset_* reads and writes.
+	src/core/ControlDevicePresetDirTest.cpp
 # Cluster 2896: the absolute-path rule control commands share (Windows drive/UNC vs POSIX).
 src/core/ControlPathRulesTest.cpp
 	# Cluster stress-3: plug-ins whose bus layout is not one stereo in + one stereo out (an odd channel
@@ -4001,6 +4006,9 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 		# the binary discovers the build tree's modules like its catalogue
 		# sibling does (the built-in amplifier is the case that names Zene Studio).
 		OR LMMS_TEST_NAME STREQUAL "ControlDeviceVendorTest"
+		# cluster new-p11-60: the preset folder proof hosts the amplifier under
+		# hosted keys, so it discovers the build tree's modules the same way.
+		OR LMMS_TEST_NAME STREQUAL "ControlDevicePresetDirTest"
 		# Cluster stress-3: plugin.load of the CLAP/VST3 fixtures through the real host modules.
 		OR LMMS_TEST_NAME STREQUAL "ControlHostedBusLayoutTest"
 		# WF-033: the options half of the undo-history proof needs the same real
@@ -4322,7 +4330,8 @@ foreach(LMMS_TEST_SRC IN LISTS LMMS_TESTS)
 	# Q050-090: the vendor proof names the built-in amplifier's maker, so the
 	# module it lists is built with the test (a targeted build without it would
 	# list no amplifier and fail for a reason unrelated to the vendor).
-	if(LMMS_TEST_NAME STREQUAL "ControlDeviceVendorTest" AND TARGET amplifier)
+	if((LMMS_TEST_NAME STREQUAL "ControlDeviceVendorTest" OR LMMS_TEST_NAME STREQUAL "ControlDevicePresetDirTest")
+		AND TARGET amplifier)
 		add_dependencies(${LMMS_TEST_NAME} amplifier)
 	endif()
 
@@ -11074,6 +11083,8 @@ set_tests_properties(BrowserCatalogTest BrowserCatalogQueryTest BrowserTempoKeyT
 set_tests_properties(SessionPlaybackTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 set_tests_properties(ControlChainPresetTest PROPERTIES
+	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(ControlDevicePresetDirTest PROPERTIES
 	ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 # The project-asset reference group constructs a full Engine (the relink's
 # recorded action checkpoint goes on the project journal) and drives the three
