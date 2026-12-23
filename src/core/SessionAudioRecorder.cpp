@@ -72,11 +72,13 @@ bool SessionAudioRecorder::arm(int track, int scene, tick_t lengthTicks, sample_
 	m_lengthTicks = std::max<tick_t>(0, lengthTicks);
 	m_sampleRate = sampleRate;
 	m_latency = latencyFrames;
-	m_syncClock = syncClock;
+	m_syncClock.store(syncClock, std::memory_order_relaxed);
 	if (syncClock) { MidiClock::instance()->captureArm(); }  // control thread: starts the sender that delivers the span's messages
 	m_recorded.store(0, std::memory_order_relaxed);
 	m_targetReading.store(0, std::memory_order_relaxed);
 	m_startTick.store(-1, std::memory_order_relaxed);
+	const std::uint32_t serial = m_armSerial.load(std::memory_order_relaxed) + 1;
+	m_armSerial.store(serial == 0 ? 1 : serial, std::memory_order_relaxed);  // 0 means "no take" to a reset
 	setState(State::Armed);  // release: everything above is visible to the audio thread first
 	return true;
 }
@@ -84,8 +86,7 @@ bool SessionAudioRecorder::arm(int track, int scene, tick_t lengthTicks, sample_
 void SessionAudioRecorder::cancel()
 {
 	// A take dropped mid-span ends the external device's run too (the caller holds the engine: no period renders).
-	if (m_syncClock) { MidiClock::instance()->captureAbort(); }
-	m_syncClock = false;
+	if (m_syncClock.exchange(false, std::memory_order_relaxed)) { MidiClock::instance()->captureAbort(); }
 	setState(State::Idle);
 	m_accum.reset();  // joins the drain thread; the caller made sure no period renders
 	m_finished.reset();
@@ -149,7 +150,7 @@ tick_t SessionAudioRecorder::slotStarted(int track, int scene, tick_t startedTic
 	m_targetReading.store(m_target, std::memory_order_relaxed);
 	m_startTick.store(startedTick, std::memory_order_relaxed);
 	setState(State::Recording);
-	if (m_syncClock) { MidiClock::instance()->captureStarted(startedTick, m_lengthTicks); }
+	if (m_syncClock.load(std::memory_order_relaxed)) { MidiClock::instance()->captureStarted(startedTick, m_lengthTicks); }
 	return m_lengthTicks;
 }
 
@@ -163,11 +164,25 @@ void SessionAudioRecorder::slotStopped(int track, int scene, tick_t stopTick) no
 	// The span the cell played, in frames; a stop before a fixed length ends the take there.
 	bool spanKnown = false;
 	const std::uint64_t span = framesOfTicks(stopTick - m_startTick.load(std::memory_order_relaxed), m_framesPerTick, spanKnown);
-	if (m_syncClock) { MidiClock::instance()->captureStopped(stopTick); }
+	if (m_syncClock.load(std::memory_order_relaxed)) { MidiClock::instance()->captureStopped(stopTick); }
 	m_target = m_target == 0 ? span : std::min(m_target, span);
 	m_targetKnown = spanKnown;  // a zero span is known; an unusable rate leaves a positive span unknown
 	m_targetReading.store(m_target, std::memory_order_relaxed);
 	setState(m_taken >= m_target ? State::Done : State::Finishing);
+}
+
+void SessionAudioRecorder::disarmOnReset() noexcept
+{
+	const std::uint32_t asked = m_resetDisarm.exchange(0, std::memory_order_acq_rel);
+	// Armed is read with acquire, so the serial read after it is the one the arm that set it published. The control
+	// thread changes neither while the take is Armed (arm() refuses, cancel() runs with no period rendering).
+	if (asked == 0 || state() != State::Armed || asked != m_armSerial.load(std::memory_order_relaxed)) { return; }
+	// The clock's wait for the span goes too (new-p10-368 r2), BEFORE Idle is published: an arm() that reads Idle and
+	// calls captureArm() for a new synced take comes after it, so this cannot forget the new take's capture.
+	if (m_syncClock.exchange(false, std::memory_order_relaxed)) { MidiClock::instance()->captureAbort(); }
+	m_track.store(-1, std::memory_order_relaxed);
+	m_scene.store(-1, std::memory_order_relaxed);
+	setState(State::Idle);  // release, last: a new arm() that reads Idle writes after everything above
 }
 
 void SessionAudioRecorder::push(const SampleFrame* input, f_cnt_t frames, bool streamStarted, f_cnt_t periodFrames) noexcept

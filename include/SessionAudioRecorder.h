@@ -90,6 +90,14 @@ public:
 	bool arm(int track, int scene, tick_t lengthTicks, sample_rate_t sampleRate, f_cnt_t latencyFrames, bool syncClock = false);
 	//! Drops whatever is armed or recorded. Call with no period rendering (see the class comment).
 	void cancel();
+	/*! The session scheduler's reset was requested (SessionScheduler::reset, control thread): the take armed NOW,
+	 *  if it is still only Armed when the audio thread carries the reset out, is dropped there (disarmOnReset).
+	 *  A take armed after this call is not: the reset ends launches requested before it, and so the takes armed
+	 *  for them. */
+	void requestResetDisarm() noexcept
+	{
+		m_resetDisarm.store(m_armSerial.load(std::memory_order_relaxed), std::memory_order_release);
+	}
 	/*! The finished take while the state is Done, without giving it up (nullptr when it holds no
 	 *  frames). The recorder stays Done, so a landing whose WAV write fails can be retried;
 	 *  takeFinished() gives the take up once it is safely on disk. */
@@ -109,7 +117,7 @@ public:
 	std::uint64_t framesDropped() const noexcept;
 	f_cnt_t latencyFrames() const noexcept { return m_latency; }
 	//! Whether this take drives the MIDI clock master's START and STOP (Q050-277).
-	bool syncsClock() const noexcept { return m_syncClock; }
+	bool syncsClock() const noexcept { return m_syncClock.load(std::memory_order_relaxed); }
 	sample_rate_t sampleRate() const noexcept { return m_sampleRate; }
 
 	// ---- audio thread -------------------------------------------------------------------------
@@ -119,6 +127,11 @@ public:
 	tick_t slotStarted(int track, int scene, tick_t startedTick, float framesPerTick) noexcept;
 	//! The cell stopped (or was taken over or reset) at @a stopTick: the take's length is now known.
 	void slotStopped(int track, int scene, tick_t stopTick) noexcept;
+	/*! The scheduler carries a reset out (SessionScheduler::consumeResetRequest): a take still Armed for a launch
+	 *  the reset dropped goes back to Idle, naming no cell, so no later launch of that cell starts it. A clock-synced
+	 *  take's armed capture is forgotten first (MidiClock::captureAbort: atomics only, no span was opened). Atomics only;
+	 *  the accumulator stays allocated until the next arm() or cancel() replaces it on the control thread. */
+	void disarmOnReset() noexcept;
 	/*! One rendered period of the engine's stereo input. While nothing records this is one atomic load.
 	 *  @a streamStarted / @a periodFrames: a period before the capture delivered anything counts against
 	 *  the skipped head, as SampleRecordHandle counts it (BUGS_FOUND 11.29). */
@@ -138,7 +151,8 @@ private:
 	tick_t m_lengthTicks = 0;
 	sample_rate_t m_sampleRate = 0;
 	f_cnt_t m_latency = 0;
-	bool m_syncClock = false;
+	//! Atomic because disarmOnReset() (audio thread) clears it, before it publishes Idle, while a status reads it.
+	std::atomic<bool> m_syncClock{false};
 
 	// audio thread's own bookkeeping, published through the atomics below for the readings
 	float m_framesPerTick = 0.0f;
@@ -149,6 +163,9 @@ private:
 	std::atomic<std::uint64_t> m_recorded{0};
 	std::atomic<std::uint64_t> m_targetReading{0};
 	std::atomic<tick_t> m_startTick{-1};
+	//! Bumped by every arm() (control thread; never 0 once armed), and the serial a reset asked to drop (0: none).
+	std::atomic<std::uint32_t> m_armSerial{0};
+	std::atomic<std::uint32_t> m_resetDisarm{0};
 };
 
 } // namespace lmms
