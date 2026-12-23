@@ -111,6 +111,32 @@ bool publishGridCells(SessionScheduler& scheduler, int tracks, int scenes)
 	return true;
 }
 
+/*! Launches @a scene's row, then stops every column whose bit is set in
+ *  @a pendingMask with a stop scheduled two bars out - so those columns are
+ *  StopPending (still sounding, stop not yet fired) when the scene chain's
+ *  one-bar action time comes. The two-bar horizon comes from the LAUNCH's
+ *  stored quantisation: applyCommand() stops a slot with the quantisation
+ *  its press stored, so the press is what carries TwoBars here. */
+void launchRowWithStopPending(SessionScheduler& scheduler, int scene, int columns, int pendingMask)
+{
+	for (int track = 0; track < columns; ++track)
+	{
+		const bool pending = (pendingMask & (1 << track)) != 0;
+		const LaunchQuantisation quantisation = pending ? LaunchQuantisation::TwoBars : LaunchQuantisation::None;
+		QVERIFY(scheduler.requestLaunch(track, scene, LaunchMode::Trigger, quantisation));
+	}
+	QVERIFY(scheduler.requestSceneLaunch(scene, LaunchQuantisation::None));
+	runTo(scheduler, 0, 8);
+	for (int track = 0; track < columns; ++track)
+	{
+		if ((pendingMask & (1 << track)) != 0)
+		{
+			QVERIFY(scheduler.requestStop(track, scene, LaunchMode::Trigger, LaunchQuantisation::TwoBars));
+		}
+	}
+	runTo(scheduler, 12, 20);
+}
+
 } // namespace
 
 class SessionSceneFollowTest : public QObject
@@ -227,6 +253,76 @@ private slots:
 		QVERIFY(!scheduler.trackIsSessionActive(0));
 		QCOMPARE(scheduler.followFires(), std::uint64_t{1});
 		QCOMPARE(scheduler.completedLaunches(), std::uint64_t{1});
+	}
+
+	/*! A column whose stop is scheduled past the action time is still playing
+	 *  the row (trackIsSessionActive()'s contract), so a Next chain must move
+	 *  it with the rest instead of leaving the row split across two scenes. */
+	void aStopPendingColumnMovesWithTheRowOnNext()
+	{
+		SessionScheduler scheduler;
+		QVERIFY(publishGridCells(scheduler, 2, 2));
+		QVERIFY(scheduler.requestSceneFollowPlan(0, chainOf(FollowAction::Type::Next, 1.0)));
+		launchRowWithStopPending(scheduler, 0, 2, 0b10);
+		QCOMPARE(scheduler.slotPhase(1, 0), SlotPhase::StopPending);
+		runTo(scheduler, 24, kTicksPerBar + 8);
+		QCOMPARE(scheduler.sceneFollowFires(), std::uint64_t{1});
+		QCOMPARE(scheduler.slotPhase(0, 1), SlotPhase::Playing);
+		QCOMPARE(scheduler.slotPhase(1, 1), SlotPhase::Playing);
+		QCOMPARE(scheduler.slotPhase(1, 0), SlotPhase::Idle);
+		QCOMPARE(startLineTick(scheduler.lastStartLine()), kTicksPerBar);
+		QCOMPARE(startLineStarts(scheduler.lastStartLine()), 2u);
+		QCOMPARE(scheduler.activeScene(), 1);
+	}
+
+	/*! When EVERY column is stop-pending the row is still playing, so the
+	 *  chain must fire - not end unfired as if the row had been abandoned. */
+	void aRowOfOnlyStopPendingColumnsStillFiresItsChain()
+	{
+		SessionScheduler scheduler;
+		QVERIFY(publishGridCells(scheduler, 2, 2));
+		QVERIFY(scheduler.requestSceneFollowPlan(0, chainOf(FollowAction::Type::Next, 1.0)));
+		launchRowWithStopPending(scheduler, 0, 2, 0b11);
+		QCOMPARE(scheduler.slotPhase(0, 0), SlotPhase::StopPending);
+		QCOMPARE(scheduler.slotPhase(1, 0), SlotPhase::StopPending);
+		runTo(scheduler, 24, kTicksPerBar + 8);
+		QCOMPARE(scheduler.sceneFollowFires(), std::uint64_t{1});
+		QCOMPARE(scheduler.slotPhase(0, 1), SlotPhase::Playing);
+		QCOMPARE(scheduler.slotPhase(1, 1), SlotPhase::Playing);
+		QCOMPARE(scheduler.activeScene(), 1);
+	}
+
+	/*! A Stop chain stops a stop-pending column at the action time, not at
+	 *  the later tick its own scheduled stop carries. */
+	void aStopPendingColumnStopsWithTheRowOnStop()
+	{
+		SessionScheduler scheduler;
+		QVERIFY(scheduler.requestSceneFollowPlan(0, chainOf(FollowAction::Type::Stop, 1.0)));
+		launchRowWithStopPending(scheduler, 0, 2, 0b10);
+		QCOMPARE(scheduler.slotPhase(1, 0), SlotPhase::StopPending);
+		runTo(scheduler, 24, kTicksPerBar + 8);
+		QCOMPARE(scheduler.sceneFollowFires(), std::uint64_t{1});
+		QCOMPARE(scheduler.slotPhase(0, 0), SlotPhase::Idle);
+		QCOMPARE(scheduler.slotPhase(1, 0), SlotPhase::Idle);
+		QCOMPARE(scheduler.activeScene(), -1);
+	}
+
+	/*! A PlayAgain chain restarts a stop-pending column, which cancels its
+	 *  scheduled stop: it must still be playing past the tick that stop was
+	 *  due on, not stop there anyway. */
+	void aStopPendingColumnRestartsWithTheRowOnPlayAgain()
+	{
+		SessionScheduler scheduler;
+		QVERIFY(scheduler.requestSceneFollowPlan(0, chainOf(FollowAction::Type::PlayAgain, 1.0)));
+		launchRowWithStopPending(scheduler, 0, 2, 0b10);
+		QCOMPARE(scheduler.slotPhase(1, 0), SlotPhase::StopPending);
+		runTo(scheduler, 24, kTicksPerBar + 8);
+		QCOMPARE(scheduler.slotPhase(1, 0), SlotPhase::Playing);
+		// Past the two-bar tick the pending stop was scheduled for (384).
+		runTo(scheduler, kTicksPerBar + 12, 2 * kTicksPerBar + 8);
+		QCOMPARE(scheduler.slotPhase(0, 0), SlotPhase::Playing);
+		QCOMPARE(scheduler.slotPhase(1, 0), SlotPhase::Playing);
+		QVERIFY(scheduler.sceneFollowFires() >= std::uint64_t{1});
 	}
 
 	void theSceneOverridesTheClip()
