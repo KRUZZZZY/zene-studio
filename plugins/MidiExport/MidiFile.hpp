@@ -41,6 +41,19 @@ const int TICKSPERBEAT = 480;
 //! The largest chunk body an SMF chunk can record: the chunk length field is 32 bits.
 const uint64_t SmfMaxChunkBody = 0xFFFFFFFFu;
 
+//! The widest gap between two events of one track, in file ticks: a delta time is a
+//! variable-length quantity of at most FOUR bytes, so 0x0FFFFFFF is all it can spell. A wider
+//! gap has no encoding at all (a fifth byte is read as a status byte by every reader that obeys
+//! the format), so a track carrying one is refused rather than written. The same limit the
+//! conductor-track writer enforces: interchange::SmfMaxDeltaTicks.
+const uint64_t SmfMaxDeltaTicks = 0x0FFFFFFF;
+
+//! The widest absolute position one track may reach, in file ticks: the format's tick domain is
+//! 32 bits, so a position past this wraps (a LMMS tick is scaled by ten into it, which is why a
+//! position above 429,496,729 LMMS ticks is the first that cannot be recorded). Refused, never
+//! written wrapped - the same rule as interchange::SmfMaxFileTicks.
+const uint64_t SmfMaxFileTicks = 0xFFFFFFFFu;
+
 //! Does \a denominator have an exact exponent in a time-signature meta event?
 //!
 //! The event states a metre as `nn dd`, where `dd = log2(denominator)`, so only a nonzero
@@ -66,7 +79,11 @@ inline int writeVarLength(uint32_t val, vector<uint8_t> &out)
 	significant bit is 1, then more bytes follow. If it is zero, then the
 	byte in question is the last in the stream
 	*/
-	uint8_t groups[5];
+	// A value past the four-byte VLQ limit has no encoding in the format: refuse it
+	// before appending ANY byte, instead of emitting a fifth byte (which readers obeying
+	// the format take for a status byte, garbling every event after it). Returns 0.
+	if (val > SmfMaxDeltaTicks) { return 0; }
+	uint8_t groups[4];
 	int size = 0;
 	groups[size++] = val & 0x7F;
 	val = val >> 7;
@@ -126,7 +143,7 @@ class MIDIHeader
 
 struct Event
 {
-	uint32_t time;
+	uint64_t time;
 	uint32_t tempo;
 	string trackName;
 	enum {NOTE_ON, NOTE_OFF, TEMPO, TIME_SIG, PROG_CHANGE, TRACK_NAME} type;
@@ -147,7 +164,7 @@ struct Event
 		{
 			case NOTE_ON:
 			{
-				writeVarLength(time, out);
+				writeVarLength(uint32_t(time), out);
 				out.push_back(uint8_t(0x9 << 4 | channel));
 				out.push_back(pitch);
 				out.push_back(volume);
@@ -155,7 +172,7 @@ struct Event
 			}
 			case NOTE_OFF:
 			{
-				writeVarLength(time, out);
+				writeVarLength(uint32_t(time), out);
 				out.push_back(uint8_t(0x8 << 4 | channel));
 				out.push_back(pitch);
 				out.push_back(volume);
@@ -163,7 +180,7 @@ struct Event
 			}
 			case TEMPO:
 			{
-				writeVarLength(time, out);
+				writeVarLength(uint32_t(time), out);
 				out.push_back(0xFF);
 				out.push_back(0x51);
 				out.push_back(0x03);
@@ -177,7 +194,7 @@ struct Event
 			}
 			case TIME_SIG:
 			{
-				writeVarLength(time, out);
+				writeVarLength(uint32_t(time), out);
 				out.push_back(0xFF);
 				out.push_back(0x58);
 				out.push_back(0x04);
@@ -193,14 +210,14 @@ struct Event
 			}
 			case PROG_CHANGE:
 			{
-				writeVarLength(time, out);
+				writeVarLength(uint32_t(time), out);
 				out.push_back(uint8_t(0xC << 4 | channel));
 				out.push_back(programNumber);
 				break;
 			}
 			case TRACK_NAME:
 			{
-				writeVarLength(time, out);
+				writeVarLength(uint32_t(time), out);
 				out.push_back(0xFF);
 				out.push_back(0x03);
 				writeVarLength(uint32_t(trackName.size()), out);
@@ -262,8 +279,10 @@ class MIDITrack
 		addEvent(event);
 	}
 
-	//! A note at exact file ticks (480 per quarter note); no floating-point rounding.
-	inline void addNoteTicks(uint8_t pitch, uint8_t volume, uint32_t startTick, uint32_t endTick)
+	//! A note at exact file ticks (480 per quarter note); no floating-point rounding. The ticks
+	//! are 64-bit so the caller can hand over the position it computed: a position the format
+	//! cannot record is refused by writeToBuffer(), never wrapped into another one.
+	inline void addNoteTicks(uint8_t pitch, uint8_t volume, uint64_t startTick, uint64_t endTick)
 	{
 		// As in addNote(): an empty or reversed range is omitted, never note-off first.
 		if (endTick <= startTick) { return; }
@@ -276,7 +295,7 @@ class MIDITrack
 		addEvent(event);
 	}
 
-	inline void addTimeSignature(uint8_t numerator, uint8_t denominator, uint32_t time)
+	inline void addTimeSignature(uint8_t numerator, uint8_t denominator, uint64_t time)
 	{
 		Event event;
 		event.type = Event::TIME_SIG; event.time = time;
@@ -284,21 +303,21 @@ class MIDITrack
 		addEvent(event);
 	}
 
-	inline void addName(const string &name, uint32_t time)
+	inline void addName(const string &name, uint64_t time)
 	{
 		Event event; event.channel = channel;
 		event.type = Event::TRACK_NAME; event.time=time; event.trackName = name;
 		addEvent(event);
 	}
 
-	inline void addProgramChange(uint8_t prog, uint32_t time)
+	inline void addProgramChange(uint8_t prog, uint64_t time)
 	{
 		Event event; event.channel = channel;
 		event.type = Event::PROG_CHANGE; event.time=time; event.programNumber = prog;
 		addEvent(event);
 	}
 
-	inline void addTempo(uint32_t tempo, uint32_t time)
+	inline void addTempo(uint32_t tempo, uint64_t time)
 	{
 		Event event;
 		event.channel = channel;
@@ -310,12 +329,26 @@ class MIDITrack
 		addEvent(event);
 	}
 
-	//! Appends the events to out as delta-timed MIDI events, sorted by time (no end-of-track event).
-	inline void writeEventsToBuffer(vector<uint8_t> &out) const
+	//! Appends the events to out as delta-timed MIDI events, sorted by time (no end-of-track
+	//! event). False - with nothing appended - when a position or a gap is outside what the
+	//! format can record: an absolute tick past 0xFFFFFFFF, or a delta past 0x0FFFFFFF (the
+	//! five-byte quantity the format has no encoding for). The walk is 64-bit throughout, so a
+	//! position is never narrowed before it has been checked. Validation runs before any byte
+	//! is appended, so a refused track leaves out exactly as it was.
+	inline bool writeEventsToBuffer(vector<uint8_t> &out) const
 	{
 		vector<Event> _events = events;
 		std::sort(_events.begin(), _events.end());
-		uint32_t time_last = 0;
+		uint64_t time_last = 0;
+		for (const Event &e : _events)
+		{
+			if (e.time > SmfMaxFileTicks) { return false; }
+			const uint64_t gap = e.time - time_last;
+			if (gap > SmfMaxDeltaTicks) { return false; }
+			if (e.type == Event::TRACK_NAME && e.trackName.size() > SmfMaxDeltaTicks) { return false; }
+			time_last = e.time;
+		}
+		time_last = 0;
 		for (const Event &e : _events)
 		{
 			Event delta = e;
@@ -323,16 +356,19 @@ class MIDITrack
 			time_last = e.time;
 			delta.writeToBuffer(out);
 		}
+		return true;
 	}
 
 	//! Appends one complete MTrk chunk: the events, then the end-of-track meta event.
 	//! Every event is written, however many there are; the chunk length is the real length.
 	//! A body larger than maxBody (the 32-bit SMF limit in production) cannot be recorded, so
 	//! nothing is appended and false is returned: a wrapped length would misparse for every reader.
+	//! The same answer covers an event the format's tick domain cannot hold (see
+	//! writeEventsToBuffer), so a caller never learns of a refused track from a written file.
 	inline bool writeToBuffer(vector<uint8_t> &out, uint64_t maxBody = SmfMaxChunkBody) const
 	{
 		vector<uint8_t> body;
-		writeEventsToBuffer(body);
+		if (!writeEventsToBuffer(body)) { return false; }
 		// end of track
 		body.push_back(0x00);
 		body.push_back(0xFF);
