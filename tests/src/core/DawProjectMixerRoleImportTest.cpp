@@ -30,8 +30,12 @@
 
 #include <QtTest>
 
+#include <cstdio>
+#include <cstdlib>
 #include <QString>
 
+#include "AudioDevice.h"
+#include "AudioEngine.h"
 #include "ControlRegistry.h"
 #include "DawProjectInterchange.h"
 #include "Engine.h"
@@ -49,7 +53,26 @@ private slots:
 	void initTestCase()
 	{
 		Engine::init(true);
+		QVERIFY(std::atexit([] {
+			if (Engine::audioEngine() || Engine::getSong())
+			{
+				std::fputs("Engine still alive at test process exit\n", stderr);
+				std::fflush(stderr);
+				std::_Exit(EXIT_FAILURE);
+			}
+		}) == 0);
 		ControlRegistry::setReady(true);
+		// This fixture edits channel flags directly; keep the render thread out.
+		Engine::stopAudioEngine();
+		QVERIFY2(!Engine::audioEngine()->audioDev()->isRunning(),
+			"the mixer role fixture must not race a rendering device");
+	}
+
+	void cleanupTestCase()
+	{
+		ControlRegistry::setReady(false);
+		Engine::destroy();
+		QVERIFY(Engine::audioEngine() == nullptr);
 	}
 
 	//! Export a master, a regular strip and a bus, wipe the mixer, import: the
