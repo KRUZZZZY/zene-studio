@@ -1535,6 +1535,10 @@ src/core/ControlPathRulesTest.cpp
 	src/core/AafImportTest.cpp
 	# The AAF builder refuses placement arithmetic that overflows int64 (cluster new-p15-241)
 	src/core/AafImportOverflowTest.cpp
+	# cluster new-p10-479: the reader's rational conversion against a malformed (zero-denominator)
+	# automation rational - LibAAF maps it to 0, so the model point is finite. A separate executable
+	# so AafImportTest.cpp stays inside the new-file cap.
+	src/core/AafImportRationalTest.cpp
 	# 0.5.0 F5 (ED-054): the video track; the FFmpeg cases skip without the library
 	src/core/VideoTrackTest.cpp
 	# 0.5.0 L04 (Q050-180.1, Q050-139 folded in): several positioned video clips on the one video track - ids,
