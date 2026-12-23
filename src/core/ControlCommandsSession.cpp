@@ -300,18 +300,18 @@ void registerSessionGetState(ControlRegistry& registry)
 		result.insert(QStringLiteral("slots"), cells);
 		result.insert(QStringLiteral("scenes"), sceneStates(*model));
 		result.insert(QStringLiteral("launch"), launchState(*song, song->sessionScheduler()));
-		// R5.3: every column that is not idle - its phase and the scene it is on, the
-		// engine's published reading (up to one audio period old).
+		// R5.3: every non-idle column's published reading (up to one audio period old): the clip
+		// sounding on it, and `queued_scene` when a launch waits behind that clip (new-p8-220).
 		QJsonArray columns;
 		for (int track = 0; track < SessionScheduler::PublishedColumns; ++track)
 		{
 			const SessionScheduler::ColumnState column = song->sessionScheduler().columnState(track);
 			if (column.phase == SlotPhase::Idle) { continue; }
-			columns.append(QJsonObject{{QStringLiteral("track"), track},
-				{QStringLiteral("scene"), column.scene},
+			QJsonObject entry{{QStringLiteral("track"), track}, {QStringLiteral("scene"), column.scene},
 				{QStringLiteral("phase"), column.phase == SlotPhase::Playing ? QStringLiteral("playing")
-					: column.phase == SlotPhase::LaunchPending ? QStringLiteral("launching")
-					: QStringLiteral("stopping")}});
+					: column.phase == SlotPhase::LaunchPending ? QStringLiteral("launching") : QStringLiteral("stopping")}};
+			if (column.queuedScene >= 0) { entry.insert(QStringLiteral("queued_scene"), column.queuedScene); }
+			columns.append(entry);
 		}
 		result.insert(QStringLiteral("columns"), columns);
 		result.insert(QStringLiteral("subscenes"), subSceneStates(*model));  // 0.5.0 WF-064
