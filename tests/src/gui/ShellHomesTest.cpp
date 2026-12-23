@@ -33,6 +33,7 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QDir>
 #include <QFile>
 #include <QFontMetrics>
 #include <QImage>
@@ -42,9 +43,11 @@
 #include <QMdiArea>
 #include <QMenu>
 #include <QPointer>
+#include <QSignalSpy>
 #include <QSpacerItem>
 #include <QTabBar>
 #include <QTemporaryDir>
+#include <QToolButton>
 #include <QtTest>
 
 #include "ConfigManager.h"
@@ -58,6 +61,7 @@
 #include "ShellOverflow.h"
 #include "ShellRegionTabs.h"
 #include "ShellToolsMenu.h"
+#include "Song.h"
 #include "SubWindow.h"
 #include "ToolWindowMemory.h"
 
@@ -712,6 +716,55 @@ private slots:
 		QVERIFY(content->findChild<QObject*>(QStringLiteral("zeneToolGeometry"), Qt::FindDirectChildrenOnly) == nullptr);
 		QVERIFY(toolwindows::remembered().isEmpty());
 		SubWindow::setFloatOutsideWorkspace(before);
+	}
+
+	//! new-p9-421: the header's Record button follows a recording switch that happens while playback
+	//! stays on. Song::record() (the song editor's Record action, SongEditorWindow::record) sets the
+	//! recording flag and latches it for the next Play without emitting playbackStateChanged, so a
+	//! header synced only on that signal kept its old unchecked state for the rest of the run.
+	void theRecordButtonFollowsRecordingWhilePlaying()
+	{
+		World world;
+		Song* song = Engine::getSong();
+		QVERIFY(song != nullptr);
+		auto* record = world.shell.findChild<QToolButton*>(QStringLiteral("header_record"));
+		auto* play = world.shell.findChild<QToolButton*>(QStringLiteral("header_play"));
+		QVERIFY(record != nullptr && play != nullptr);
+
+		song->stop();
+		song->playSong();
+		QVERIFY(song->isPlaying());
+		QVERIFY(!song->isRecording());
+		QVERIFY(play->isChecked());
+		QVERIFY(!record->isChecked());
+
+		QSignalSpy playbackSpy(song, &Song::playbackStateChanged);
+		song->record();
+		QCOMPARE(playbackSpy.count(), 0);  // playback itself did not change
+		QVERIFY(song->isRecording());
+		QVERIFY(record->isChecked());  // the regression: stale without a recording notification
+
+		// Evidence capture (new-p9-421): with QWEN_CAPTURE_DIR set, render the shell in exactly
+		// this state - playing, recording switched on mid-run, Record checked. window.screenshot
+		// needs a MainWindow this manual shell lacks, so its failure falls back to the shell's
+		// own grab(), the mechanism recorded in the log (the socket has no widget-click verb).
+		const QString captureDir = qEnvironmentVariable("QWEN_CAPTURE_DIR");
+		if (!captureDir.isEmpty())
+		{
+			QVERIFY(QDir().mkpath(captureDir));
+			const QString path = captureDir + QStringLiteral("/record-button-recording.png");
+			QCoreApplication::processEvents();
+			const ControlResult taken = ControlRegistry::instance()->invoke(QStringLiteral("window.screenshot"),
+				{{QStringLiteral("path"), path}, {QStringLiteral("window"), QStringLiteral("main")}});
+			const bool saved = taken.ok || world.shell.grab().save(path, "PNG");
+			qInfo().noquote() << "captured" << path << "window.screenshot ok:" << taken.ok;
+			QVERIFY2(saved, qPrintable(path));
+		}
+
+		song->stop();
+		QVERIFY(!song->isPlaying());
+		QVERIFY(!play->isChecked());
+		QVERIFY(!record->isChecked());
 	}
 
 private:

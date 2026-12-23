@@ -1116,6 +1116,10 @@ signals:
 	//! Q050-484: that export's render thread has finished (the main thread).
 	void exportFinished();
 	void playbackStateChanged();
+	//! The recording flag changed (new-p9-421): Song::record() switches it on while playback
+	//! stays active and does not emit playbackStateChanged, so listeners that show the record
+	//! state (the shell header's Record button) need their own notification.
+	void recordingStateChanged();
 	void playbackPositionJumped();
 	void lengthChanged( int bars );
 	void tempoChanged( lmms::bpm_t newBPM );
