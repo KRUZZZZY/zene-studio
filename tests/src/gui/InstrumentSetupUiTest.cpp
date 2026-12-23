@@ -665,6 +665,82 @@ private slots:
 		ShellSelection::instance()->setTrack(nullptr);
 	}
 
+	//! new-p9-218: a row made stale by another client's removal must act on the layer it shows, not on
+	//! whatever layer its old numeric position names now. Three layers A, B, C: remove A through the
+	//! registry (the other client) and click B's still-displayed Mute row before the panel refreshes -
+	//! B (now layer-1) is muted, C (now layer-2, B's old position) is not. Then clicking the removed
+	//! layer's own stale row touches nothing, and a stale Remove removes its own layer after a shift.
+	//! No event loop runs between each external removal and its click, so the panel's 500 ms refresh
+	//! timer cannot fire in between; rowCount() staying at the old count is that precondition checked.
+	void layerRackRowActsOnItsOwnLayerAfterAnExternalRemoval()
+	{
+		const QString device = builtinDevice(QStringLiteral("tripleoscillator"));
+		QVERIFY2(!device.isEmpty(), "this build lists no tripleoscillator module");
+		const QString track = revtest::addTrack();
+		QVERIFY(run(QStringLiteral("plugin.load"), {{QStringLiteral("target"), track}, {QStringLiteral("device"), device}}).ok);
+		LayerRackPanel panel(track);
+		QVERIFY(panel.addLayer(device).ok);
+		QVERIFY(panel.addLayer(device).ok);
+		QVERIFY(panel.addLayer(device).ok);
+		QCOMPARE(panel.rowCount(), 4);  // layer-0 plus A, B and C
+		InstrumentLayers& layers = trackOf(track)->layers();
+		QCOMPARE(layers.layerCount(), 3);
+		InstrumentTrack* layerB = layers.layer(2);
+		InstrumentTrack* layerC = layers.layer(3);
+		QVERIFY(layerB != nullptr && layerC != nullptr && layerB != layerC);
+		panel.levelBox(2)->setValue(50.0);
+		emit panel.levelBox(2)->editingFinished();
+		panel.levelBox(3)->setValue(25.0);
+		emit panel.levelBox(3)->editingFinished();
+		QCOMPARE(layers.mix(2).level, 0.5f);
+		QCOMPARE(layers.mix(3).level, 0.25f);
+
+		// Another client removes A (layer-1); B and C shift down but the panel still shows the old rows.
+		const QPointer<QToolButton> staleMuteB(panel.muteButton(2));
+		QVERIFY(!staleMuteB.isNull());
+		QVERIFY(run(QStringLiteral("rack.layer_remove"), {{QStringLiteral("target"), track},
+			{QStringLiteral("layer"), QStringLiteral("layer-1")}}).ok);
+		QCOMPARE(layers.layer(1), layerB);
+		QCOMPARE(layers.layer(2), layerC);
+		QCOMPARE(panel.rowCount(), 4);
+		QTest::mouseClick(staleMuteB.data(), Qt::LeftButton);
+		QVERIFY2(layers.mix(1).muted, "B's own stale Mute row did not mute B");
+		QVERIFY2(!layers.mix(2).muted, "B's stale Mute row muted C, which took B's old position");
+		QCOMPARE(layers.mix(1).level, 0.5f);
+		QCOMPARE(layers.mix(2).level, 0.25f);
+		panel.resize(760, 260);
+		panel.show();
+		QCoreApplication::processEvents();
+		captureInteraction(&panel, QStringLiteral("new-p9-218-layer-rack-stale-row.png"));
+		saveRackShotIfAsked(&panel);
+
+		// The removed layer's own stale row: clicking B's row after B itself was removed touches nothing.
+		QCOMPARE(panel.rowCount(), 3);
+		const QPointer<QToolButton> staleMuteRemovedB(panel.muteButton(1));
+		QVERIFY(!staleMuteRemovedB.isNull());
+		QVERIFY(run(QStringLiteral("rack.layer_remove"), {{QStringLiteral("target"), track},
+			{QStringLiteral("layer"), QStringLiteral("layer-1")}}).ok);
+		QCOMPARE(layers.layer(1), layerC);
+		QCOMPARE(panel.rowCount(), 3);
+		QTest::mouseClick(staleMuteRemovedB.data(), Qt::LeftButton);
+		QCOMPARE(layers.layerCount(), 1);
+		QVERIFY2(!layers.mix(1).muted, "the removed layer's stale row muted the layer that took its place");
+
+		// A stale Remove after a shift removes its own layer (D, captured at layer-2, shifted to layer-1).
+		QVERIFY(panel.addLayer(device).ok);
+		InstrumentTrack* layerD = layers.layer(2);
+		QVERIFY(layerD != nullptr && layerD != layerC);
+		const QPointer<QToolButton> staleRemoveD(panel.removeButton(2));
+		QVERIFY(!staleRemoveD.isNull());
+		QVERIFY(run(QStringLiteral("rack.layer_remove"), {{QStringLiteral("target"), track},
+			{QStringLiteral("layer"), QStringLiteral("layer-1")}}).ok);
+		QCOMPARE(layers.layer(1), layerD);
+		QCOMPARE(panel.rowCount(), 3);
+		QTest::mouseClick(staleRemoveD.data(), Qt::LeftButton);
+		QCOMPARE(layers.layerCount(), 0);
+		ShellSelection::instance()->setTrack(nullptr);
+	}
+
 	//! cluster new-p15-96: the layer's instrument window lets go of the instrument while the instrument - and the
 	//! handles it owns - are still valid. The window is deleted from the instrument's own aboutToBeDestroyed,
 	//! which InstrumentTrack::destroyInstrument() emits BEFORE it deletes the instrument (the signal the
