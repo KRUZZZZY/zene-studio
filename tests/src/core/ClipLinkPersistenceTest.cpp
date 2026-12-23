@@ -467,6 +467,116 @@ private slots:
 		QCOMPARE(clipLinkId(scene.b), scene.group);
 	}
 
+	// Cluster 2760: a sync that writes nothing takes no journal checkpoint, so
+	// its inverse must still be a command that can be replayed successfully
+	// (the no-op sync itself), not control.undo with no step behind it.
+	void aReplayedNoOpSyncInverseSucceeds()
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+		const LinkScene scene = linkedScene(QStringLiteral("inverse no-op sync"), false);
+		QVERIFY2(scene.error.isEmpty(), qPrintable(scene.error));
+		QVERIFY(noteAdded(scene.a, 60, 0));
+		QCOMPARE(noteCount(scene.b), 1);
+
+		const ControlResult synced = clipOp(QStringLiteral("clip.link_sync"), scene.a);
+		QVERIFY2(synced.ok, qPrintable(synced.errorMessage));
+		QCOMPARE(synced.result.value(QStringLiteral("written_count")).toInt(), 0);
+
+		const ControlResult replayed = replayInverse(registry);
+		QVERIFY2(replayed.ok, qPrintable(replayed.errorMessage));
+		QCOMPARE(clipLinkId(scene.a), scene.group);
+		QCOMPARE(clipLinkId(scene.b), scene.group);
+		QCOMPARE(noteCount(scene.a), 1);
+		QCOMPARE(noteCount(scene.b), 1);
+		QCOMPARE(noteKeyAt(scene.a, 0), 60);
+		QCOMPARE(noteKeyAt(scene.b, 0), 60);
+	}
+
+	// Cluster 2760: a create with several newcomers adopts into all of them;
+	// replaying its recorded inverse must restore every newcomer's own notes
+	// and unlink the whole new group, not only the anchor.
+	void aReplayedMultiNewcomerLinkCreateInverseRestoresAllNotes()
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+		const QString a = addMidiClip(QStringLiteral("inverse multi A"));
+		const QString b = addMidiClip(QStringLiteral("inverse multi B"));
+		const QString c = addMidiClip(QStringLiteral("inverse multi C"));
+		QVERIFY(noteAdded(a, 60, 0));
+		QVERIFY(noteAdded(b, 62, 0));
+		QVERIFY(noteAdded(c, 64, 0));
+
+		const ControlResult linked = linkClips(a, QJsonArray{b, c});
+		QVERIFY2(linked.ok, qPrintable(linked.errorMessage));
+		QCOMPARE(noteKeyAt(b, 0), 60);
+		QCOMPARE(noteKeyAt(c, 0), 60);
+
+		const ControlResult replayed = replayInverse(registry);
+		QVERIFY2(replayed.ok, qPrintable(replayed.errorMessage));
+		QCOMPARE(clipLinkId(a), 0);
+		QCOMPARE(clipLinkId(b), 0);
+		QCOMPARE(clipLinkId(c), 0);
+		QCOMPARE(noteKeyAt(a, 0), 60);
+		QCOMPARE(noteKeyAt(b, 0), 62);
+		QCOMPARE(noteKeyAt(c, 0), 64);
+	}
+
+	// Cluster 2760: joining an anchor already in a group adopts into the
+	// newcomer only; replaying that create's inverse must restore the newcomer
+	// and leave the pre-existing group membership intact.
+	void aReplayedExistingGroupLinkCreateInverseKeepsTheGroup()
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+		const QString a = addMidiClip(QStringLiteral("inverse kept A"));
+		const QString b = addMidiClip(QStringLiteral("inverse kept B"));
+		const QString d = addMidiClip(QStringLiteral("inverse kept D"));
+		QVERIFY(noteAdded(a, 60, 0));
+		QVERIFY(noteAdded(b, 62, 0));
+		QVERIFY(noteAdded(d, 66, 0));
+		const ControlResult first = linkClips(a, QJsonArray{b});
+		QVERIFY2(first.ok, qPrintable(first.errorMessage));
+		const int group = first.result.value(QStringLiteral("group")).toInt();
+		QVERIFY(group > 0);
+
+		const ControlResult second = linkClips(a, QJsonArray{d});
+		QVERIFY2(second.ok, qPrintable(second.errorMessage));
+		QCOMPARE(noteKeyAt(d, 0), 60);
+
+		const ControlResult replayed = replayInverse(registry);
+		QVERIFY2(replayed.ok, qPrintable(replayed.errorMessage));
+		QCOMPARE(clipLinkId(a), group);
+		QCOMPARE(clipLinkId(b), group);
+		QCOMPARE(clipLinkId(d), 0);
+		QCOMPARE(noteKeyAt(d, 0), 66);
+	}
+
+	// Cluster 2760: a sync that only repairs a diverged name still takes a
+	// presentation checkpoint; its recorded inverse must restore that name.
+	void aReplayedPresentationOnlySyncInverseRestoresTheName()
+	{
+		ControlRegistry* registry = ControlRegistry::instance();
+		const LinkScene scene = linkedScene(QStringLiteral("inverse name"), false);
+		QVERIFY2(scene.error.isEmpty(), qPrintable(scene.error));
+		control::ClipRef ref;
+		ControlResult resolveError;
+		MidiClip* clipB = control::resolveMidiClip(scene.b, &ref, &resolveError);
+		QVERIFY2(clipB != nullptr, qPrintable(resolveError.errorMessage));
+		{
+			const ClipLinks::MirroringSuspension suspension;
+			clipB->setName(QStringLiteral("diverged name"));
+		}
+		QVERIFY(clipB->name() == QStringLiteral("diverged name"));
+
+		const ControlResult synced = clipOp(QStringLiteral("clip.link_sync"), scene.a);
+		QVERIFY2(synced.ok, qPrintable(synced.errorMessage));
+		QCOMPARE(clipB->name(), QStringLiteral("inverse name A"));
+
+		const ControlResult replayed = replayInverse(registry);
+		QVERIFY2(replayed.ok, qPrintable(replayed.errorMessage));
+		QCOMPARE(clipB->name(), QStringLiteral("diverged name"));
+		QCOMPARE(clipLinkId(scene.a), scene.group);
+		QCOMPARE(clipLinkId(scene.b), scene.group);
+	}
+
 private:
 	QTemporaryDir m_dir;
 	QString m_project;
