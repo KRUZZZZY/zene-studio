@@ -42,6 +42,15 @@
 
 using namespace lmms;
 
+//! The song's track order, by stable id. The arrangement's ORDER is not a
+//! serialized property of any track, so it is read off the container itself.
+static QStringList trackOrder()
+{
+	QStringList ids;
+	for (const Track* track : Engine::getSong()->tracks()) { ids << control::trackIdOf(track); }
+	return ids;
+}
+
 //! The track's own mute flag, as track.get_state reports it.
 static bool muted(const QString& track)
 {
@@ -207,6 +216,15 @@ private slots:
 	//! a checked dispatch turned the success into a Refused. clip.add declares the
 	//! same field nullable; clip.delete has to say the same.
 	void clipDeleteDeclaresItsNoteCountNullable();
+
+	/*! cluster new-p14-67: the removal inverse re-creates the track at the INDEX
+	 *  it was removed from. The capture/restore primitive appends
+	 *  (control::restoreTrackFromXml -> Track::create -> the container's addTrack),
+	 *  so an inverse that only recreated the track would put it AFTER the tracks
+	 *  that followed it: removing B from A, B, C and undoing would leave A, C, B,
+	 *  and the arrangement's order would change under a remove/undo cycle.
+	 */
+	void theRemovedTrackComesBackAtItsIndex();
 };
 
 #include "ControlEditCommandsTestParts1.h"
