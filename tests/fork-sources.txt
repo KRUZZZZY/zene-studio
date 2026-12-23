@@ -4938,3 +4938,7 @@ tests/src/core/MidiClipStepUndoTest.cpp
 tests/src/gui/PatternEditorStepUndoTest.cpp
 include/UndoStepScope.h
 docs/qwen-fixes-2026-10/cluster-new-p14-175-port.md
+# cluster new-p12-211: companion handshake-pump regressions (partial, large, abandoned frames) for RemotePluginAudioPortsTest.
+tests/src/core/RemotePluginHandshakePumpTestParts.h
+# cluster new-p12-211: fix and verification report for the handshake pump port.
+docs/qwen-fixes-2026-10/cluster-new-p12-211-port.md

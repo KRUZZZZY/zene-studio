@@ -447,6 +447,45 @@ bool RemotePluginBase::readExactlyWithin(void * _buf, int _len, std::chrono::mil
 	return true;
 }
 
+bool RemotePluginBase::readArgumentWithin(std::string & _out, std::size_t _len, std::chrono::milliseconds _progress,
+	std::chrono::steady_clock::time_point _total)
+{
+	// The argument is read in chunks through the preallocated frame scratch and appended only once a chunk has
+	// arrived: a length the peer cannot back with data costs one chunk read, not the whole claim, and a claimed
+	// length whose payload never comes allocates nothing. Each chunk must arrive within _progress. The scratch
+	// buffer is only ever used by the thread that holds the communication lock (see the bounded receive).
+	constexpr std::size_t ChunkBytes = 64 * 1024;
+	_out.clear();
+	std::size_t got = 0;
+	while (got < _len)
+	{
+		const auto chunk = std::min(_len - got, std::min(m_frameScratch.size(), ChunkBytes));
+		if (!readExactlyWithin(m_frameScratch.data(), static_cast<int>(chunk), _progress, _total))
+		{
+			_out.clear();
+			return false;
+		}
+		_out.append(m_frameScratch.data(), chunk);
+		got += chunk;
+	}
+	return true;
+}
+
+void RemotePluginBase::shutDownConnection()
+{
+	// A peer that is blocked in write() waits for room in a socket this side will never read again. Ending the
+	// connection makes that write fail, so it cannot wait for a read that will not come (cluster new-p12-211).
+	if (m_socket < 0) { return; }
+	::shutdown(m_socket, SHUT_RDWR);
+}
+
+RemotePluginBase::ReceiveResult RemotePluginBase::abandonStartedFrame()
+{
+	invalidate();
+	shutDownConnection();
+	return ReceiveResult::Lost;
+}
+
 RemotePluginBase::ReceiveResult RemotePluginBase::receiveStartedFrame(std::chrono::steady_clock::time_point _deadline,
 	std::chrono::milliseconds _progress, message & _out)
 {
@@ -458,8 +497,7 @@ RemotePluginBase::ReceiveResult RemotePluginBase::receiveStartedFrame(std::chron
 	if (!readExactlyWithin(&id, sizeof id, _progress, total) || !readExactlyWithin(&count, sizeof count, _progress, total)
 		|| count < 0 || count > MaxRemoteMessageArguments)
 	{
-		invalidate();
-		return ReceiveResult::Lost;
+		return abandonStartedFrame();
 	}
 	_out.id = id;
 	std::size_t consumed = 2 * sizeof(std::int32_t);
@@ -469,24 +507,21 @@ RemotePluginBase::ReceiveResult RemotePluginBase::receiveStartedFrame(std::chron
 		std::int32_t length = 0;
 		if (!readExactlyWithin(&length, sizeof length, _progress, total) || length < 0)
 		{
-			invalidate();
-			return ReceiveResult::Lost;
+			return abandonStartedFrame();
 		}
-		// The whole frame must fit in the peek window (see peekNextMessage()), so an argument that cannot fit
-		// in what is left is malformed. Refuse it before its length is turned into an allocation.
+		// The argument is streamed in as it arrives, so a large message is read rather than refused; what a peer
+		// must not do is claim more than a frame can hold, which would be an allocation the bytes never back.
 		const auto argSize = static_cast<std::size_t>(length);
-		if (consumed > PeekWindowBytes || lengthBytes > PeekWindowBytes - consumed
-			|| argSize > PeekWindowBytes - consumed - lengthBytes)
+		if (consumed > MaxStartedFrameBytes || lengthBytes > MaxStartedFrameBytes - consumed
+			|| argSize > MaxStartedFrameBytes - consumed - lengthBytes)
 		{
-			invalidate();
-			return ReceiveResult::Lost;
+			return abandonStartedFrame();
 		}
 		consumed += lengthBytes + argSize;
-		std::string arg(argSize, '\0');
-		if (length > 0 && !readExactlyWithin(arg.data(), length, _progress, total))
+		std::string arg;
+		if (!readArgumentWithin(arg, argSize, _progress, total))
 		{
-			invalidate();
-			return ReceiveResult::Lost;
+			return abandonStartedFrame();
 		}
 		_out.data.push_back(std::move(arg));
 	}
@@ -542,6 +577,10 @@ RemotePluginBase::ReceiveResult RemotePluginBase::receiveWithin(std::chrono::ste
 		case Framing::Complete:
 			_out = receiveMessage();
 			return _out.id == IdUndefined ? ReceiveResult::Lost : ReceiveResult::Got;
+		case Framing::Oversized:
+			// Larger than the peek window, so the look cannot size it - but it has started, and this receive is on
+			// the main thread, which may stream it (receiveStartedFrame()). A large message is not refused here.
+			return receiveStartedFrame(_deadline, _progress, _out);
 		case Framing::Incomplete:
 			if (waitForMessageReadable(0))
 			{
@@ -664,6 +703,7 @@ RemotePluginBase::ReceiveResult RemotePluginBase::receiveFrameBefore(
 		if (isInvalid()) { return ReceiveResult::Lost; }
 		switch (peekNextMessage())
 		{
+		case Framing::Oversized: // cannot be read whole into the bounded frame buffer: this receive gives up
 		case Framing::Unusable:
 			invalidate();
 			return ReceiveResult::Lost;
@@ -689,6 +729,40 @@ RemotePluginBase::ReceiveResult RemotePluginBase::receiveFrameBefore(
 	}
 #endif
 }
+
+#ifndef SYNC_WITH_SHM_FIFO
+RemotePluginBase::ReceiveResult RemotePluginBase::receiveStartedFrameIfAny(message & _out)
+{
+	if (isInvalid()) { return ReceiveResult::Lost; }
+	switch (peekNextMessage())
+	{
+	case Framing::Unusable:
+		invalidate();
+		return ReceiveResult::Lost;
+	case Framing::Complete:
+		// Every byte is already here, so this read does not wait.
+		_out = receiveMessage();
+		return _out.id == IdUndefined ? ReceiveResult::Lost : ReceiveResult::Got;
+	case Framing::Oversized: // larger than the peek window, and started: streamed below, exactly as Incomplete is
+	case Framing::Incomplete:
+		// Bytes are on the socket but the frame is not complete: its writer may be blocked in write() until the
+		// host reads them, so the frame is finished here, with the started-frame bound and validation the main
+		// thread's waits use. A frame larger than the peek window has started too, and is streamed rather than
+		// refused. With no byte at all there is nothing to finish, and nothing is waited for.
+		if (!waitForMessageReadable(0)) { return ReceiveResult::Timeout; }
+		return receiveStartedFrame(std::chrono::steady_clock::now() + StartedFrameTimeout,
+			StartedFrameTimeout, _out);
+	}
+	return ReceiveResult::Timeout;
+}
+#else
+RemotePluginBase::ReceiveResult RemotePluginBase::receiveStartedFrameIfAny(message & _out)
+{
+	// Every FIFO message is written whole, so the next token is a complete message: this is the non-blocking
+	// receive the pump has always used on that transport.
+	return receiveFrameBefore(std::chrono::steady_clock::now(), _out);
+}
+#endif
 #endif // BUILD_REMOTE_PLUGIN_CLIENT
 
 RemotePluginBase::message RemotePluginBase::waitForMessage(
