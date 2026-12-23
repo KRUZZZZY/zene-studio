@@ -33,6 +33,7 @@
 #include <QDir>
 #include <QJsonObject>
 #include <QLabel>
+#include <QList>
 #include <QListWidget>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -87,6 +88,15 @@ int firstRowNamingAStep(const QListWidget& list)
 		if (list.item(i)->data(Qt::UserRole).toLongLong() != 0) { return i; }
 	}
 	return -1;
+}
+
+//! A completed edit whose record names @a step: the seam an asynchronous job (render.queue_bounce) uses to
+//! record the journal step it left after it answered. The step is the caller's, so a test can name a serial
+//! the journal's own counter only reaches after that many steps.
+void recordCompletedStep(quint64 step)
+{
+	ControlRegistry::instance()->recordCompletedEdit(QStringLiteral("freeze.tracks"), QJsonObject{},
+		QJsonObject{{QStringLiteral("frozen"), false}}, QJsonObject{}, step);
 }
 
 //! The product's own window.screenshot of the panel now up (window=active, served by ControlCommandsShell);
@@ -498,6 +508,95 @@ private slots:
 		QCOMPARE(static_cast<int>(Engine::getSong()->tracks().size()), tracksBefore + 1); // the track stays
 		QCOMPARE(journal->undoDepth(), depthBefore + 1);
 		script->setMemoryBudget(budgetBefore);
+	}
+
+	//! new-p15-224: a row names the journal step its record describes, and a serial is a 64-bit counter
+	//! while a JSON number is a double - exact only below 2^53. Read through the number, a high serial is
+	//! rounded (and a value past qlonglong's maximum is not a conversion at all), so a row could name a
+	//! different step than its record. The record carries the serial as exact decimal text and the row
+	//! parses THAT as an unsigned integer: the step the row names is the step the record means.
+	void theRowKeepsAHighBitSerialExactly()
+	{
+		QVERIFY(Engine::projectJournal() != nullptr);
+		// The serials a counter issues after 2^53 and after 2^63 steps, injected through the seam above.
+		const quint64 rounded = (quint64{1} << 53) + 1;   // 2^53 + 1: a double rounds it to 2^53
+		const quint64 pastSignedMax = (quint64{1} << 63) + 1;  // past qlonglong's maximum
+		recordCompletedStep(rounded);
+		recordCompletedStep(pastSignedMax);
+
+		UndoHistoryPanel panel;
+		QListWidget* list = panel.findChild<QListWidget*>();
+		QVERIFY(list != nullptr);
+		QVERIFY2(list->count() >= 2, "the two completed-edit records left fewer than two rows");
+		// Newest first: row 0 is the second record, row 1 the first.
+		const QVariant older = list->item(1)->data(Qt::UserRole);
+		const QVariant newest = list->item(0)->data(Qt::UserRole);
+		const QString carried = QStringLiteral("the row names step %1, its record %2");
+		QVERIFY2(older.toULongLong() == rounded, qPrintable(carried.arg(older.toULongLong()).arg(rounded)));
+		QVERIFY2(newest.toULongLong() == pastSignedMax,
+			qPrintable(carried.arg(newest.toULongLong()).arg(pastSignedMax)));
+		qInfo() << "the rows the two records added:" << list->item(0)->text() << "and" << list->item(1)->text();
+		// The state the row build leaves, rendered by the product's own window.screenshot command.
+		QVERIFY2(capturePanel(&panel, QDir::current().filePath(
+			QStringLiteral("new-p15-224-undo-history-rows.png"))), "the panel could not be captured");
+		// The two records are this case's own: the list is left as the cases above found it.
+		ControlRegistry::instance()->clearTransactions();
+	}
+
+	//! new-p15-224 (round 2): the path the finding's "selecting its row" goes through, driven as a person
+	//! drives it - a REAL journal state (two commands, the journal's own serials), a click on the row, then a
+	//! click on Undo to Here. The row is what the jump takes: the panel sends {"record": row}
+	//! (UndoHistoryPanel.cpp:211-218) and the walk reads the record's native quint64 step
+	//! (ControlCommandsHistoryJump.cpp:95-110), so no selection can supply a converted serial. The rows here
+	//! name the journal's serials, not injected ones - the serial is row data, so the case prints them.
+	void aClickedRowJumpsToTheStepItNames()
+	{
+		ProjectJournal* journal = Engine::projectJournal();
+		QVERIFY(journal != nullptr);
+		const int tracksBefore = static_cast<int>(Engine::getSong()->tracks().size());
+		const int depthBefore = journal->undoDepth();
+		const auto addTrack = [] {
+			return ControlRegistry::instance()->invoke(QStringLiteral("track.add"),
+				{{QStringLiteral("type"), QStringLiteral("sample")}}).ok;
+		};
+		QVERIFY2(addTrack(), "the step the selected row names was not recorded");
+		QVERIFY2(addTrack(), "the step after it was not recorded");
+		QCOMPARE(journal->undoDepth(), depthBefore + 2);
+		const quint64 older = journal->previousStepSerial();
+		const quint64 newer = journal->topStepSerial();
+		QVERIFY2(older != 0 && newer > older, "the two commands did not leave two journal steps");
+
+		UndoHistoryPanel panel;
+		panel.show();
+		QCoreApplication::processEvents();
+		QListWidget* list = panel.findChild<QListWidget*>();
+		QPushButton* back = buttonFor(panel, "control.history_jump");
+		QVERIFY(list != nullptr && back != nullptr);
+		QVERIFY2(list->count() >= 2, "the two commands left fewer than two rows");
+		// Rows newest first, and the rows name the journal's own serials.
+		const QString named = QStringLiteral("the row names step %1, the journal's is %2");
+		const quint64 newestRow = list->item(0)->data(Qt::UserRole).toULongLong();
+		const quint64 olderRow = list->item(1)->data(Qt::UserRole).toULongLong();
+		QVERIFY2(newestRow == newer, qPrintable(named.arg(newestRow).arg(newer)));
+		QVERIFY2(olderRow == older, qPrintable(named.arg(olderRow).arg(older)));
+		// Select the older row with a click on it, the way a person does.
+		list->scrollToItem(list->item(1));
+		const QRect row = list->visualItemRect(list->item(1));
+		QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, row.center());
+		QCOMPARE(list->currentRow(), 1);
+		QVERIFY2(back->isEnabled(), "Undo to Here is not enabled for the row the click selected");
+		qInfo() << "the clicked row names journal step" << older << "of" << newer;
+		QVERIFY2(capturePanel(&panel, QDir::current().filePath(
+			QStringLiteral("new-p15-224-undo-history-selected.png"))), "the panel could not be captured");
+		// Undo to Here: the selected row and every newer step go, and the panel says where it stands.
+		QTest::mouseClick(back, Qt::LeftButton);
+		QCOMPARE(static_cast<int>(Engine::getSong()->tracks().size()), tracksBefore);
+		QCOMPARE(journal->undoDepth(), depthBefore);
+		const QString standing = QStringLiteral("%1 step(s) to undo").arg(depthBefore);
+		QVERIFY2(panel.summary().startsWith(standing), qPrintable(panel.summary()));
+		qInfo() << "after Undo to Here the summary reads:" << panel.summary();
+		QVERIFY2(capturePanel(&panel, QDir::current().filePath(
+			QStringLiteral("new-p15-224-undo-history-after-jump.png"))), "the panel could not be captured");
 	}
 };
 

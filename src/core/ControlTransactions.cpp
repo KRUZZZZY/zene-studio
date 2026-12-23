@@ -369,7 +369,13 @@ QJsonArray ControlRegistry::transactions() const
 		// rather than a step). control.undo compares it against the stack's
 		// oldest retained serial: a record whose step a bound has evicted is
 		// refused, and this field is what that refusal is about.
+		//
+		// A serial is a 64-bit counter and a JSON number is a double - exact
+		// only below 2^53 - so the serial also travels as exact decimal text,
+		// for a reader that names the step (the Undo History panel's rows) and
+		// must not name a rounded one. `step` stays for clients that read it.
 		entry.insert(QStringLiteral("step"), static_cast<double>(tx.step));
+		entry.insert(QStringLiteral("step_text"), QString::number(static_cast<qulonglong>(tx.step)));
 		out.append(entry);
 	}
 	return out;
