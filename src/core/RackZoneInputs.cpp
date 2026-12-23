@@ -27,10 +27,34 @@
 #include <algorithm>
 #include <cmath>
 
+#include "RackZones.h"
 #include "SampleBuffer.h"
 
 namespace lmms
 {
+
+namespace
+{
+
+//! Whether some zone of @a zones still holds @a sample: the zone list may have dropped the sample a tail plays.
+bool zonesHold(const RackZones& zones, const SampleBuffer* sample)
+{
+	if (sample == nullptr) { return false; }
+	for (int i = 0; i < zones.zoneCount(); ++i)
+	{
+		const RackZone* zone = zones.zone(i);
+		if (zone != nullptr && zone->loaded.get() == sample) { return true; }
+	}
+	return false;
+}
+
+//! The bit of @a chain in a chain set, 0 for a chain a set cannot hold.
+std::uint64_t chainBit(int chain)
+{
+	return chain >= 0 && chain < 64 ? std::uint64_t{1} << chain : 0;
+}
+
+} // namespace
 
 void RackZoneVoice::restart()
 {
@@ -38,10 +62,20 @@ void RackZoneVoice::restart()
 	lastFramesPlayed = 0;
 	fade = 1.0f;
 	ended = false;
+	sample = nullptr;
+	step = 0.0;
+	gain = 1.0f;
+	chain = -1;
+	source = nullptr;
+}
+
+auto RackZoneVoice::isTailOf(const void* feedSource, unsigned period) const -> bool
+{
+	return isTail() && source == feedSource && touched.load(std::memory_order_relaxed) != period;
 }
 
 bool RackZoneVoice::render(const SampleBuffer& sample, SampleFrame* dst, f_cnt_t frames, double step, float gain,
-	bool released)
+	bool released, f_cnt_t releaseFrom)
 {
 	const SampleFrame* data = sample.data();
 	const std::size_t size = sample.size();
@@ -54,7 +88,7 @@ bool RackZoneVoice::render(const SampleBuffer& sample, SampleFrame* dst, f_cnt_t
 		// only once the position has passed the end of the sample.
 		const std::size_t next = index + 1 < size ? index + 1 : index;
 		const auto fraction = static_cast<float>(position - static_cast<double>(index));
-		if (released) { fade -= 1.0f / static_cast<float>(FadeFrames); }
+		if (released && f >= releaseFrom) { fade -= 1.0f / static_cast<float>(FadeFrames); }
 		if (fade <= 0.0f) { ended = true; break; }
 		dst[f] += (data[index] * (1.0f - fraction) + data[next] * fraction) * (gain * fade);
 		position += step;
@@ -187,7 +221,24 @@ void RackZoneInputs::markPlayedOut(const RackZoneNote& note)
 	mark.generation.store(note.generation, std::memory_order_relaxed);
 }
 
-auto RackZoneInputs::playVoice(const RackZoneNote& note, const SampleBuffer& sample, SampleFrame* dst) -> bool
+void RackZoneInputs::leaveTail(RackZoneVoice& voice, const RackZoneNote& note, const SampleBuffer& sample, double step,
+	int chain, const void* source)
+{
+	voice.sample = &sample;
+	voice.step = step;
+	voice.gain = note.gain;
+	voice.chain = chain;
+	voice.source = source;
+	// A finished handle is removed by the engine after this period: the voice, still fading, plays on as a tail.
+	// The fields above are written before this release store and stay fixed while the voice is a tail.
+	if (note.finished && note.released && !voice.ended && source != nullptr)
+	{
+		voice.owner.store(&voice, std::memory_order_release);
+	}
+}
+
+auto RackZoneInputs::playVoice(const RackZoneNote& note, const SampleBuffer& sample, SampleFrame* dst, int chain,
+	const void* source) -> bool
 {
 	if (!active() || note.id == nullptr || sample.empty()) { return false; }
 	// A note whose sample this pool has played to its end sounds nothing here for the rest of its life: it is
@@ -206,13 +257,46 @@ auto RackZoneInputs::playVoice(const RackZoneNote& note, const SampleBuffer& sam
 	voice->touched.store(m_period.load(std::memory_order_relaxed), std::memory_order_relaxed);
 	voice->lastFramesPlayed = note.framesPlayed;
 	const f_cnt_t start = std::clamp<f_cnt_t>(note.startOffset, 0, m_frames);
-	if (voice->render(sample, dst + start, m_frames - start, step, note.gain, note.released)) { return true; }
+	// The release offset counts from the period's start, the voice's block from the note's start.
+	const f_cnt_t releaseFrom = note.releaseOffset > start ? note.releaseOffset - start : 0;
+	if (voice->render(sample, dst + start, m_frames - start, step, note.gain, note.released, releaseFrom))
+	{
+		leaveTail(*voice, note, sample, step, chain, source);
+		return true;
+	}
 	// The sample is spent here: mark this pool on the note (so later periods leave it silent here) and hand the
 	// voice back now, not at the next endPeriod that finds it untouched - a held one-shot keeps asking for a
 	// voice every period, so 32 of them would hold the whole pool while they play nothing.
 	markPlayedOut(note);
 	voice->owner.store(nullptr, std::memory_order_release);
 	return true;
+}
+
+auto RackZoneInputs::tailChains(const void* source) const -> std::uint64_t
+{
+	std::uint64_t chains = 0;
+	const unsigned period = m_period.load(std::memory_order_relaxed);
+	for (const RackZoneVoice& voice : m_voices)
+	{
+		if (voice.isTailOf(source, period)) { chains |= chainBit(voice.chain); }
+	}
+	return chains;
+}
+
+auto RackZoneInputs::playTails(int chain, const void* source, SampleFrame* dst, const RackZones& zones) -> bool
+{
+	bool played = false;
+	const unsigned period = m_period.load(std::memory_order_relaxed);
+	for (RackZoneVoice& voice : m_voices)
+	{
+		if (!voice.isTailOf(source, period) || voice.chain != chain) { continue; }
+		voice.touched.store(period, std::memory_order_relaxed);
+		if (!zonesHold(zones, voice.sample)) { voice.ended = true; continue; }
+		// A fade that ends inside this block still played it: the block is delivered.
+		voice.render(*voice.sample, dst, m_frames, voice.step, voice.gain, true, 0);
+		played = true;
+	}
+	return played;
 }
 
 auto RackZoneInputs::liveBlock(int chain) const -> const SampleFrame*
@@ -230,11 +314,13 @@ void RackZoneInputs::endPeriod()
 		std::fill(block->frames.begin(), block->frames.end(), SampleFrame{});
 		block->live.store(false, std::memory_order_relaxed);
 	}
-	// A voice whose note did not play this period has lost its note: free it for the next one.
+	// A voice whose note did not play this period has lost its note, and a tail whose fade is over has nothing left
+	// to play: free it for the next one.
 	const unsigned period = m_period.load(std::memory_order_relaxed);
 	for (RackZoneVoice& voice : m_voices)
 	{
-		if (voice.touched.load(std::memory_order_relaxed) != period) { voice.owner.store(nullptr, std::memory_order_release); }
+		const bool lost = voice.touched.load(std::memory_order_relaxed) != period;
+		if (lost || (voice.isTail() && voice.ended)) { voice.owner.store(nullptr, std::memory_order_release); }
 	}
 	m_period.store(period + 1, std::memory_order_relaxed);
 }
