@@ -226,6 +226,13 @@ public:
 		{
 			tick_t startTicks = 0;
 			tick_t lengthTicks = 0;
+			/*! The muted clip's STABLE id (Clip::id()), which is what names it:
+			 *  two clips can share a window exactly - one the user muted, one
+			 *  the freeze must - and a record of the window alone muted and
+			 *  released whichever of the pair came first (cluster new-p10-33).
+			 *  -1 on a record an older build wrote, which carried the window
+			 *  alone; such a record is matched by its window, as it was then. */
+			int clipId = -1;
 		};
 		std::vector<MutedClip> mutedClips;
 		//! True for a freeze.region take: the source keeps playing outside
