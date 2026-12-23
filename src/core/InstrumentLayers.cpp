@@ -88,9 +88,6 @@ bool consumePending(std::atomic<std::uint32_t>& count)
 	return false;
 }
 
-//! A MIDI velocity in the zones' velocity space (the track's base velocity is note volume 100).
-int volumeOfVelocity(int velocity, int baseVelocity) { return velocity * DefaultVolume / std::max(1, baseVelocity); }
-
 //! @a mask with bit @a removed dropped and every higher bit moved down one.
 std::uint32_t dropBit(std::uint32_t mask, int removed)
 {
@@ -303,8 +300,7 @@ void InstrumentLayers::clear()
 	m_zones.clear();
 	m_mix.fill(Mix{});  // not published: the owner may be going away (loadSettings publishes)
 	clearLiveRoutes();
-	for (auto& accepted : m_baseAccepted) { accepted.store(0, std::memory_order_relaxed); }
-	for (auto& skipped : m_baseSkipped) { skipped.store(0, std::memory_order_relaxed); }
+	clearBaseRoutes();
 }
 
 auto InstrumentLayers::zonesWithout(int index) const -> std::vector<RackZone>
@@ -446,34 +442,6 @@ auto InstrumentLayers::basePlays(int key, int volume) const -> bool
 	return !zoned || (layerMask(key, volume) & 1u) != 0;
 }
 
-auto InstrumentLayers::baseTakesNoteOn(int key, int velocity, std::atomic_bool* noteAccepted, int baseVelocity) -> bool
-{
-	if (!validKey(key))
-	{
-		if (noteAccepted != nullptr) { noteAccepted->store(true, std::memory_order_release); }
-		return true;
-	}
-	const bool plays = basePlays(key, volumeOfVelocity(velocity, baseVelocity));
-	if (noteAccepted != nullptr)
-	{
-		noteAccepted->store(plays, std::memory_order_release);
-		return plays;
-	}
-	auto& pending = plays ? m_baseAccepted[static_cast<std::size_t>(key)] : m_baseSkipped[static_cast<std::size_t>(key)];
-	pending.fetch_add(1, std::memory_order_relaxed);
-	return plays;
-}
-
-auto InstrumentLayers::baseTakesNoteOff(int key, const std::atomic_bool* noteAccepted) -> bool
-{
-	if (!validKey(key)) { return true; }
-	if (noteAccepted != nullptr) { return noteAccepted->load(std::memory_order_acquire); }
-	const auto at = static_cast<std::size_t>(key);
-	// Direct MIDI note-offs identify only the key: release accepted notes first, then suppress skipped-note offs.
-	if (consumePending(m_baseAccepted[at])) { return true; }
-	return !consumePending(m_baseSkipped[at]);
-}
-
 void InstrumentLayers::playNote(const NotePlayHandle& note, f_cnt_t offset, f_cnt_t frames, Track* patternTrack)
 {
 	if (!active()) { return; }
@@ -593,7 +561,7 @@ void InstrumentLayers::clearLiveRoutes() {
 
 void InstrumentLayers::forwardInEvent(const MidiEvent& event, const TimePos& time, f_cnt_t offset)
 {
-	if (event.type() == MidiControlChange && clearsLiveNotes(event.controllerNumber())) { clearLiveRoutes(); }
+	if (event.type() == MidiControlChange && clearsLiveNotes(event.controllerNumber())) { clearLiveRoutes(); clearBaseRoutes(); }
 	if (!active()) { return; }
 	sendToLayers(liveLayersFor(event, time, offset), event, time, offset);
 }

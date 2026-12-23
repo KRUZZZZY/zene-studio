@@ -2239,6 +2239,7 @@ src/core/InputMeter.cpp
 src/core/InputMonitor.cpp
 src/core/InputReadings.cpp
 src/core/InstrumentLayers.cpp
+src/core/InstrumentLayersBaseNotes.cpp
 src/core/InstrumentMidiParts.cpp
 src/core/InstrumentOutputBuses.cpp
 src/core/JsonFile.cpp
@@ -3099,6 +3100,8 @@ tests/src/core/InstrumentLowLatencyMonitorTest.cpp
 # cluster new-p8-127 (2026-10-07): import journalling exception regression and throwing importer fixture.
 tests/src/core/ImportFilterTest.cpp
 tests/src/core/InstrumentLayersCommandsTest.cpp
+# cluster new-p18-38: direct base-instrument note-off pairing regression, split out of InstrumentLayersCommandsTest.cpp for the file-length ratchet.
+tests/src/core/InstrumentLayersBaseNoteOffTest.cpp
 tests/src/core/InstrumentLayerZonePublishTest.cpp
 tests/src/core/InstrumentNoteOffProbe.h
 tests/src/core/InstrumentRoutingTest.cpp
