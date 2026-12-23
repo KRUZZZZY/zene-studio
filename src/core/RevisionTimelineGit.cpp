@@ -54,6 +54,16 @@ namespace
 
 using Bounds = RevisionTimelineBounds;
 
+//! The most standard output one command may leave in memory (the `git log` over ten
+//! commits and the `cat-file --batch-check` answer are far below it). Over this the
+//! child is killed: the output is read WHILE it runs, so the cap bounds memory, not
+//! just what is kept afterwards.
+constexpr qint64 DefaultMaxOutputBytes = 1024 * 1024;
+
+//! The widest a commit subject is listed, in display columns (`%<(N,trunc)`): the
+//! `%s` of `git log` is a commit's whole first line, which has no length limit.
+constexpr int MaxSubjectColumns = 200;
+
 #ifdef LMMS_TESTING
 //! The hooks setRunHooksForTest() installs. Empty means the product's own
 //! `git`, clock and no witness.
@@ -111,14 +121,46 @@ bool waitWithin(QProcess& process, const qint64 deadline, const bool startup)
 	return startup ? process.waitForStarted(budgetMs) : process.waitForFinished(budgetMs);
 }
 
+//! Reads the child's standard output until it finishes, the shared deadline passes
+//! or more than \a maxBytes arrive; the last two kill it. True only on a clean finish.
+bool collectOutput(QProcess& process, const qint64 deadline, QByteArray* out,
+	const qint64 maxBytes)
+{
+	const int budgetMs = remainingBudgetMs(deadline);
+#ifdef LMMS_TESTING
+	if (runHooks().onWait) { runHooks().onWait(budgetMs, false); }
+#endif
+	while (process.state() != QProcess::NotRunning)
+	{
+		const int left = remainingBudgetMs(deadline);
+		if (left <= 0)
+		{
+			process.kill();
+			process.waitForFinished();
+			return false;
+		}
+		process.waitForReadyRead(left);
+		out->append(process.readAllStandardOutput());
+		if (out->size() > maxBytes)
+		{
+			process.kill();
+			process.waitForFinished();
+			return false;
+		}
+	}
+	out->append(process.readAllStandardOutput());
+	return out->size() <= maxBytes;
+}
+
 //! Runs \a args under \a dir, bounded by ONE deadline: startup and execution
-//! share the timeout rather than each taking a full one. False when git is
-//! absent, the command could not start, it timed out, or it exited non-zero -
-//! every one of which means "no git entries" and never "a failed timeline".
+//! share the timeout rather than each taking a full one, and by \a maxBytes of
+//! output. False when git is absent, the command could not start, it timed out,
+//! it printed more than \a maxBytes, or it exited non-zero - every one of which
+//! means "no git entries" and never "a failed timeline".
 //! \a input, when set, is written to the child's stdin (cat-file's batch modes
 //! read their object list there).
 bool runGit(const QString& dir, const QStringList& args, QByteArray* out,
-	const QByteArray& input = QByteArray())
+	const QByteArray& input = QByteArray(), qint64 maxBytes = DefaultMaxOutputBytes)
 {
 	const QString git = gitExecutable();
 	if (git.isEmpty()) { return false; }
@@ -133,14 +175,10 @@ bool runGit(const QString& dir, const QStringList& args, QByteArray* out,
 		process.write(input);
 		process.closeWriteChannel();
 	}
-	if (!waitWithin(process, deadline, false))
-	{
-		process.kill();
-		process.waitForFinished();
-		return false;
-	}
+	QByteArray collected;
+	if (!collectOutput(process, deadline, &collected, maxBytes)) { return false; }
 	if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) { return false; }
-	*out = process.readAllStandardOutput();
+	*out = collected;
 	return true;
 }
 
@@ -176,6 +214,8 @@ QVector<RevisionEntry> parseGitLog(const QByteArray& out)
 		entry.commit = fields.at(1);
 		entry.timestamp = QDateTime::fromSecsSinceEpoch(fields.at(2).toLongLong()).toUTC();
 		entry.note = fields.at(3);
+		// `%<(N,trunc)` pads a short subject with spaces to N columns.
+		while (entry.note.endsWith(QLatin1Char(' '))) { entry.note.chop(1); }
 		entries.append(entry);
 	}
 	return entries;
@@ -256,7 +296,8 @@ QVector<RevisionEntry> entries(const QString& projectPath, QJsonObject* report)
 	const QString dir = project.absolutePath();
 	const QStringList args{QStringLiteral("-C"), dir, QStringLiteral("log"),
 		QStringLiteral("--max-count=%1").arg(Bounds::MaxGitEntries),
-		QStringLiteral("--format=%h%x1f%H%x1f%ct%x1f%s"), QStringLiteral("--"),
+		QStringLiteral("--format=%h%x1f%H%x1f%ct%x1f%<(") + QString::number(MaxSubjectColumns)
+			+ QStringLiteral(",trunc)%s"), QStringLiteral("--"),
 		project.absoluteFilePath()};
 
 	QByteArray out;
@@ -306,7 +347,7 @@ bool bytesOfCommit(const QString& projectPath, const QString& commit, QByteArray
 	if (!withinRevisionCap(spec, declared, error)) { return false; }
 	const QStringList args{QStringLiteral("-C"), dir, QStringLiteral("cat-file"),
 		QStringLiteral("blob"), spec};
-	if (!runGit(dir, args, bytes))
+	if (!runGit(dir, args, bytes, QByteArray(), Bounds::MaxRevisionBytes + 1))
 	{
 		*error = QStringLiteral("git could not read %1 (the commit, or the project's path in "
 			"it, is not in this repository)").arg(spec);
